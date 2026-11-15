@@ -633,11 +633,15 @@ function drawChart(c, W, H, opt) {
   const mdW = (fs) => { c.font = F(600, fs); return c.measureText("12/31").width; };
   while (dFs > 8 && mdW(dFs) + dGap > dayW) dFs -= 0.5;
   c.font = F(600, dFs);
+  // 11-15 (Benjamin t3111s12173): when even the smallest font cannot fit a label per day (30-day phone), label every Nth day
+  // and skip any label that would still touch its neighbour. Ranges that fit (desktop, 7/14-day phone) keep every daily label.
+  const dStep = mdW(dFs) + dGap > dayW ? Math.ceil((mdW(dFs) + dGap) / dayW) : 1; c.font = F(600, dFs); let dLastR = -Infinity;
   for (let k = 0; k <= nd; k++) { const [yy, mm, dd] = ymdLocal(R.start + k * DAY + 12 * HR).split("-").map(Number), t = localMidnight(yy, mm, dd); if (t > R.end + HR) break;
     const x = Math.round(X(t)) + 0.5; c.strokeStyle = COL.grid; c.beginPath(); c.moveTo(x, Y0); c.lineTo(x, Y1); c.stroke();
     const lab = mdLab(mm, dd), tw = c.measureText(lab).width; let lx = x;
     if (lx - tw / 2 < 0) lx = tw / 2; if (lx + tw / 2 > W) lx = W - tw / 2;
-    c.fillStyle = COL.axis; c.fillText(lab, lx, Y1 + 7 * s); }
+    if (k % dStep !== 0 || lx - tw / 2 < dLastR + dGap) continue;
+    dLastR = lx + tw / 2; c.fillStyle = COL.axis; c.fillText(lab, lx, Y1 + 7 * s); }
   c.strokeStyle = "#4a4f5a"; c.strokeRect(X0, Y0, X1 - X0, Y1 - Y0);
   // clip plot
   c.save(); c.beginPath(); c.rect(X0, Y0, X1 - X0, Y1 - Y0); c.clip();
