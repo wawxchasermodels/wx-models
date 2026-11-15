@@ -764,10 +764,10 @@ function sampleRrfsGap(smp0, st3, F3, st13, F13, k, gny, categorical) {
 // as the field minimum (t2m showed a white strip and "-62 F in view"), so: (1) the static domain mask (slayers/static/
 // mask_rrfsna_domain.png = that GRIB bitmap, 255 = no data) turns them back into no data on every decoded field; (2) on views where
 // RRFS leaves panel pixels empty (only North America), those pixels are filled from GFS 0.25 at the same valid time, blended over
-// GFS_SEAM grid cells inside the RRFS edge so there is no seam. GFS: same cycle (totals / windows: same cycle only, as they count
+// GFS_SEAM grid cells (24 x 13 km) inside the RRFS edge so there is no seam. GFS: same cycle (totals / windows: same cycle only, as they count
 // from the run start); instantaneous fields may use the 1-2 previous GFS cycles. Between 3-hourly GFS hours: linear in time.
 // Color fill and isobars only; wind barbs, H / L and the "in view" range stay RRFS-only. ?nogfsfill=1 = old way.
-const DOMAIN_MASK = { rrfsna: "slayers/static/mask_rrfsna_domain.png?v=20261115ef1" }, GFS_SEAM = 10;
+const DOMAIN_MASK = { rrfsna: "slayers/static/mask_rrfsna_domain.png?v=20261115ef1" }, GFS_SEAM = 24;
 const domMaskP = {};
 function domainMask(m) {
   if (!DOMAIN_MASK[m] || Q.get("nogfsfill")) return Promise.resolve(null);
@@ -2368,6 +2368,7 @@ function hlGeom(st, D, V) {
   for (const sgn of [1, -1]) {   // highs, then lows
     const cand = [];
     for (let i = I0; i < I1; i++) for (let j = J0; j < J1; j++) { const v = sgn * a[i * w + j];
+      if (!(v === v)) continue;   // 11-15: no data (RRFS NA outside its domain): never a centre
       if (v < sgn * a[i * w + j - 1] || v < sgn * a[i * w + j + 1] || v < sgn * a[(i - 1) * w + j] || v < sgn * a[(i + 1) * w + j]) continue;
       cand.push([v, i, j]); }
     cand.sort((x, y) => y[0] - x[0]); const placed = [];
@@ -2375,11 +2376,11 @@ function hlGeom(st, D, V) {
       if (placed.length >= 12) break;
       const rx = rxOf(i); let ok = true;
       for (let di = -ry; di <= ry && ok; di++) { const ii = i + di; if (ii < 0 || ii >= h) continue;
-        for (let dj = -rx; dj <= rx; dj++) { const jj = j + dj; if (jj < 0 || jj >= w) continue; if (sgn * a[ii * w + jj] > v) { ok = false; break; } } }
+        for (let dj = -rx; dj <= rx; dj++) { const jj = j + dj; if (jj < 0 || jj >= w) continue; const q = a[ii * w + jj]; if (!(q === q) || sgn * q > v) { ok = false; break; } } }   // 11-15: no data nearby = not a closed centre
       if (!ok) continue;
       const cl = ll ? Math.max(0.25, Math.cos(lat(i) * Math.PI / 180)) : 1, ring = []; let tot = 0;
       for (let t = 0; t < 48; t++) { const th = t / 48 * 2 * Math.PI, ii = Math.round(i + ry * Math.sin(th)), jj = Math.round(j + rx * Math.cos(th));
-        tot++; if (ii >= 0 && jj >= 0 && ii < h && jj < w) ring.push(a[ii * w + jj]); }
+        tot++; if (ii >= 0 && jj >= 0 && ii < h && jj < w && a[ii * w + jj] === a[ii * w + jj]) ring.push(a[ii * w + jj]); }
       if (ring.length < 0.6 * tot) continue;   // too little of the ring in the data to call it closed
       ring.sort((x, y) => x - y); if (sgn * (sgn * v - ring[ring.length >> 1]) < prom) continue;
       if (placed.some(([pi, pj]) => (i - pi) ** 2 / ry ** 2 + (j - pj) ** 2 / rx ** 2 < 1)) continue;
@@ -2387,7 +2388,7 @@ function hlGeom(st, D, V) {
       if (!p || p[0] < mg || p[1] < mg || p[0] > st.W - mg || p[1] > st.H - mg) continue;   // centre in view, clear of the frame edge
       placed.push([i, j]);
       const R = Math.max(1, Math.round(30 / ck)); let ex = -Infinity;   // raw extreme within ~30 km
-      for (let di = -R; di <= R; di++) for (let dj = -R; dj <= R; dj++) { const ii = i * s + di, jj = j * s + dj; if (ii >= 0 && jj >= 0 && ii < h0 && jj < w0) ex = Math.max(ex, sgn * raw[ii * w0 + jj]); }
+      for (let di = -R; di <= R; di++) for (let dj = -R; dj <= R; dj++) { const ii = i * s + di, jj = j * s + dj; if (ii >= 0 && jj >= 0 && ii < h0 && jj < w0 && raw[ii * w0 + jj] === raw[ii * w0 + jj]) ex = Math.max(ex, sgn * raw[ii * w0 + jj]); }
       out.push([st.x0 + p[0], st.y0 + p[1], sgn * ex, sgn > 0]);
     }
   }
