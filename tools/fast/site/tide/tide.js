@@ -625,12 +625,19 @@ function drawChart(c, W, H, opt) {
   c.textAlign = "right"; c.textBaseline = "middle";
   for (let v = lo; v <= hi + 1e-9; v += ys) { const y = Math.round(Y(v)) + 0.5; c.beginPath(); c.moveTo(X0, y); c.lineTo(X1, y); c.stroke(); c.fillText(`${+v.toFixed(2)}`, X0 - 8 * s, y); }
   c.save(); c.translate(pad + 8 * s, (Y0 + Y1) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.fillText("ft (MLLW)", 0, 0); c.restore();
-  const nd = Math.round((R.end - R.start) / DAY), labEvery = (X1 - X0) / nd < 64 * s ? Math.ceil(64 * s / ((X1 - X0) / nd)) : 1;
+  // 11-15 (Benjamin): small M/D (11/15) centered under every midnight grid line, replacing the every-Nth "Nov 15" / weekday labels. Font shrinks to fit (phone 390px included).
+  const nd = Math.round((R.end - R.start) / DAY), dayW = (X1 - X0) / nd;
   c.textAlign = "center"; c.textBaseline = "top";
+  const mdLab = (mm, dd) => `${+mm}/${+dd}`;
+  let dFs = 10; const dGap = 3 * s;
+  const mdW = (fs) => { c.font = F(600, fs); return c.measureText("12/31").width; };
+  while (dFs > 8 && mdW(dFs) + dGap > dayW) dFs -= 0.5;
+  c.font = F(600, dFs);
   for (let k = 0; k <= nd; k++) { const [yy, mm, dd] = ymdLocal(R.start + k * DAY + 12 * HR).split("-").map(Number), t = localMidnight(yy, mm, dd); if (t > R.end + HR) break;
     const x = Math.round(X(t)) + 0.5; c.strokeStyle = COL.grid; c.beginPath(); c.moveTo(x, Y0); c.lineTo(x, Y1); c.stroke();
-    if (k < nd && k % labEvery === 0) { const xm = X(t + 12 * HR); const d = new Date(t + 12 * HR); c.fillStyle = COL.axis;
-      if ((X1 - X0) / nd >= 80 * s) { c.fillText(fDay.format(d).split(",")[0], xm, Y1 + 7 * s); c.fillText(fMd.format(d), xm, Y1 + 23 * s); } else c.fillText(fMd.format(d), xm, Y1 + 9 * s); } }
+    const lab = mdLab(mm, dd), tw = c.measureText(lab).width; let lx = x;
+    if (lx - tw / 2 < 0) lx = tw / 2; if (lx + tw / 2 > W) lx = W - tw / 2;
+    c.fillStyle = COL.axis; c.fillText(lab, lx, Y1 + 7 * s); }
   c.strokeStyle = "#4a4f5a"; c.strokeRect(X0, Y0, X1 - X0, Y1 - Y0);
   // clip plot
   c.save(); c.beginPath(); c.rect(X0, Y0, X1 - X0, Y1 - Y0); c.clip();
