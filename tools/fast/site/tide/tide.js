@@ -22,7 +22,7 @@ const sidOf = (k) => ALIAS[k] || k;
 const stLabel = (k) => ALIAS[k] ? `Cherry Point ${ALIAS[k]}` : k;
 // 9440581 is NOAA's official "Cape Disappointment" harmonic / PORTS gauge (CPTW1): live water levels and
 // official predictions. It has no air-pressure sensor; observed pressure is borrowed from Toke Point,
-// then Westport (same fallback as Astoria). SST uses the Westport OISST pixel (SST_MAP). No official
+// then Westport (same fallback as Astoria). SST uses a per-station Coral Reef Watch or MUR pixel (see sst.json). No official
 // NWS flood stages (mdapi and the inundation dashboard have only an "action" value, not drawn).
 // Official NWS coastal flood levels, ft MLLW, triple-checked 2026-11-14 by tools/fast/tide_archive/flood_verify.py:
 // S1 CO-OPS mdapi nws_* (with datums.json), S2 Tides & Currents inundation dashboard file, S3 NWS NWPS gauge where one exists.
@@ -149,7 +149,7 @@ function alphaThermal(T, S) { const dT = 0.05, r1 = rhoUnesco(T - dT, S), r2 = r
 function Wft(dT, T, S, He) { if (dT == null || T == null || !He) return 0; return alphaThermal(T, S) * dT * He * FT_PER_M; }
 const COORDS = {"9439040":[46.207306,-123.7683],"9440581":[46.28103,-124.04628],"9440910":[46.7075,-123.96694],"9441102":[46.90431,-124.10508],"9442396":[47.912838,-124.63574],"9443090":[48.370724,-124.601585],"9444090":[48.125,-123.44],"9444900":[48.11122,-122.759674],"9449880":[48.545277,-123.0125],"9449424":[48.862717,-122.75858],"9447130":[47.60264,-122.3393],"9446484":[47.2667,-122.4133]};
 const SALT = {"9439040":25,"9440581":32.2,"9440910":32.2,"9441102":32.2,"9442396":32.2,"9443090":32.2,"9444090":31,"9444900":31,"9449880":31,"9449424":31,"9447130":30,"9446484":30};
-const SST_MAP = {"9440581":"9441102","9440910":"9441102","9447130":"9446484","9449880":"9444900"};
+const SST_MAP = {}; // each station uses its own Coral Reef Watch or MUR pixel in sst.json; Birch Bay uses ALIAS -> Cherry Point
 const SST_OWN = {9441102:1,9442396:1,9443090:1,9444090:1,9444900:1,9446484:1};
 const P_FALLBACK = {"9439040":["9440910","9441102"],"9440581":["9440910","9441102"]};
 const H_EFF = {"9439040":0,"9440581":0,"9440910":0,"9441102":0,"9442396":0,"9443090":0,"9444090":0,"9444900":0,"9449880":0,"9449424":0,"9447130":0,"9446484":0};   // filled from backtest (m); 0 means no SST height until calibrated
@@ -322,10 +322,17 @@ async function gfsPressure(st) {
 // SST sidecar (sst.json): shipped with the site; a newer copy on the tide-archive branch wins. A 404 there is fine.
 const SSTU = window.TIDE_SST || (typeof ARCH !== "undefined" ? ARCH + "sst.json" : "sst.json");
 function sstProductLabel(sst) {
-  const s = String((sst && (sst.src || sst.source)) || "");
-  if (/oisst/i.test(s)) return "NOAA OISST";
+  if (!sst) return null;
+  if (sst.source_short) return sst.source_short;
+  const s = String(sst.src || sst.source || "");
+  const g = s.match(/NOAA gauge at [^,)]+/i);
+  if (g) return g[0];
+  const b = s.match(/NDBC [A-Z0-9]+(?: \([^)]+\))?/i);
+  if (b) return b[0];
+  if (/coral|crw|reef watch/i.test(s)) return "NOAA Coral Reef Watch";
+  if (/mur/i.test(s)) return "NASA MUR";
   if (/geopolar/i.test(s)) return "NOAA Geo-Polar Blended";
-  if (/mur/i.test(s)) return "MUR";
+  if (/oisst/i.test(s)) return "NOAA OISST";
   return null;
 }
 function aifsProductLabel(aifs) {
@@ -370,7 +377,8 @@ async function sstTerm(st, now) {
   return {
     adj: rec.adj_ft || 0, dT: rec.d_c, ssta, ssta30: rec.ssta30_c != null ? +rec.ssta30_c : ssta, k, W,
     steric: rec.steric_ft, last_day: rec.last_day, src: rec.source || rec.src || src, url: src,
-    blend: rec.blend || null, clim: rec.clim || null
+    blend: rec.blend || null, clim: rec.clim || rec.clim_note || null,
+    source_short: rec.source_short || null
   };
 }
 
@@ -798,7 +806,7 @@ function readout(t) {
     const bits2 = [`pressure ${sgn(pt.ib, 2)} ft` + (pt.p != null ? ` (${pt.p.toFixed(1)} hPa)` : ""), `warm water ${sgn(pt.W, 2)} ft`];
     if (D.sst && D.sst.src && D.sst.src !== "none") {
       const extra = [];
-      if (D.sst.ssta30 != null) extra.push(`${sgn(D.sst.ssta30, 2)} \u00b0C / ${sgn(D.sst.ssta30 * 1.8, 1)} \u00b0F vs normal (not added)`);
+      if (D.sst.ssta30 != null) extra.push(`${sgn(D.sst.ssta30, 2)} \u00b0C / ${sgn(D.sst.ssta30 * 1.8, 1)} \u00b0F vs 1991-2020 average (not added)`);
       if (D.sst.dT != null) extra.push(`recent ${sgn(D.sst.dT, 2)} \u00b0C, ${sgn(D.sst.adj || 0, 2)} ft fades in`);
       if (extra.length) bits2[1] += ` (${extra.join("; ")})`;
     }
