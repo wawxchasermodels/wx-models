@@ -758,6 +758,82 @@ function sampleRrfsGap(smp0, st3, F3, st13, F13, k, gny, categorical) {
   if (!(v3 === v3)) return v13;
   return w * v3 + (1 - w) * v13;
 }
+// 11-15 (Benjamin pt3108u "Please fill data in on the far left of map and bottom right corner"): the RRFS NA 13 km GRIB itself has
+// no data there. Its rotated lat-lon grid (1127 x 683, all of it is used) ends inside the North America frame (SW wedge, SE notch),
+// and west of the model's own domain every field carries a GRIB bitmap of 115,720 missing points. The encoder writes missing points
+// as the field minimum (t2m showed a white strip and "-62 F in view"), so: (1) the static domain mask (slayers/static/
+// mask_rrfsna_domain.png = that GRIB bitmap, 255 = no data) turns them back into no data on every decoded field; (2) on views where
+// RRFS leaves panel pixels empty (only North America), those pixels are filled from GFS 0.25 at the same valid time, blended over
+// GFS_SEAM grid cells inside the RRFS edge so there is no seam. GFS: same cycle (totals / windows: same cycle only, as they count
+// from the run start); instantaneous fields may use the 1-2 previous GFS cycles. Between 3-hourly GFS hours: linear in time.
+// Color fill and isobars only; wind barbs, H / L and the "in view" range stay RRFS-only. ?nogfsfill=1 = old way.
+const DOMAIN_MASK = { rrfsna: "slayers/static/mask_rrfsna_domain.png?v=20261115ef1" }, GFS_SEAM = 10;
+const domMaskP = {};
+function domainMask(m) {
+  if (!DOMAIN_MASK[m] || Q.get("nogfsfill")) return Promise.resolve(null);
+  return domMaskP[m] || (domMaskP[m] = getPixels(DOMAIN_MASK[m]).then(I => { const n = I.w * I.h, o = new Uint8Array(n); for (let k = 0; k < n; k++) o[k] = I.px[k * 4] > 127 ? 1 : 0; return { w: I.w, h: I.h, m: o }; }, () => null));
+}
+const gfsAccum = P => !!(P.window || P.anom === "pr" || (P.fields || []).some(n => /^(apcp|asnow|kuch|frz|fzra|ltng|snod|weasd)/.test(n)));
+function gfsFillRuns(run) {   // candidate GFS runs, best first
+  const c = run.split("/")[1], L = ((S.man.runs || {}).gfs || []).filter(x => x <= c).sort().reverse();
+  return L.slice(0, 3).map(x => "gfs/" + x);
+}
+async function gfsFieldsAt(g, pid, vt, P) {   // GFS product at valid time vt (ms): exact hour, else linear between its two hours
+  await loadRun(g); const R_ = S.runs[g]; if (!R_ || !R_.steps) return null;
+  const fg = (vt - Date.parse(R_.init)) / 36e5; if (!(fg > 0)) return null;
+  const has = x => R_.steps.some(s_ => s_.f === x);
+  if (has(fg)) return productFields(g, pid, fg);
+  if (P.window) return null;
+  const fs = R_.steps.map(s_ => s_.f), fa = Math.max(...fs.filter(x => x < fg)), fb = Math.min(...fs.filter(x => x > fg));
+  if (!isFinite(fa) || !isFinite(fb) || fb - fa > 6) return null;
+  const [A, B] = await Promise.all([productFields(g, pid, fa), productFields(g, pid, fb)]), t = (fg - fa) / (fb - fa);
+  const mix = (a, b) => { if (!a || !b) return null; const o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = a[k] * (1 - t) + b[k] * t; return o; };
+  return { w: A.w, h: A.h, fill: mix(A.fill, B.fill), iso: A.iso && B.iso ? mix(A.iso, B.iso) : null };
+}
+async function loadGfsFill(run, vid, pid, f) {
+  if (run.split("/")[0] !== "rrfsna" || Q.get("nogfsfill") || S.run !== run) return null;
+  const stP = viewStatic(vid), M = await domainMask("rrfsna"); if (!M) return null;
+  const st = await stP;
+  if (st._gfsNeed === undefined) { let need = false; for (let k = 0; k < st.idx.length && !need; k++) { const i = st.idx[k]; need = i < 0 || M.m[i] || M.m[i + 1] || M.m[i + st.gnx] || M.m[i + st.gnx + 1]; } st._gfsNeed = need; }
+  if (!st._gfsNeed) return null;
+  if (!allProds(S.man.models.gfs || {})[pid]) return null;
+  const P = PRODS()[pid], acc = gfsAccum(P), step = (S.runs[run].steps || []).find(x => x.f === f); if (!step) return null;
+  const vt = Date.parse(step.valid), key = `${rk(run)}/${pid}/${f}`;
+  S.gfsFill = S.gfsFill || new Map(); if (S.gfsFill.has(key)) return S.gfsFill.get(key);
+  const p = (async () => {
+    for (const g of gfsFillRuns(run)) {
+      if (acc && g.split("/")[1] !== run.split("/")[1]) continue;
+      let Dg = null; try { Dg = await gfsFieldsAt(g, pid, vt, P); } catch (e) { Dg = null; }
+      if (!Dg || !Dg.fill) continue;
+      let sg = null; try { sg = await mateViewStatic(vid, g); } catch (e) { sg = null; }
+      if (!sg || sg.W !== st.W || sg.H !== st.H) continue;
+      return { run: g, st: sg, D: Dg };
+    }
+    return null;
+  })();
+  S.gfsFill.set(key, p); while (S.gfsFill.size > 24) S.gfsFill.delete(S.gfsFill.keys().next().value);
+  return p;
+}
+function rrfsEdgeW(D) {   // per RRFS grid cell: 0 at no data / outside the grid .. 1 at GFS_SEAM cells inside (chamfer distance)
+  if (D._edgeW) return D._edgeW;
+  const w = D.w, h = D.h, F = D.fill, d = new Float32Array(w * h), BIG = 1e9, r2 = Math.SQRT2;
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { const k = r * w + c; d[k] = F[k] === F[k] ? Math.min(BIG, r + 1, c + 1, h - r, w - c) : 0; }
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { const k = r * w + c; let v = d[k]; if (!v) continue;
+    if (c > 0) v = Math.min(v, d[k - 1] + 1); if (r > 0) { v = Math.min(v, d[k - w] + 1); if (c > 0) v = Math.min(v, d[k - w - 1] + r2); if (c < w - 1) v = Math.min(v, d[k - w + 1] + r2); } d[k] = v; }
+  for (let r = h - 1; r >= 0; r--) for (let c = w - 1; c >= 0; c--) { const k = r * w + c; let v = d[k]; if (!v) continue;
+    if (c < w - 1) v = Math.min(v, d[k + 1] + 1); if (r < h - 1) { v = Math.min(v, d[k + w] + 1); if (c < w - 1) v = Math.min(v, d[k + w + 1] + r2); if (c > 0) v = Math.min(v, d[k + w - 1] + r2); } d[k] = v; }
+  for (let k = 0; k < d.length; k++) d[k] = Math.min(1, Math.max(0, (d[k] - 1) / GFS_SEAM));
+  return (D._edgeW = d);
+}
+function sampleGfsGap(smpR, stR, FR, WR, smpG, stG, FG, k, categorical) {
+  const vr = smpR(stR, FR, k);
+  if (stR.idx[k] < 0 || !(vr === vr)) return smpG(stG, FG, k);
+  if (categorical) return vr;
+  const w = sample(stR, WR, k); if (w >= 0.999) return vr;
+  const vg = smpG(stG, FG, k); if (!(vg === vg)) return vr;
+  const ws = w * w * (3 - 2 * w);   // smoothstep: no kink where the blend starts / ends
+  return ws * vr + (1 - ws) * vg;
+}
 // Product tabs (Benjamin 10-30 8:04 PM: "upper air tab, surface tab, precipitation tab, snow tab", Pivotal Weather style).
 // The Product menu lists only the open tab's products, in the order below (Pivotal: winds by level, 250 -> 850 mb);
 // product ids / URLs are unchanged (?prod= picks its tab). Products not listed here land in an "Other" tab.
@@ -902,6 +978,7 @@ function getField(run, name, f) {
     if (st.ranges[name][2] === 2) { const d = hi - lo; for (let k = 0; k < n; k++) { const q = px[k * 4 + ch] / 255; out[k] = lo + q * q * d; } }   // sqrt-coded precip
     else for (let k = 0; k < n; k++) out[k] = lo + px[k * 4 + ch] * sc;
     const G = S.runs[run].grid;
+    if (DOMAIN_MASK[run.split("/")[0]]) { const DM = await domainMask(run.split("/")[0]); if (DM && DM.w === I.w && DM.h === I.h) for (let k = 0; k < n; k++) if (DM.m[k]) out[k] = NaN; }   // 11-15: outside the RRFS NA domain = no data (was the field minimum)
     if (S.runs[run].half && G) return { v: upHalf(out, I.w, I.h, G.nx, G.ny), w: G.nx, h: G.ny, bytes: I.bytes };   // 0.5 deg member files -> the 0.25 deg crop grid
     return { v: out, w: I.w, h: I.h, bytes: I.bytes };
   })();
@@ -1221,7 +1298,7 @@ async function render(lite) {
   if (!Rrun || !Rrun.steps || !Rrun.steps[S.i]) { showErr(new Error("No forecast hours are available for " + (run || "this run") + ".")); return; }
   const step = Rrun.steps[S.i], f = step.f;
   let st, D, key;
-  const gfP = loadRrfsGapfill(run, vid, pid, f);
+  const gfP = loadRrfsGapfill(run, vid, pid, f), ggP = loadGfsFill(run, vid, pid, f).catch(() => null);
   try { [st, D, key] = await Promise.all([viewStatic(vid), productFields(run, pid, f), getKey(pid, vid)]); }
   catch (e) {
     if (seq !== drawSeq) return;
@@ -1259,7 +1336,14 @@ async function render(lite) {
   let GF = null; try { GF = await gfP; } catch (e) { GF = null; }
   if (GF && (GF.st.W !== st.W || GF.st.H !== st.H)) GF = null;
   S.gapfill = !!GF;
-  const smp = !GF ? smp0 : (st_, F_, k_) => sampleRrfsGap(smp0, st_, F_, GF.st, GF.D.fill, k_, GF.gny, P.fill === "prt");
+  let GG = null; try { GG = await ggP; } catch (e) { GG = null; }
+  if (seq !== drawSeq || S.run !== run || S.view !== vid) return;
+  S.gfsFilled = GG ? GG.run : null; S.isoSmp = null;
+  const smpG0 = P.fill === "prt" ? sampleNN : (P.mask_edge || pid === "ssta") && P.min_show !== undefined ? (st_, F_, k_) => sampleMask(st_, F_, k_, P.min_show) : sample;   // GFS: as the GFS map samples it
+  const smp1 = !GF ? smp0 : (st_, F_, k_) => sampleRrfsGap(smp0, st_, F_, GF.st, GF.D.fill, k_, GF.gny, P.fill === "prt");
+  const WR = GG ? rrfsEdgeW(D) : null;
+  const smp = !GG ? smp1 : (st_, F_, k_) => sampleGfsGap(smp1, st_, F_, WR, smpG0, GG.st, GG.D.fill, k_, P.fill === "prt");
+  if (GG && D.iso && GG.D.iso) { const Ws = D._edgeWiso || (D._edgeWiso = rrfsEdgeW({ w: D.w, h: D.h, fill: D.iso })); S.isoSmp = { D, f: k_ => sampleGfsGap(sample, st, D.iso, Ws, sample, GG.st, GG.D.iso, k_, false) }; }
   const pal = palette(pid), mins = P.min_show, im = ctx.createImageData(st.W, st.H), o = im.data, F = D.fill, n = st.W * st.H;
   const vals = new Float32Array(n);
   if (lite) {   // half resolution: one sample per 2x2 block
@@ -1424,7 +1508,7 @@ function creditLines(pid, P, towns) {
   const L = [];
   if (P.clim === "pr" || /^qpf(a|pct)$/.test(pid)) L.push("Normals: PRISM Group, Oregon State University, https://prism.oregonstate.edu (accessed 30 Oct 2026); NOAA CPC & GPCP via NOAA PSL.");
   const noaa = S.gapfill ? "Data: NOAA/NCEP RRFS 3 km CONUS and 13 km North American (public domain)."
-    : m === "rrfsna" ? "Data: NOAA/NCEP RRFS (public domain)." : (pid === "t2m" ? "" : "Data: NOAA (public domain).");
+    : m === "rrfsna" ? "Data: NOAA/NCEP RRFS (public domain)." + (S.gfsFilled ? " GFS fills outside RRFS coverage." : "") : (pid === "t2m" ? "" : "Data: NOAA (public domain).");
   const a = [ec ? `Data: \u00a9 ${CREDIT_YEAR} ECMWF (www.ecmwf.int), CC BY 4.0. Modified.` : noaa];
   if (towns) a.push("Places: GeoNames (geonames.org), CC BY 4.0."); a.push("Basemap: Natural Earth.");
   L.push(a.filter(Boolean).join("  "));
@@ -2128,7 +2212,8 @@ function drawIsobars(ctx, st, D, P, gk, V, extraAvoid) {
   paintIsobars(ctx, I, all, labels);
 }
 function isoGeom(ctx, st, D, I, avoid) {
-  const G = cgrid(st, 4, k => sample(st, D.iso, k)), iso = G.g;   // only the 4 px points contour() reads: same lines
+  const smpI = S.isoSmp && S.isoSmp.D === D ? S.isoSmp.f : (k => sample(st, D.iso, k));   // 11-15: RRFS NA + GFS fill outside its domain
+  const G = cgrid(st, 4, smpI), iso = G.g;   // only the 4 px points contour() reads: same lines
   let lo = Infinity, hi = -Infinity;
   for (let k = 0; k < iso.length; k++) { const v = iso[k]; if (v < lo) lo = v; if (v > hi) hi = v; }
   const labels = [], all = [], sep = I.lab_sep || 120, sfx = I.suffix || "";
