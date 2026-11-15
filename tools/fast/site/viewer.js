@@ -621,7 +621,11 @@ const allProds = md => md._allP || (md._allP = (() => {
   // Copies only: the manifest's own product objects are not touched (an R2 manifest edit is not needed for this).
   for (const [k, P] of Object.entries(A)) if (P && P.isobars && (P.isobars.field || "mslp") === "mslp")
     A[k] = Object.assign({}, P, { isobars: Object.assign({}, P.isobars, ISO_MSLP), extra: typeof P.extra === "string" ? P.extra.replace(/isobars every 4 mb/g, "isobars every 2 mb") : P.extra });
+  // 11-15 (Benjamin site sweep, item 1): an anomaly product whose climatology is missing from this model's manifest entry is hidden
+  // (menus, Studio, Compare all read allProds) instead of throwing "Cannot read properties of undefined (reading 'hours')".
+  for (const [k, P] of Object.entries(A)) if (P && P.clim && !climOK(md, P.clim)) delete A[k];
   return A; })());
+const climOK = (md, varn) => { const C = (md.clim || {})[varn]; return !!(C && Array.isArray(C.files) && C.files.length && Array.isArray(C.ranges) && C.ranges.length === C.files.length); };
 const PRODS = () => allProds(MD()), VIEWS = () => MD().views;
 // When RRFS is selected, wider cameras stay in the view menu and load the 13 km
 // NA grid (rrfsna). Tight CONUS cameras stay on 3 km rrfs. Coast is ocean-centered
@@ -1027,7 +1031,8 @@ async function climMonth(m, varn, k) {   // static 16-bit (R*256+G) monthly mean
   climCache.set(key, p); return p;
 }
 async function climAt(run, varn, validIso) {   // months blended like aifs_maps.clim_at; t2m also between 00/06/12/18Z
-  const m = run.split("/")[0], C = S.man.models[m].clim[varn], v = new Date(validIso), mo = v.getUTCMonth(), mid = Date.UTC(v.getUTCFullYear(), mo, 15);
+  if (!climOK(S.man.models[run.split("/")[0]], varn)) throw new Error(`nodata:clim_${varn}`);   // 11-15: missing climatology = no data, not a TypeError
+  const m = run.split("/")[0], C = (S.man.models[m].clim || {})[varn], v = new Date(validIso), mo = v.getUTCMonth(), mid = Date.UTC(v.getUTCFullYear(), mo, 15);
   const m2 = (mo + (v.getTime() >= mid ? 1 : -1) + 12) % 12, w = Math.min(1, Math.abs(v.getTime() - mid) / (30.4 * 86400e3));
   let parts = [[mo, 1 - w], [m2, w]];
   if (C.hours) {

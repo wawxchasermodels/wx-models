@@ -683,6 +683,7 @@ def clim_static(m, out, LA, LO, var="z500", oro_m=None):
         vt = dt.datetime(2001, 1, 1) + dt.timedelta(hours=6) + np.arange(h.shape[0]) * dt.timedelta(hours=6)   # valid times (non-leap year)
         mon = np.array([t.month for t in vt]); hr = np.array([t.hour for t in vt])
         zfix = None if oro_m is None else -0.0065 * (oro_m - it(z["zs"]))
+        if zfix is not None: zfix = np.where(np.isfinite(zfix), zfix, 0.0)   # 11-15: RRFS NA orography is NaN outside its domain: no terrain fix there (was: NaN range -> t2m clim dropped)
         for k in range(12):
             for hh in (0, 6, 12, 18):
                 c = it(h[(mon == k + 1) & (hr == hh)].mean(0))
@@ -690,6 +691,7 @@ def clim_static(m, out, LA, LO, var="z500", oro_m=None):
                 slots.append(c * 1.8 + 32)
     elif var == "pw":   # moved to model terrain with a 2.3 km water-vapor scale height (as the old site's PW anomaly)
         zf = 1.0 if oro_m is None else np.exp(-(oro_m - it(z["zs"])) / 2300.0)
+        if oro_m is not None: zf = np.where(np.isfinite(zf), zf, 1.0)   # 11-15: same for PW (RRFS NA NaN orography outside its domain)
         slots = [it(h[k]) * zf for k in range(12)]
     else: slots = [it(h[k]) for k in range(12)]
     files, ranges = [], []
