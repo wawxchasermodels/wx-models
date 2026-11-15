@@ -778,9 +778,25 @@ function gfsFillRuns(run) {   // candidate GFS runs, best first
   const c = run.split("/")[1], L = ((S.man.runs || {}).gfs || []).filter(x => x <= c).sort().reverse();
   return L.slice(0, 3).map(x => "gfs/" + x);
 }
+async function gfsRawAt(g, name, f) {   // same-cycle cumulative field at arbitrary hour, for exact RRFS accumulation windows
+  const R = S.runs[g], fs = R.steps.filter(x => (x.ranges || {})[name]).map(x => x.f);
+  if (!fs.length || f < 0) return null;
+  if (fs.includes(f)) return getField(g, name, f);
+  const fa = Math.max(0, ...fs.filter(x => x < f)), fb = Math.min(...fs.filter(x => x > f));
+  if (!isFinite(fb) || fb - fa > 6) return null;
+  const B = await getField(g, name, fb), A = fa > 0 ? await getField(g, name, fa) : { v: new Float32Array(B.v.length) }, t = (f - fa) / (fb - fa), v = new Float32Array(B.v.length);
+  for (let k = 0; k < v.length; k++) v[k] = A.v[k] * (1 - t) + B.v[k] * t;
+  return { v, w: B.w, h: B.h };
+}
 async function gfsFieldsAt(g, pid, vt, P) {   // GFS product at valid time vt (ms): exact hour, else linear between its two hours
   await loadRun(g); const R_ = S.runs[g]; if (!R_ || !R_.steps) return null;
   const fg = (vt - Date.parse(R_.init)) / 36e5; if (!(fg > 0)) return null;
+  if (P.window && !P.wmax && !P.wmin && !P.wsum) {
+    const fld = P.wfield || "apcp", A = await gfsRawAt(g, fld, fg), B = await gfsRawAt(g, fld, fg - P.window);
+    if (!A || !B) return null; const fill = new Float32Array(A.v.length);
+    for (let k = 0; k < fill.length; k++) fill[k] = Math.max(0, A.v[k] - B.v[k]);
+    return { w: A.w, h: A.h, fill };
+  }
   const has = x => R_.steps.some(s_ => s_.f === x);
   if (has(fg)) return productFields(g, pid, fg);
   if (P.window) return null;
@@ -796,8 +812,10 @@ async function loadGfsFill(run, vid, pid, f) {
   const st = await stP;
   if (st._gfsNeed === undefined) { let need = false; for (let k = 0; k < st.idx.length && !need; k++) { const i = st.idx[k]; need = i < 0 || M.m[i] || M.m[i + 1] || M.m[i + st.gnx] || M.m[i + st.gnx + 1]; } st._gfsNeed = need; }
   if (!st._gfsNeed) return null;
-  if (!allProds(S.man.models.gfs || {})[pid]) return null;
-  const P = PRODS()[pid], acc = gfsAccum(P), step = (S.runs[run].steps || []).find(x => x.f === f); if (!step) return null;
+  const P = PRODS()[pid]; if (!P) return null;
+  // GFS has no menu entry for 1h totals, but its cumulative field can give that exact window (temporal interpolation at 1h).
+  if (!allProds(S.man.models.gfs || {})[pid] && !(P.window && !P.wmax && !P.wmin && !P.wsum)) return null;
+  const acc = gfsAccum(P), step = (S.runs[run].steps || []).find(x => x.f === f); if (!step) return null;
   const vt = Date.parse(step.valid), key = `${rk(run)}/${pid}/${f}`;
   S.gfsFill = S.gfsFill || new Map(); if (S.gfsFill.has(key)) return S.gfsFill.get(key);
   const p = (async () => {
