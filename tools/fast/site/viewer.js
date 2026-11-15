@@ -778,6 +778,15 @@ function gfsFillRuns(run) {   // candidate GFS runs, best first
   const c = run.split("/")[1], L = ((S.man.runs || {}).gfs || []).filter(x => x <= c).sort().reverse();
   return L.slice(0, 3).map(x => "gfs/" + x);
 }
+// RRFS products that are a plain running total (qpf = apcp since the run start) or an N-hour window sum: GFS gives the same
+// period from its own running total (any cycle at or before the RRFS cycle). Other accumulations (precip vs normal, Kuchera ...)
+// need the same GFS cycle.
+const GFS_CUM = new Set(["apcp"]);
+function gfsDiffWin(P, vt, t0) {
+  if (P.window && !P.wmax && !P.wmin && !P.wsum && GFS_CUM.has(P.wfield || "apcp")) return { fld: P.wfield || "apcp", h: P.window };
+  if (!P.window && !P.anom && (P.fields || []).length === 1 && P.fill === P.fields[0] && GFS_CUM.has(P.fill) && t0) return { fld: P.fill, h: (vt - t0) / 36e5 };
+  return null;
+}
 async function gfsRawAt(g, name, f) {   // same-cycle cumulative field at arbitrary hour, for exact RRFS accumulation windows
   const R = S.runs[g], fs = R.steps.filter(x => (x.ranges || {})[name]).map(x => x.f);
   if (!fs.length || f < 0) return null;
@@ -788,11 +797,12 @@ async function gfsRawAt(g, name, f) {   // same-cycle cumulative field at arbitr
   for (let k = 0; k < v.length; k++) v[k] = A.v[k] * (1 - t) + B.v[k] * t;
   return { v, w: B.w, h: B.h };
 }
-async function gfsFieldsAt(g, pid, vt, P) {   // GFS product at valid time vt (ms): exact hour, else linear between its two hours
+async function gfsFieldsAt(g, pid, vt, P, run0Init) {   // GFS product at valid time vt (ms): exact hour, else linear between its two hours
   await loadRun(g); const R_ = S.runs[g]; if (!R_ || !R_.steps) return null;
   const fg = (vt - Date.parse(R_.init)) / 36e5; if (!(fg > 0)) return null;
-  if (P.window && !P.wmax && !P.wmin && !P.wsum) {
-    const fld = P.wfield || "apcp", A = await gfsRawAt(g, fld, fg), B = await gfsRawAt(g, fld, fg - P.window);
+  const dw = gfsDiffWin(P, vt, run0Init);
+  if (dw) {   // a total over [vt - dw.h, vt]: difference of the GFS running total, so any GFS cycle at or before the RRFS one works
+    const fld = dw.fld, A = await gfsRawAt(g, fld, fg), B = await gfsRawAt(g, fld, fg - dw.h);
     if (!A || !B) return null; const fill = new Float32Array(A.v.length);
     for (let k = 0; k < fill.length; k++) fill[k] = Math.max(0, A.v[k] - B.v[k]);
     return { w: A.w, h: A.h, fill };
@@ -814,14 +824,15 @@ async function loadGfsFill(run, vid, pid, f) {
   if (!st._gfsNeed) return null;
   const P = PRODS()[pid]; if (!P) return null;
   // GFS has no menu entry for 1h totals, but its cumulative field can give that exact window (temporal interpolation at 1h).
-  if (!allProds(S.man.models.gfs || {})[pid] && !(P.window && !P.wmax && !P.wmin && !P.wsum)) return null;
-  const acc = gfsAccum(P), step = (S.runs[run].steps || []).find(x => x.f === f); if (!step) return null;
+  const t0 = Date.parse((S.runs[run] || {}).init), stp = (S.runs[run].steps || []).find(x => x.f === f), dwin = stp ? gfsDiffWin(P, Date.parse(stp.valid), t0) : null;
+  if (!allProds(S.man.models.gfs || {})[pid] && !dwin) return null;
+  const acc = gfsAccum(P) && !dwin, step = (S.runs[run].steps || []).find(x => x.f === f); if (!step) return null;
   const vt = Date.parse(step.valid), key = `${rk(run)}/${pid}/${f}`;
   S.gfsFill = S.gfsFill || new Map(); if (S.gfsFill.has(key)) return S.gfsFill.get(key);
   const p = (async () => {
     for (const g of gfsFillRuns(run)) {
       if (acc && g.split("/")[1] !== run.split("/")[1]) continue;
-      let Dg = null; try { Dg = await gfsFieldsAt(g, pid, vt, P); } catch (e) { Dg = null; }
+      let Dg = null; try { Dg = await gfsFieldsAt(g, pid, vt, P, t0); } catch (e) { Dg = null; }
       if (!Dg || !Dg.fill) continue;
       let sg = null; try { sg = await mateViewStatic(vid, g); } catch (e) { sg = null; }
       if (!sg || sg.W !== st.W || sg.H !== st.H) continue;
