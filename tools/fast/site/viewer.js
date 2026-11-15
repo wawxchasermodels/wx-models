@@ -1025,7 +1025,7 @@ async function climMonth(m, varn, k) {   // static 16-bit (R*256+G) monthly mean
   const key = `${m}/${varn}/${k}`; if (climCache.has(key)) return climCache.get(key);
   const p = (async () => {
     const C = S.man.models[m].clim[varn], I = await getPixels(DATA + C.files[k] + SV()), [lo, hi] = C.ranges[k], n = I.w * I.h, o = new Float32Array(n);
-    for (let i = 0; i < n; i++) o[i] = lo + (I.px[i * 4] * 256 + I.px[i * 4 + 1]) / 65535 * (hi - lo);
+    for (let i = 0; i < n; i++) o[i] = I.px[i * 4 + 2] === 255 ? NaN : lo + (I.px[i * 4] * 256 + I.px[i * 4 + 1]) / 65535 * (hi - lo);   // 11-15: blue 255 = outside the model domain (RRFS NA), no data
     return o;
   })();
   climCache.set(key, p); return p;
@@ -1368,9 +1368,9 @@ async function render(lite) {
   const [r0, r1, c0, c1] = V.cut;                                            // same rows/cols temp_maps.cut() keeps
   if (!D.pct) D.pct = {};
   if (!D.pct[vid]) { const a = new Float32Array(Math.ceil((r1 - r0) / 2) * Math.ceil((c1 - c0) / 2)); let n = 0;   // every 2nd cell
-    for (let r = r0; r < r1; r += 2) for (let c = c0; c < c1; c += 2) a[n++] = D.fill[r * D.w + c]; D.pct[vid] = a.subarray(0, n).sort(); }
+    for (let r = r0; r < Math.min(r1, D.h); r += 2) for (let c = c0; c < Math.min(c1, D.w); c += 2) { const v = D.fill[r * D.w + c]; if (Number.isFinite(v)) a[n++] = v; } D.pct[vid] = a.subarray(0, n).sort(); }   // 11-15: no-data cells (NaN) and rows past an older, shorter run are not part of the "in view" range
   const fin = D.pct[vid];
-  const pc = p => fin[Math.min(fin.length - 1, Math.max(0, Math.round(p / 100 * (fin.length - 1))))];
+  const pc = p => fin.length ? fin[Math.min(fin.length - 1, Math.max(0, Math.round(p / 100 * (fin.length - 1))))] : NaN;
   let extra = (P.isobars && !D.iso && P.extra_noh ? P.extra_noh : P.extra).replace("{lo}", pc(P.pct[0]).toFixed(P.dec || 0)).replace("{hi}", pc(P.pct[1]).toFixed(P.dec || 0));
   if (pid === "gust10" && run.startsWith("eps/") && f <= 144 && f % 3 === 0) extra = extra.replace("in the 6 h ending", "in the 3 h ending");   // 10-31 EPS 3-hourly to F+144
   const coastNow = coastShown(V);

@@ -699,6 +699,7 @@ def clim_static(m, out, LA, LO, var="z500", oro_m=None):
         lo, hi = float(np.floor(a.min())), float(np.ceil(a.max())); hi = max(hi, lo + 1)
         q = np.clip(np.rint((a - lo) / (hi - lo) * 65535), 0, 65535).astype(np.uint32)
         rgb = np.zeros(a.shape + (3,), np.uint8); rgb[..., 0] = q >> 8; rgb[..., 1] = q & 255
+        if oro_m is not None and not np.isfinite(oro_m).all(): rgb[~np.isfinite(oro_m), 2] = 255   # 11-15: B=255 = outside the model's own domain (RRFS NA corners); viewer reads it as no data
         f_ = f"static/clim_{var}_{m}_{k:02d}.png"; Image.fromarray(rgb, "RGB").save(f"{out}/{f_}", optimize=True)
         files.append(f_); ranges.append([lo, hi])
     d = dict(files=files, ranges=ranges, units=CLIM_UNITS[var], source=CLIM_SOURCE.get(var, "NCEP/NCAR Reanalysis 1 1991-2020 (NOAA PSL)"))
