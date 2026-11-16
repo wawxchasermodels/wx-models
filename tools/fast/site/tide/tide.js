@@ -200,14 +200,16 @@ async function fetchJsonOk(u) {
 }
 function recFreshness(rec) {
   if (!rec) return -1;
-  const c = cycleMs(rec);
-  if (c != null) return c;
-  if (rec.refreshed_at) { const t = Date.parse(rec.refreshed_at); if (isFinite(t)) return t; }
-  if (rec.last_day) { const t = Date.parse(rec.last_day + "T00:00:00Z"); if (isFinite(t)) return t; }
   let last = -1;
+  const bump = (t) => { if (isFinite(t) && t > last) last = t; };
+  const c = cycleMs(rec);
+  if (c != null) bump(c);
+  if (rec.refreshed_at) bump(Date.parse(rec.refreshed_at));
+  if (rec.generated_at) bump(Date.parse(rec.generated_at));
+  if (rec.last_day) bump(Date.parse(rec.last_day + "T00:00:00Z"));
   if (rec.stations) {
     for (const row of Object.values(rec.stations)) {
-      if (row && row.last_day) { const t = Date.parse(row.last_day + "T00:00:00Z"); if (isFinite(t) && t > last) last = t; }
+      if (row && row.last_day) bump(Date.parse(row.last_day + "T00:00:00Z"));
     }
   }
   return last;
