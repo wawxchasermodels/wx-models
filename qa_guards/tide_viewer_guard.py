@@ -278,9 +278,24 @@ def flood_triple_check():
 FLABEL_ORDER = ("minor", "moderate", "major")
 
 def check_flood_labels(tag, q, phone=False):
-    """Full-width flood lines with far-left names; knockouts only where a line would run through a word."""
+    """Full-width flood lines with far-left names; knockouts only where a line would run through a word.
+    On the phone page, in-plot names are replaced by a compact banner above the plot."""
     labs = q.get("floodLabels") or []
     exp = sorted(q.get("floodDrawn") or [])
+    banner = q.get("floodBanner")
+    if phone:
+        if labs:
+            fail(f"flood: {tag} phone still has in-plot flood names {[l['k'] for l in labs]} (should be in the banner above the plot)")
+        if banner:
+            parts = banner.get("parts") or []
+            if not (banner.get("text") or parts):
+                fail(f"flood: {tag} phone banner is empty")
+            blob = " ".join([banner.get("text") or ""] + [str(p.get("text") or "") for p in parts])
+            if exp and "ft" not in blob:
+                fail(f"flood: {tag} phone banner missing foot values ({blob!r})")
+        elif exp and not q.get("hover"):
+            fail(f"flood: {tag} phone has flood lines but no banner above the plot")
+        return
     if sorted(l["k"] for l in labs) != exp:
         fail(f"flood: {tag} labels {[l['k'] for l in labs]} != lines {exp}")
         return
@@ -588,8 +603,8 @@ async def tide_page(br, W, H, dpr, phone, tag):
         try: await pg.wait_for_function("(n) => window.__tideDrawn > n", arg=n0, timeout=10000)
         except Exception as e: fail(f"{tag}: Flood levels off did not redraw ({e})")
         await pg.wait_for_timeout(150)
-        qoff = await pg.evaluate("() => { const q = window.TIDE.qa(), b = document.getElementById('floodtog'); return { floodOn: q.floodOn, drawn: q.floodDrawn, labels: q.floodLabels, pressed: b && b.getAttribute('aria-pressed'), ls: localStorage.getItem('tide:flood') }; }")
-        if qoff.get("floodOn") or qoff.get("drawn") or qoff.get("labels") or qoff.get("pressed") != "false":
+        qoff = await pg.evaluate("() => { const q = window.TIDE.qa(), b = document.getElementById('floodtog'); return { floodOn: q.floodOn, drawn: q.floodDrawn, labels: q.floodLabels, banner: q.floodBanner, pressed: b && b.getAttribute('aria-pressed'), ls: localStorage.getItem('tide:flood') }; }")
+        if qoff.get("floodOn") or qoff.get("drawn") or qoff.get("labels") or qoff.get("banner") or qoff.get("pressed") != "false":
             fail(f"{tag}: Flood levels off still shows lines/labels ({qoff})")
         if qoff.get("ls") != "0": fail(f"{tag}: Flood levels off did not persist to localStorage ({qoff.get('ls')!r})")
         # re-hover / re-tap and confirm flood rows are gone, readout still outside the plot
@@ -609,10 +624,17 @@ async def tide_page(br, W, H, dpr, phone, tag):
         await pg.click("#floodtog")
         try: await pg.wait_for_function("(n) => window.__tideDrawn > n", arg=n1, timeout=10000)
         except Exception as e: fail(f"{tag}: Flood levels on did not redraw ({e})")
-        qon = await pg.evaluate("() => { const q = window.TIDE.qa(), b = document.getElementById('floodtog'); return { floodOn: q.floodOn, drawn: q.floodDrawn, labels: q.floodLabels, pressed: b && b.getAttribute('aria-pressed'), ls: localStorage.getItem('tide:flood') }; }")
-        if not qon.get("floodOn") or not qon.get("drawn") or not qon.get("labels") or qon.get("pressed") != "true":
-            fail(f"{tag}: Flood levels on did not restore lines/labels ({ {k: qon.get(k) for k in ('floodOn','drawn','pressed','ls')} })")
-        check_flood_labels(f"{tag} flood-on", {"floodLabels": qon.get("labels"), "floodDrawn": qon.get("drawn"), "floodLabelNote": (await pg.evaluate('() => window.TIDE.qa().floodLabelNote'))}, phone=phone)
+        qon = await pg.evaluate("() => { const q = window.TIDE.qa(), b = document.getElementById('floodtog'); return { floodOn: q.floodOn, drawn: q.floodDrawn, labels: q.floodLabels, banner: q.floodBanner, pressed: b && b.getAttribute('aria-pressed'), ls: localStorage.getItem('tide:flood') }; }")
+        if not qon.get("floodOn") or not qon.get("drawn") or qon.get("pressed") != "true":
+            fail(f"{tag}: Flood levels on did not restore lines ({ {k: qon.get(k) for k in ('floodOn','drawn','pressed','ls')} })")
+        if phone:
+            if qon.get("labels"):
+                fail(f"{tag}: Flood levels on restored in-plot names on the phone ({qon.get('labels')})")
+            if not qon.get("banner"):
+                fail(f"{tag}: Flood levels on did not restore the phone flood banner")
+        elif not qon.get("labels"):
+            fail(f"{tag}: Flood levels on did not restore labels ({ {k: qon.get(k) for k in ('floodOn','drawn','pressed','ls')} })")
+        check_flood_labels(f"{tag} flood-on", {"floodLabels": qon.get("labels"), "floodDrawn": qon.get("drawn"), "floodBanner": qon.get("banner"), "floodLabelNote": (await pg.evaluate('() => window.TIDE.qa().floodLabelNote'))}, phone=phone)
         # persist across reload
         n2 = await pg.evaluate("() => window.__tideDrawn")
         await pg.click("#floodtog")

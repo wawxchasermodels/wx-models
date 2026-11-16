@@ -58,6 +58,52 @@ if (!DAYS.includes(T.days)) T.days = 9;
 let D = null, seq = 0;
 window.__tideDrawn = 0;
 
+// Phone-page only view (pinch zoom / pan). Desktop and Studio stay at 1x and are not touched.
+const ZMAX = 8;
+const zoom = { z: 1, t0: 0, t1: 0, v0: 0, v1: 0, baseT0: 0, baseT1: 0, baseV0: 0, baseV1: 0 };
+function zoomReset() { zoom.z = 1; zoom.t0 = zoom.t1 = zoom.v0 = zoom.v1 = 0; }
+function zoomActive() { return !STUDIO && zoom.z > 1.001; }
+function clampNum(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function setZoomAround(z, tA, vA, xFrac, yFrac) {
+  const bT0 = zoom.baseT0, bT1 = zoom.baseT1, bV0 = zoom.baseV0, bV1 = zoom.baseV1;
+  if (!(bT1 > bT0) || !(bV1 > bV0)) return;
+  z = clampNum(z, 1, ZMAX);
+  if (z <= 1.001) { zoomReset(); return; }
+  xFrac = clampNum(xFrac, 0, 1); yFrac = clampNum(yFrac, 0, 1);
+  const tSpan = (bT1 - bT0) / z, vSpan = (bV1 - bV0) / z;
+  let t0 = tA - xFrac * tSpan, t1 = t0 + tSpan;
+  let v0 = vA - yFrac * vSpan, v1 = v0 + vSpan;
+  if (t0 < bT0) { t0 = bT0; t1 = t0 + tSpan; }
+  if (t1 > bT1) { t1 = bT1; t0 = t1 - tSpan; }
+  if (v0 < bV0) { v0 = bV0; v1 = v0 + vSpan; }
+  if (v1 > bV1) { v1 = bV1; v0 = v1 - vSpan; }
+  zoom.z = z; zoom.t0 = t0; zoom.t1 = t1; zoom.v0 = v0; zoom.v1 = v1;
+}
+function panZoomBy(dT, dV) {
+  if (!zoomActive()) return;
+  zoom.t0 += dT; zoom.t1 += dT; zoom.v0 += dV; zoom.v1 += dV;
+  const bT0 = zoom.baseT0, bT1 = zoom.baseT1, bV0 = zoom.baseV0, bV1 = zoom.baseV1;
+  const tSpan = zoom.t1 - zoom.t0, vSpan = zoom.v1 - zoom.v0;
+  if (zoom.t0 < bT0) { zoom.t0 = bT0; zoom.t1 = bT0 + tSpan; }
+  if (zoom.t1 > bT1) { zoom.t1 = bT1; zoom.t0 = bT1 - tSpan; }
+  if (zoom.v0 < bV0) { zoom.v0 = bV0; zoom.v1 = bV0 + vSpan; }
+  if (zoom.v1 > bV1) { zoom.v1 = bV1; zoom.v0 = bV1 - vSpan; }
+}
+function fitZoom(baseT0, baseT1, baseV0, baseV1) {
+  zoom.baseT0 = baseT0; zoom.baseT1 = baseT1; zoom.baseV0 = baseV0; zoom.baseV1 = baseV1;
+  if (zoom.z <= 1.001) { zoomReset(); return; }
+  // Keep z and the current window, clamped to the (possibly new) 1x bounds.
+  setZoomAround(zoom.z, (zoom.t0 + zoom.t1) / 2, (zoom.v0 + zoom.v1) / 2, 0.5, 0.5);
+}
+function syncZoomChrome() {
+  const cv = $("tc"), btn = $("zoomreset");
+  if (cv) cv.style.touchAction = zoomActive() ? "none" : "pan-y";
+  if (btn) {
+    const phone = !STUDIO && cv && cv.clientHeight > cv.clientWidth * 1.2;
+    btn.hidden = !(phone && zoomActive());
+  }
+}
+
 // ---- time helpers (Pacific) ----
 const fmtParts = new Intl.DateTimeFormat("en-US", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 function tzOff(ms) { const p = {}; for (const x of fmtParts.formatToParts(new Date(ms))) p[x.type] = x.value;
@@ -445,6 +491,10 @@ function holdLast(pts, t) {
 }
 
 async function load() {
+  zoomReset(); syncZoomChrome();
+  // t3131u: hide a leftover hover strip immediately so flood numbers (and every other row)
+  // cannot stay on screen from the previous station after the chart has already redrawn.
+  hoverT = null; window.__tideHover = null; const _tip = $("tip"); if (_tip) _tip.hidden = true;
   const my = ++seq; const R = range(); const now = R.now;
   setMsg("Loading tides\u2026");
   const key = T.st, st = sidOf(key), b0 = Math.min(R.start, now - SLOW_DAYS * DAY), eP = Math.max(R.end, now) + 3 * HR;
@@ -632,35 +682,75 @@ function drawChart(c, W, H, opt) {
   let lo = Infinity, hi = -Infinity; const scan = (a) => { for (const [, v] of a) { if (v < lo) lo = v; if (v > hi) hi = v; } };
   scan(D.pred); scan(D.obs); scan(D.cond); scan(D.ver); if (T.flood) { const hd = hi; for (const f of D.floods) if (f.v < hd + 3) hi = Math.max(hi, f.v); }   // same rule as minor, per level; skipped when Flood levels is off
   const padY = (hi - lo) * 0.08 + 0.3; lo -= padY; hi += padY;
-  const ys = niceStep(hi - lo, portrait ? 10 : 7); lo = Math.floor(lo / ys) * ys; hi = Math.ceil(hi / ys) * ys;
-  const X = (t) => X0 + (t - R.start) / (R.end - R.start) * (X1 - X0), Y = (v) => Y1 - (v - lo) / (hi - lo) * (Y1 - Y0);
+  const ys0 = niceStep(hi - lo, portrait ? 10 : 7); lo = Math.floor(lo / ys0) * ys0; hi = Math.ceil(hi / ys0) * ys0;
+  const phonePage = !STUDIO && portrait, baseLo = lo, baseHi = hi;
+  if (phonePage) fitZoom(R.start, R.end, baseLo, baseHi);
+  else if (zoom.z !== 1) zoomReset();
+  const t0 = (phonePage && zoomActive()) ? zoom.t0 : R.start;
+  const t1 = (phonePage && zoomActive()) ? zoom.t1 : R.end;
+  if (phonePage && zoomActive()) { lo = zoom.v0; hi = zoom.v1; }
+  const ys = (phonePage && zoomActive()) ? niceStep(hi - lo, portrait ? 10 : 7) : ys0;
+  const X = (t) => X0 + (t - t0) / (t1 - t0) * (X1 - X0), Y = (v) => Y1 - (v - lo) / (hi - lo) * (Y1 - Y0);
   // grid: days + y
   c.lineWidth = 1 * s; c.strokeStyle = COL.grid; c.font = F(600, 12.5); c.fillStyle = COL.axis;
   c.textAlign = "right"; c.textBaseline = "middle";
   for (let v = lo; v <= hi + 1e-9; v += ys) { const y = Math.round(Y(v)) + 0.5; c.beginPath(); c.moveTo(X0, y); c.lineTo(X1, y); c.stroke(); c.fillText(`${+v.toFixed(2)}`, X0 - 8 * s, y); }
   c.save(); c.translate(pad + 8 * s, (Y0 + Y1) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.fillText("ft (MLLW)", 0, 0); c.restore();
   // 11-15 (Benjamin): small M/D (11/15) centered under every midnight grid line, replacing the every-Nth "Nov 15" / weekday labels. Font shrinks to fit (phone 390px included).
-  const nd = Math.round((R.end - R.start) / DAY), dayW = (X1 - X0) / nd;
+  const nd = Math.round((t1 - t0) / DAY), dayW = nd > 0 ? (X1 - X0) / nd : (X1 - X0);
   c.textAlign = "center"; c.textBaseline = "top";
   const mdLab = (mm, dd) => `${+mm}/${+dd}`;
   let dFs = 10; const dGap = 3 * s;
   const mdW = (fs) => { c.font = F(600, fs); return c.measureText("12/31").width; };
-  while (dFs > 8 && mdW(dFs) + dGap > dayW) dFs -= 0.5;
+  while (dFs > 8 && nd > 0 && mdW(dFs) + dGap > dayW) dFs -= 0.5;
   c.font = F(600, dFs);
   // 11-15 (Benjamin t3111s12173): when even the smallest font cannot fit a label per day (30-day phone), label every Nth day
   // and skip any label that would still touch its neighbour. Ranges that fit (desktop, 7/14-day phone) keep every daily label.
-  const dStep = mdW(dFs) + dGap > dayW ? Math.ceil((mdW(dFs) + dGap) / dayW) : 1; c.font = F(600, dFs); let dLastR = -Infinity;
-  for (let k = 0; k <= nd; k++) { const [yy, mm, dd] = ymdLocal(R.start + k * DAY + 12 * HR).split("-").map(Number), t = localMidnight(yy, mm, dd); if (t > R.end + HR) break;
-    const x = Math.round(X(t)) + 0.5; c.strokeStyle = COL.grid; c.beginPath(); c.moveTo(x, Y0); c.lineTo(x, Y1); c.stroke();
+  const dStep = (nd > 0 && mdW(dFs) + dGap > dayW) ? Math.ceil((mdW(dFs) + dGap) / dayW) : 1; c.font = F(600, dFs); let dLastR = -Infinity;
+  const axisStart = t0, axisEnd = t1;
+  for (let k = 0; k <= Math.max(nd, 1); k++) { const [yy, mm, dd] = ymdLocal(axisStart + k * DAY + 12 * HR).split("-").map(Number), t = localMidnight(yy, mm, dd); if (t > axisEnd + HR) break;
+    if (t < axisStart - HR) continue;
+    const x = Math.round(X(t)) + 0.5; if (x < X0 - 1 || x > X1 + 1) continue;
+    c.strokeStyle = COL.grid; c.beginPath(); c.moveTo(x, Y0); c.lineTo(x, Y1); c.stroke();
     const lab = mdLab(mm, dd), tw = c.measureText(lab).width; let lx = x;
     if (lx - tw / 2 < 0) lx = tw / 2; if (lx + tw / 2 > W) lx = W - tw / 2;
     if (k % dStep !== 0 || lx - tw / 2 < dLastR + dGap) continue;
     dLastR = lx + tw / 2; c.fillStyle = COL.axis; c.fillText(lab, lx, Y1 + 7 * s); }
+  // When pinched in far enough that midnight labels are sparse, add 12-hour (or 6-hour) ticks.
+  // Never label 4 AM or 4 PM (standing 12-hour-label rule). 1x path above is unchanged in result for full-range views.
+  if (phonePage && zoomActive() && (t1 - t0) <= 2.5 * DAY) {
+    const stepH = (t1 - t0) <= 1.25 * DAY ? 6 : 12;
+    c.font = F(600, Math.min(dFs, 10));
+    for (let t = Math.ceil(t0 / (stepH * HR)) * (stepH * HR); t <= t1 + 1; t += stepH * HR) {
+      const parts = fmtParts.formatToParts(new Date(t)), hh = +(parts.find((p) => p.type === "hour") || {}).value, mm = +(parts.find((p) => p.type === "minute") || {}).value;
+      if (mm) continue;
+      if (hh === 4 || hh === 16) continue;
+      if (hh === 0) continue; // midnight already has the M/D label
+      const x = Math.round(X(t)) + 0.5; if (x < X0 + 8 || x > X1 - 8) continue;
+      const lab = fTime.format(new Date(t));
+      if (/\b4\s*(AM|PM)\b/i.test(lab)) continue;
+      const tw = c.measureText(lab).width;
+      if (x - tw / 2 < dLastR + dGap && hh !== 12) continue;
+      c.strokeStyle = "rgba(44,48,57,0.85)"; c.beginPath(); c.moveTo(x, Y0); c.lineTo(x, Y1); c.stroke();
+      c.fillStyle = COL.axis; c.fillText(lab, x, Y1 + 7 * s);
+    }
+  }
   c.strokeStyle = "#4a4f5a"; c.strokeRect(X0, Y0, X1 - X0, Y1 - Y0);
   // clip plot
   c.save(); c.beginPath(); c.rect(X0, Y0, X1 - X0, Y1 - Y0); c.clip();
-  window.__tideFloodDrawn = []; window.__tideFloodLabels = []; window.__tideFloodLabelNote = null; const fTag = [];
+  window.__tideFloodDrawn = []; window.__tideFloodLabels = []; window.__tideFloodLabelNote = null; window.__tideFloodBanner = null; const fTag = [];
   const fOn = T.flood ? D.floods.filter((f) => f.v >= lo && f.v <= hi) : [];
+  const phoneFloodBar = phonePage && T.flood && (D.floods || []).length;
+  // Phone page: flood names move to the compact line above the plot (they collided with peaks).
+  // Dashed stage lines stay. Desktop / Studio keep the on-line names unchanged.
+  let fLabs = [];
+  if (phonePage) {
+    const fLineW = 2 * s;
+    const dashSeg = (x0, y, x1, col) => { if (x1 - x0 < 0.5) return; c.strokeStyle = col; c.lineWidth = fLineW; c.setLineDash([9 * s, 6 * s]); c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); c.setLineDash([]); };
+    for (const f of fOn) dashSeg(X0, Y(f.v), X1, FCOL[f.k]);
+    window.__tideFloodLabels = [];
+    window.__tideFloodDrawn = fOn.map((f) => f.k);
+  } else {
   // t3052u: every flood line spans the full plot. Names sit at the far left, 9.5 CSS px (Studio: 9.5*s),
   // bottom 2 px above their own line. If another line would run through a word, knock out a short gap
   // in that line only (chart-bg, a few px past the box). Shrink to 9 px if words overlap; only then shift the higher word right.
@@ -677,7 +767,7 @@ function drawChart(c, W, H, opt) {
   const yOverlap = (a, b) => a.y0 < b.y1 && b.y0 < a.y1;
   const anyVertOverlap = (a) => { for (let i = 0; i < a.length; i++) for (let j = i + 1; j < a.length; j++) if (yOverlap(a[i], a[j]) && a[i].x0 < a[j].x1 && a[j].x0 < a[i].x1) return true; return false; };
   const placeLeft = (fs) => fOn.map((f) => boxAt(f, fs, X0 + fPadX));
-  let fCss = fTarget, fLabs = placeLeft(fCss);
+  let fCss = fTarget; fLabs = placeLeft(fCss);
   while (fCss > fMin + 0.01 && anyVertOverlap(fLabs)) { fCss = Math.max(fMin, Math.round((fCss - 0.5) * 10) / 10); fLabs = placeLeft(fCss); }
   const shifted = [];
   if (anyVertOverlap(fLabs)) {
@@ -701,6 +791,7 @@ function drawChart(c, W, H, opt) {
     for (const b of fLabs) { c.lineWidth = fHalo; c.strokeStyle = COL.bg; c.strokeText(b.lab, b.x0, b.base); c.fillStyle = FCOL[b.k]; c.fillText(b.lab, b.x0, b.base); } });
   window.__tideFloodLabels = fLabs.map((b) => ({ k: b.k, x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, ly: b.ly, lineX0: b.lineX0, lineX1: b.lineX1, knockouts: b.knockouts, offset: b.offset, plotX0: b.plotX0, plotX1: b.plotX1, fontCss: b.fontCss, lineW: b.lineW, s: b.s }));
   window.__tideFloodDrawn = fOn.map((f) => f.k);
+  }
   const line = (pts, col, w, gapMs) => { if (!pts.length) return; c.strokeStyle = col; c.lineWidth = w * s; c.lineJoin = "round"; c.lineCap = "round"; c.beginPath(); let pen = false, lt = 0;
     for (const [t, v] of pts) { const x = X(t), y = Y(v); if (!pen || (gapMs && t - lt > gapMs)) { c.moveTo(x, y); pen = true; } else c.lineTo(x, y); lt = t; } c.stroke(); };
   line(D.pred, COL.pred, 2.2);
@@ -717,7 +808,7 @@ function drawChart(c, W, H, opt) {
   for (const t of fTag) { c.save(); t(); c.restore(); }   // flood names (plain, on top of their lines) over the curves
   // now line
   window.__tideNowLabel = null;
-  if (D.now >= R.start && D.now <= R.end) { const x = Math.round(X(D.now)) + 0.5; c.strokeStyle = COL.now; c.lineWidth = 1.6 * s; c.setLineDash([6 * s, 5 * s]); c.beginPath(); c.moveTo(x, Y0); c.lineTo(x, Y1); c.stroke(); c.setLineDash([]);
+  if (D.now >= t0 && D.now <= t1) { const x = Math.round(X(D.now)) + 0.5; c.strokeStyle = COL.now; c.lineWidth = 1.6 * s; c.setLineDash([6 * s, 5 * s]); c.beginPath(); c.moveTo(x, Y0); c.lineTo(x, Y1); c.stroke(); c.setLineDash([]);
     c.font = F(800, 12.5); c.textBaseline = "top"; const lab = `Now ${fTime.format(new Date(D.now))}`, tw = c.measureText(lab).width + 12 * s, th = 20 * s;
     let lx2 = Math.min(Math.max(x - tw / 2, X0 + 2), X1 - tw - 2);
     // Default: just under the top of the plot. If that pill would cover a flood-stage word (typical on a
@@ -742,16 +833,41 @@ function drawChart(c, W, H, opt) {
     c.fillStyle = "rgba(21,23,28,0.85)"; c.fillRect(lx2, ny, tw, th); c.fillStyle = COL.now; c.textAlign = "left"; c.fillText(lab, lx2 + 6 * s, ny + 4 * s);
     window.__tideNowLabel = { x: lx2, y: ny, w: tw, h: th, lab }; }
   // t3052u: vertical crosshair at the hover / touch-hold time
-  if (opt.hoverT != null && opt.hoverT >= R.start && opt.hoverT <= R.end) { const hx = Math.round(X(opt.hoverT)) + 0.5;
+  if (opt.hoverT != null && opt.hoverT >= t0 && opt.hoverT <= t1) { const hx = Math.round(X(opt.hoverT)) + 0.5;
     c.strokeStyle = "rgba(244,242,238,0.92)"; c.lineWidth = 1.2 * s; c.setLineDash([]); c.beginPath(); c.moveTo(hx, Y0); c.lineTo(hx, Y1); c.stroke(); }
-  // high-tide labels (prediction in blue; conditional in amber when it exists)
-  const pxPerDay = (X1 - X0) / nd;
-  if (pxPerDay >= 70 * s) { c.font = F(700, 11.5); c.textAlign = "center"; c.textBaseline = "bottom";
-    for (const e of extremes(D.pred, R.start, R.end)) { if (!e.hi) continue; const x = X(e.t); let y = Y(e.v) - 6 * s;
+  // high-tide labels (prediction in blue; conditional in amber when it exists).
+  // Phone: off, so the curves stay clear (values remain in the hover readout).
+  const pxPerDay = (X1 - X0) / Math.max(nd, 0.25);
+  if (!phonePage && pxPerDay >= 70 * s) { c.font = F(700, 11.5); c.textAlign = "center"; c.textBaseline = "bottom";
+    for (const e of extremes(D.pred, t0, t1)) { if (!e.hi) continue; const x = X(e.t); let y = Y(e.v) - 6 * s;
       const cv = interp(D.cond, e.t); c.lineJoin = "round"; c.lineWidth = 4 * s; c.strokeStyle = COL.bg;
       if (cv != null) { const yc = Math.min(Y(cv) - 7 * s, y - 15 * s); c.strokeText(cv.toFixed(1), x, yc); c.fillStyle = COL.cond; c.fillText(cv.toFixed(1), x, yc); }
       c.strokeText(e.v.toFixed(1), x, y); c.fillStyle = COL.pred; c.fillText(e.v.toFixed(1), x, y); } }
   c.restore();
+  // Phone: compact official flood levels in the reserved slot above the plot (hidden while the hover readout uses the slot).
+  if (phoneFloodBar && slotBox && !opt.hoverT) {
+    const parts = D.floods.map((f) => ({ k: f.k, lab: f.lab, v: f.v, text: `${f.lab} ${f.v.toFixed(1)} ft`, col: FCOL[f.k] }));
+    const mid = "  \u00b7  ";
+    let fs = 12.5;
+    const measure = () => {
+      c.font = F(700, fs);
+      return parts.reduce((w, p, i) => w + c.measureText(p.text).width + (i ? c.measureText(mid).width : 0), 0);
+    };
+    while (fs > 9 && measure() > slotBox.w - 4 * s) fs -= 0.5;
+    const total = measure();
+    let x = slotBox.x + Math.max(0, (slotBox.w - total) / 2);
+    const y = slotBox.y + slotBox.h * 0.62;
+    c.textAlign = "left"; c.textBaseline = "middle";
+    const boxes = [];
+    parts.forEach((part, i) => {
+      if (i) { c.font = F(600, fs); c.fillStyle = COL.axis; c.fillText(mid, x, y); x += c.measureText(mid).width; }
+      c.font = F(700, fs); c.fillStyle = part.col; c.fillText(part.text, x, y);
+      const w = c.measureText(part.text).width;
+      boxes.push({ k: part.k, text: part.text, v: part.v, x0: x, x1: x + w, y, col: part.col });
+      x += w;
+    });
+    window.__tideFloodBanner = { x: slotBox.x, y: slotBox.y, w: slotBox.w, h: slotBox.h, fs, parts: boxes, text: parts.map((p) => p.text).join(" · ") };
+  }
   // info
   c.font = F(600, infoFs); c.fillStyle = "rgba(236,239,244,0.92)"; c.textAlign = "left"; c.textBaseline = "alphabetic";
   const infoTop = H - bottomInfo + (SB && portrait ? SB.h + 12 * s : 0);
@@ -761,10 +877,10 @@ function drawChart(c, W, H, opt) {
   const axisBox = { x: X0, y: Y1, w: X1 - X0, h: axisH };
   const axisYBox = { x: 0, y: Y0, w: X0, h: Y1 - Y0 };
   const notesBox = { x: pad, y: infoTop, w: W - 2 * pad, h: wrapped.length * lh };
-  const layout = { X0, X1, Y0, Y1, W, H, slotH: phoneSlotH };
-  window.__tideChrome = { slot: slotBox, legend: legendBox, axis: axisBox, axisY: axisYBox, stats: window.__tideStatsBox, notes: notesBox, layout };
+  const layout = { X0, X1, Y0, Y1, W, H, slotH: phoneSlotH, t0, t1, lo, hi, z: phonePage ? zoom.z : 1 };
+  window.__tideChrome = { slot: slotBox, legend: legendBox, axis: axisBox, axisY: axisYBox, stats: window.__tideStatsBox, notes: notesBox, layout, floodBanner: window.__tideFloodBanner || null };
   c.restore();
-  return { X0, X1, Y0, Y1, X, Y, lo, hi, slot: slotBox, legend: legendBox, axis: axisBox, axisY: axisYBox, stats: window.__tideStatsBox, notes: notesBox, layout };
+  return { X0, X1, Y0, Y1, X, Y, lo, hi, t0, t1, z: phonePage ? zoom.z : 1, slot: slotBox, legend: legendBox, axis: axisBox, axisY: axisYBox, stats: window.__tideStatsBox, notes: notesBox, layout };
 }
 
 function statsBox(c, x, y, w, h, s, F) {
@@ -878,7 +994,8 @@ function applyHover(clientX, clientY, fromTouch) {
   if (!D || !geom) return;
   const cv = $("tc"), b = cv.getBoundingClientRect(), x = clientX - b.left, y = clientY - b.top;
   if (x < geom.X0 || x > geom.X1 || y < geom.Y0 || y > geom.Y1) { if (!fromTouch) clearHover(); else { const tip = $("tip"); if (tip) tip.hidden = true; hoverT = null; window.__tideHover = null; draw(); } return; }
-  const t = D.R.start + (x - geom.X0) / (geom.X1 - geom.X0) * (D.R.end - D.R.start), tt = Math.round(t / H6) * H6;
+  const tA = (geom.t0 != null) ? geom.t0 : D.R.start, tB = (geom.t1 != null) ? geom.t1 : D.R.end;
+  const t = tA + (x - geom.X0) / (geom.X1 - geom.X0) * (tB - tA), tt = Math.round(t / H6) * H6;
   hoverT = tt;
   const go = () => { hoverRaf = 0; draw(); placeTip(x, y); };
   if (fromTouch) go(); else if (!hoverRaf) hoverRaf = requestAnimationFrame(go);
@@ -889,7 +1006,8 @@ function draw() {
   if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
   const c = cv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const s = Math.max(0.78, Math.min(1.25, Math.min(w / 1100, h / 640) * 1.05));
-  geom = drawChart(c, w, h, { scale: s, hoverT }); window.__tideSharp = { dpr, cssW: w, backingW: cv.width, scale: s };
+  geom = drawChart(c, w, h, { scale: s, hoverT }); window.__tideSharp = { dpr, cssW: w, backingW: cv.width, scale: s, zoom: zoom.z };
+  syncZoomChrome();
 }
 function setMsg(t) { const m = $("msg"); if (m) m.textContent = STUDIO ? "" : t; }
 function note() { const n = $("tnote"); if (!n || !D) return;
@@ -921,15 +1039,36 @@ function ui() {
   fr.onchange = () => { if (/^\d{4}-\d{2}-\d{2}$/.test(fr.value)) { T.from = fr.value; syncURL(); load(); } };
   $("today").onclick = () => { T.from = ""; T.days = 9; ds.value = "9"; fr.value = ymdLocal(range().start); syncURL(); load(); };
   $("reload").onclick = () => { shefCache = { url: "", txt: "" }; load(); };
+  const zr = $("zoomreset");
+  if (zr) zr.onclick = () => { zoomReset(); syncZoomChrome(); clearHover(); draw(); };
   if (!STUDIO) {
     addEventListener("resize", () => requestAnimationFrame(draw));
     const cv = $("tc"), tip = $("tip");
     // t3052u: desktop hover shows a vertical crosshair + readout; phone uses tap or touch-and-hold.
-    // Touch is single-finger only and ignores a moved finger, so a later phone-stretch merge (pinch / one-finger pan / double-tap reset) can coexist.
+    // Phone pinch / one-finger pan (when zoomed) / double-tap reset are handled on touch events.
+    // At 1x, one-finger moves are not prevented so the page can still scroll (touch-action: pan-y).
     const tPtrs = new Set(); let tHold = null;
+    let pinch = null, pan = null, lastTap = 0, lastTapX = 0, lastTapY = 0, gesturing = false;
+    const cancelHold = () => { if (tHold) { clearTimeout(tHold.tid); tHold = null; } };
+    const timeAt = (cssX) => {
+      if (!geom || !D) return null;
+      const a = (geom.t0 != null) ? geom.t0 : D.R.start, b = (geom.t1 != null) ? geom.t1 : D.R.end;
+      return a + (cssX - geom.X0) / (geom.X1 - geom.X0) * (b - a);
+    };
+    const valAt = (cssY) => {
+      if (!geom) return null;
+      return geom.lo + (geom.Y1 - cssY) / (geom.Y1 - geom.Y0) * (geom.hi - geom.lo);
+    };
+    const canvasXY = (t, rect) => ({ x: t.clientX - rect.left, y: t.clientY - rect.top });
+    const midOf = (a, b, rect) => {
+      const p = canvasXY(a, rect), q = canvasXY(b, rect);
+      return { mx: (p.x + q.x) / 2, my: (p.y + q.y) / 2, d: Math.hypot(p.x - q.x, p.y - q.y) };
+    };
+    const phoneOk = () => !!(geom && D && cv.clientHeight > cv.clientWidth * 1.2);
+
     cv.addEventListener("pointermove", (e) => {
       if (e.pointerType === "touch") {
-        if (tHold && e.pointerId === tHold.id && !tHold.fired && Math.hypot(e.clientX - tHold.x0, e.clientY - tHold.y0) > 12) { clearTimeout(tHold.tid); tHold = null; }
+        if (tHold && e.pointerId === tHold.id && !tHold.fired && Math.hypot(e.clientX - tHold.x0, e.clientY - tHold.y0) > 12) cancelHold();
         return;
       }
       applyHover(e.clientX, e.clientY, false);
@@ -938,27 +1077,92 @@ function ui() {
     cv.addEventListener("pointerdown", (e) => {
       if (e.pointerType !== "touch" || !D || !geom) return;
       tPtrs.add(e.pointerId);
-      if (tPtrs.size >= 2) { if (tHold) { clearTimeout(tHold.tid); tHold = null; } return; }
-      tHold = { id: e.pointerId, x0: e.clientX, y0: e.clientY, fired: false, tid: setTimeout(() => { if (!tHold) return; tHold.fired = true; applyHover(tHold.x0, tHold.y0, true); }, 400) };
+      if (tPtrs.size >= 2) { cancelHold(); return; }
+      tHold = { id: e.pointerId, x0: e.clientX, y0: e.clientY, fired: false, tid: setTimeout(() => { if (!tHold || gesturing) return; tHold.fired = true; applyHover(tHold.x0, tHold.y0, true); }, 400) };
     });
     const tEnd = (e) => {
       if (e.pointerType !== "touch") return; tPtrs.delete(e.pointerId);
       if (!tHold || e.pointerId !== tHold.id) return;
       clearTimeout(tHold.tid);
       const moved = Math.hypot(e.clientX - tHold.x0, e.clientY - tHold.y0) > 12;
-      if (e.type === "pointerup" && !tHold.fired && !moved && tPtrs.size === 0) applyHover(e.clientX, e.clientY, true);
+      if (e.type === "pointerup" && !tHold.fired && !moved && tPtrs.size === 0 && !gesturing && !pinch && !(pan && pan.active)) {
+        const now = performance.now();
+        if (now - lastTap < 320 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 28 && phoneOk()) {
+          zoomReset(); syncZoomChrome(); clearHover(); draw(); lastTap = 0;
+        } else {
+          lastTap = now; lastTapX = e.clientX; lastTapY = e.clientY;
+          applyHover(e.clientX, e.clientY, true);
+        }
+      }
       tHold = null;
     };
     cv.addEventListener("pointerup", tEnd); cv.addEventListener("pointercancel", tEnd);
+
+    cv.addEventListener("touchstart", (e) => {
+      if (!phoneOk()) return;
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+        cancelHold(); gesturing = true; pan = null;
+        const r = cv.getBoundingClientRect(), m = midOf(e.touches[0], e.touches[1], r);
+        pinch = { d0: Math.max(16, m.d), z0: zoom.z, tA: timeAt(m.mx), vA: valAt(m.my), xf: (m.mx - geom.X0) / (geom.X1 - geom.X0), yf: (geom.Y1 - m.my) / (geom.Y1 - geom.Y0) };
+        return;
+      }
+      if (zoomActive() && e.touches.length === 1) {
+        const r = cv.getBoundingClientRect(), p = canvasXY(e.touches[0], r);
+        pan = { x0: p.x, y0: p.y, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: false };
+      }
+    }, { passive: false });
+
+    cv.addEventListener("touchmove", (e) => {
+      if (!phoneOk()) return;
+      if (pinch && e.touches.length >= 2) {
+        e.preventDefault(); gesturing = true;
+        const r = cv.getBoundingClientRect(), m = midOf(e.touches[0], e.touches[1], r);
+        const z = pinch.z0 * (m.d / pinch.d0);
+        setZoomAround(z, pinch.tA, pinch.vA, pinch.xf, pinch.yf);
+        syncZoomChrome(); draw();
+        return;
+      }
+      if (zoomActive() && pan && e.touches.length === 1) {
+        const r = cv.getBoundingClientRect(), p = canvasXY(e.touches[0], r);
+        const dx = p.x - pan.x0, dy = p.y - pan.y0;
+        if (!pan.active && Math.hypot(dx, dy) > 12) { pan.active = true; cancelHold(); gesturing = true; }
+        if (pan.active) {
+          e.preventDefault();
+          const plotW = geom.X1 - geom.X0, plotH = geom.Y1 - geom.Y0;
+          const tSpan = pan.t1 - pan.t0, vSpan = pan.v1 - pan.v0;
+          zoom.z = Math.max(zoom.z, 1.002);
+          zoom.t0 = pan.t0 - (dx / plotW) * tSpan;
+          zoom.t1 = zoom.t0 + tSpan;
+          zoom.v0 = pan.v0 + (dy / plotH) * vSpan;
+          zoom.v1 = zoom.v0 + vSpan;
+          panZoomBy(0, 0); // clamp to 1x data edges
+          syncZoomChrome(); draw();
+        }
+      }
+    }, { passive: false });
+
+    const touchEnd = (e) => {
+      if (e.touches.length < 2) pinch = null;
+      if (e.touches.length === 0) { pinch = null; pan = null; gesturing = false; }
+      else if (e.touches.length === 1 && zoomActive()) {
+        const r = cv.getBoundingClientRect(), p = canvasXY(e.touches[0], r);
+        pan = { x0: p.x, y0: p.y, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: false };
+      }
+    };
+    cv.addEventListener("touchend", touchEnd);
+    cv.addEventListener("touchcancel", touchEnd);
   }
 }
 window.TIDE = {
   draw: (c, W, H, opt) => drawChart(c, W, H, opt),
   state: () => D, stations: STATIONS, readout, geom: () => geom,
+  zoomReset: () => { zoomReset(); syncZoomChrome(); if (!STUDIO) draw(); },
+  setZoom: (z, tA, vA, xf, yf) => { setZoomAround(z, tA, vA, xf, yf); syncZoomChrome(); if (!STUDIO) draw(); },
   qa: () => D ? { st: D.st, name: D.name, pred: D.pred.length, obs: D.obs.length, cond: D.cond.length, method: D.method, cycle: D.cyc ? new Date(D.cyc.t).toISOString() : null,
     rNow: D.rNow, rSlow: D.rSlow, bias: D.bias, flood: D.flood, floods: D.floods, floodSkip: D.floodSkip, floodOn: !!T.flood, floodDrawn: window.__tideFloodDrawn || [], floodLabels: window.__tideFloodLabels || [], floodLabelNote: window.__tideFloodLabelNote || null, legend: window.__tideLegend || [], hover: window.__tideHover || null, sid: D.sid, start: D.R.start, end: D.R.end, now: D.now,
     statsBox: window.__tideStatsBox || null, chrome: window.__tideChrome || null, arch: ARCH, calib: D.calib ? D.calib.c.map((b) => b.corr) : null, calibBg: D.calibBg ? { t: D.calibBg.t, c: D.calibBg.c.map((b) => b.corr) } : null, ver: D.ver.length, verHindcast: D.ver.filter((p) => !p[2]).length, issues: D.nIssues, archived: D.nArchive, vl: D.vl, sd: D.sd, stats: D.stats,
-    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid) } : { err: window.__tideErr || null },
+    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null } : { err: window.__tideErr || null },
 };
 ui(); syncURL(); load();
 setInterval(() => { if (document.visibilityState === "visible") load(); }, 10 * 60000);   // new observations every 6 min; refresh every 10
