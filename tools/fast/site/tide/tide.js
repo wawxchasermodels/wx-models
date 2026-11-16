@@ -152,11 +152,19 @@ async function meta(st) {
     return { shef: s.shefcode || "", flood, floods, floodSkip };
   } catch (e) { return { shef: "", flood: null, floods: [], floodSkip: [] }; }
 }
+function stofsKey(t) {
+  const d = new Date(t), z = (n) => String(n).padStart(2, "0");
+  return `stofs_2d_glo.${d.getUTCFullYear()}${z(d.getUTCMonth() + 1)}${z(d.getUTCDate())}/stofs_2d_glo.t${z(d.getUTCHours())}z.points.swl.shef`;
+}
+function stofsCyc(t) { return t ? { t, url: S3 + stofsKey(t) } : null; }
+async function stofsHas(t) {
+  try { const r = await fetch(`${S3}?list-type=2&prefix=${encodeURIComponent(stofsKey(t))}`); return /<KeyCount>[1-9]/.test(await r.text()); }
+  catch (e) { return false; }
+}
 async function stofsCycle(now) {
   const cands = []; for (let k = 0; k < 10; k++) { const t = Math.floor(now / (6 * HR)) * 6 * HR - k * 6 * HR; cands.push(t); }
-  const key = (t) => { const d = new Date(t), z = (n) => String(n).padStart(2, "0"); return `stofs_2d_glo.${d.getUTCFullYear()}${z(d.getUTCMonth() + 1)}${z(d.getUTCDate())}/stofs_2d_glo.t${z(d.getUTCHours())}z.points.swl.shef`; };
-  const hits = await Promise.all(cands.map(async (t) => { try { const r = await fetch(`${S3}?list-type=2&prefix=${encodeURIComponent(key(t))}`); const x = await r.text(); return /<KeyCount>[1-9]/.test(x) ? t : 0; } catch (e) { return 0; } }));
-  const t = hits.find((h) => h); return t ? { t, url: S3 + key(t) } : null;
+  const hits = await Promise.all(cands.map(async (t) => (await stofsHas(t)) ? t : 0));
+  const t = hits.find((h) => h); return stofsCyc(t);
 }
 let shefCache = { url: "", txt: "" };
 async function stofsSeries(shef, cyc) {
@@ -520,6 +528,13 @@ async function load() {
     const mean = (a) => a.length ? a.reduce((s, x) => s + x[1], 0) / a.length : null;
     const rSlow = mean(res.filter((r) => r[0] >= now - SLOW_DAYS * DAY));
     const rNow = tObs != null && now - tObs < 6 * HR ? mean(res.filter((r) => r[0] >= tObs - HR)) : null;
+    // If the anomaly sidecar is for an older STOFS cycle than the newest SWL file,
+    // anomAt() would return null (cycle mismatch > 1 h) and Wind surge would add
+    // exactly 0 while the chip still looks on. Use the SWL cycle that matches the
+    // sidecar instead, until a fresh sidecar is shipped or published to the archive.
+    const latestCyc = cyc, anomInit = cycleMs(ANOM);
+    if (cyc && anomInit != null && Math.abs(anomInit - cyc.t) > HR && await stofsHas(anomInit)) cyc = stofsCyc(anomInit);
+    const windCycle = { latest: latestCyc && latestCyc.t, used: cyc && cyc.t, sidecar: anomInit, matched: !!(cyc && anomInit != null && Math.abs((anomInit) - cyc.t) <= HR) };
     let sto = null; try { sto = await stofsSeries(md.shef, cyc); } catch (e) { sto = null; }
     if (my !== seq) return;
     // STOFS sub-tidal water level (swl = combined - model tide: pressure + wind surge + STOFS sea level anomaly), 3 h running mean.
@@ -594,7 +609,7 @@ async function load() {
     const stats = T.vl && tObs != null ? verStats(pred, obs, verAll, tObs - T.sd * DAY, tObs) : null;
     const prNow = pIB(now) != null ? { t: now, hpa: pIB(now) } : pr;
     D = { st: key, sid: st, name, R, now, pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR), obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
-      cond, condRaw, condOff, condOn, partsAt, sst, fcP, obsP, calib, calibBg, ver, stats, vl: T.vl, sd: T.sd, nIssues: issues.length, nArchive: issues.filter((i) => i.kind === "archive").length, rNow, rSlow, bias, cyc: sto ? cyc : null, stofsEnd: rsEnd ? rsEnd[0] : null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: prNow, tObs, method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind,
+      cond, condRaw, condOff, condOn, partsAt, sst, fcP, obsP, calib, calibBg, ver, stats, vl: T.vl, sd: T.sd, nIssues: issues.length, nArchive: issues.filter((i) => i.kind === "archive").length, rNow, rSlow, bias, cyc: sto ? cyc : null, stofsEnd: rsEnd ? rsEnd[0] : null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: prNow, tObs, method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle,
       aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency } };
     setMsg(""); note(); draw(); window.__tideDrawn++;
   } catch (e) {
@@ -1162,7 +1177,7 @@ window.TIDE = {
   qa: () => D ? { st: D.st, name: D.name, pred: D.pred.length, obs: D.obs.length, cond: D.cond.length, method: D.method, cycle: D.cyc ? new Date(D.cyc.t).toISOString() : null,
     rNow: D.rNow, rSlow: D.rSlow, bias: D.bias, flood: D.flood, floods: D.floods, floodSkip: D.floodSkip, floodOn: !!T.flood, floodDrawn: window.__tideFloodDrawn || [], floodLabels: window.__tideFloodLabels || [], floodLabelNote: window.__tideFloodLabelNote || null, legend: window.__tideLegend || [], hover: window.__tideHover || null, sid: D.sid, start: D.R.start, end: D.R.end, now: D.now,
     statsBox: window.__tideStatsBox || null, chrome: window.__tideChrome || null, arch: ARCH, calib: D.calib ? D.calib.c.map((b) => b.corr) : null, calibBg: D.calibBg ? { t: D.calibBg.t, c: D.calibBg.c.map((b) => b.corr) } : null, ver: D.ver.length, verHindcast: D.ver.filter((p) => !p[2]).length, issues: D.nIssues, archived: D.nArchive, vl: D.vl, sd: D.sd, stats: D.stats,
-    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null } : { err: window.__tideErr || null },
+    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, windCycle: D.windCycle || null, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null } : { err: window.__tideErr || null },
 };
 ui(); syncURL(); load();
 setInterval(() => { if (document.visibilityState === "visible") load(); }, 10 * 60000);   // new observations every 6 min; refresh every 10
