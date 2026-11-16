@@ -217,6 +217,8 @@ function recFreshness(rec) {
 function pickFresher(a, b) {
   if (!a) return b || null;
   if (!b) return a;
+  const rank = (rec) => (rec && rec.sst_method === "insitu-primary-1991-2020" ? 2 : 1);
+  if (rank(a) !== rank(b)) return rank(a) > rank(b) ? a : b;
   return recFreshness(b) > recFreshness(a) ? b : a;
 }
 let ARCH_IDX_P = null;
