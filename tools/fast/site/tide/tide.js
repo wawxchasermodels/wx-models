@@ -1,5 +1,5 @@
 // Tides viewer (Conditional, 2026-11-14): official NOAA tide + air-pressure effect (observed for
-// past/now, AIFS ENS mean forecast ahead) + SST anomaly vs a typical year + a multi-day observed
+// past/now, AIFS ENS mean forecast ahead) + SST anomaly vs the 1991-2020 average + a multi-day observed
 // leftover held through the forecast and a 12 h fade so the line starts at the latest gauge reading.
 // Default does not use STOFS. "Wind surge" (off by default) adds only STOFS wind = (swl minus the
 // 5-day station anomaly minus pressure effect on STOFS forcing). Toggle identity: on - off = wind.
@@ -379,7 +379,7 @@ async function sstTerm(st, now) {
   const k = rec.k_ft_per_c != null ? +rec.k_ft_per_c : 0;
   const W = rec.W != null ? +rec.W : (rec.steric_ft != null ? +rec.steric_ft : k * ssta);
   return {
-    adj: rec.adj_ft || 0, dT: rec.d_c, ssta, ssta30: rec.ssta30_c != null ? +rec.ssta30_c : ssta, k, W,
+    adj: rec.adj_ft || 0, dT: rec.d_c, ssta, ssta30: ssta, k, W,
     steric: rec.steric_ft, last_day: rec.last_day, src: rec.source || rec.src || src, url: src,
     blend: rec.blend || null, clim: rec.clim || rec.clim_note || null,
     source_short: rec.source_short || null
@@ -482,7 +482,7 @@ async function load() {
     const rsEnd = rs && rs.length ? rs[rs.length - 1] : null;
     const pObsPts = (obsP && obsP.pts) || [], pFcPts = (fcP && fcP.pts) || [], pGfsPts = gfsP || [];
     const pIB = (t) => { const po = (t <= now) ? interp(pObsPts, t) : null; return po != null ? po : holdLast(pFcPts, t); };
-    // SST term: k x anomaly vs a typical year (best source / in-situ blend). Full anomaly, not a
+    // SST term: k x latest daily anomaly vs the 1991-2020 average. Full anomaly, not a
     // recent-change increment — default does not use STOFS, so there is no 5-day model bias to double-count.
     const W = (sst && sst.W != null && isFinite(sst.W)) ? +sst.W : ((sst && sst.k && (sst.ssta != null || sst.ssta30 != null)) ? sst.k * (sst.ssta != null ? sst.ssta : sst.ssta30) : 0);
     const r0v = rNow != null ? rNow : (base || 0);
@@ -598,8 +598,8 @@ function drawChart(c, W, H, opt) {
   const bits = [];
   if (D.pr) bits.push(`Pressure ${D.pr.hpa.toFixed(1)} hPa (about ${sgn(ibFt(D.pr.hpa) || 0, 2)} ft on the water)`);
   if (D.sst && D.sst.src && D.sst.src !== "none") {
-    const a30 = D.sst.ssta30, Wft = D.sst.W;
-    if (a30 != null) bits.push(`Sea temperature ${sgn(a30, 2)} \u00b0C (${sgn(a30 * 1.8, 1)} \u00b0F) vs a typical year${Wft != null ? ", adding " + sgn(Wft, 2) + " ft" : ""}`);
+    const a = D.sst.ssta, Wft = D.sst.W;
+    if (a != null) bits.push(`Sea temperature ${sgn(a, 2)} \u00b0C (${sgn(a * 1.8, 1)} \u00b0F) vs 1991-2020 average${Wft != null ? ", adding " + sgn(Wft, 2) + " ft" : ""}`);
   } else if (D.sst && D.sst.src === "none") {
     bits.push("Sea temperature unavailable; warm-water term set to 0 ft");
   }
@@ -810,7 +810,7 @@ function readout(t) {
     const bits2 = [`pressure ${sgn(pt.ib, 2)} ft` + (pt.p != null ? ` (${pt.p.toFixed(1)} hPa)` : ""), `warm water ${sgn(pt.W, 2)} ft`];
     if (D.sst && D.sst.src && D.sst.src !== "none") {
       const extra = [];
-      if (D.sst.ssta30 != null) extra.push(`${sgn(D.sst.ssta30, 2)} \u00b0C / ${sgn(D.sst.ssta30 * 1.8, 1)} \u00b0F vs 1991-2020 average (not added)`);
+      if (D.sst.ssta != null) extra.push(`${sgn(D.sst.ssta, 2)} \u00b0C / ${sgn(D.sst.ssta * 1.8, 1)} \u00b0F vs 1991-2020 average (not added)`);
       if (D.sst.dT != null) extra.push(`recent ${sgn(D.sst.dT, 2)} \u00b0C, ${sgn(D.sst.adj || 0, 2)} ft fades in`);
       if (extra.length) bits2[1] += ` (${extra.join("; ")})`;
     }
