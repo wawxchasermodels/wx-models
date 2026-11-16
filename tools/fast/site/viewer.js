@@ -150,6 +150,56 @@ function fitLayer(im, u1, rs, LW, LH) {
   else { XS.delete(k); XS.set(k, c); }
   return c;
 }
+// 11-15 (t3149u): Washington (wide) is a Studio crop of the Pacific NW (high-res) basemap, so the
+// baked 1 pt coasts look 1.5–3x too heavy on screen. Peel the overlay to typ (Washington's
+// on-screen line weight) without moving the lines. Cached per URL and typ. Regular views unchanged.
+const THIN = new Map();
+function thinOverlay(im, typ, key) {
+  if (!im || typ >= 0.97 || typ <= 0.15) return im;
+  typ = Math.max(0.2, Math.min(1, typ));
+  const w0 = im.naturalWidth || im.width, h0 = im.naturalHeight || im.height;
+  if (!(w0 > 8 && h0 > 8)) return im;
+  const k = `${key}@${w0}x${h0}@${typ.toFixed(3)}`;
+  const hit = THIN.get(k); if (hit) { THIN.delete(k); THIN.set(k, hit); return hit; }
+  const c = document.createElement("canvas"); c.width = w0; c.height = h0;
+  const x = c.getContext("2d"); x.drawImage(im, 0, 0);
+  let imd; try { imd = x.getImageData(0, 0, w0, h0); } catch (e) { return im; }
+  const d = imd.data, n = w0 * h0, dist = new Float32Array(n), INF = 1e6;
+  // alpha 100: ignore the soft halo so thin coasts are not treated as fat strokes
+  for (let i = 0; i < n; i++) dist[i] = d[i * 4 + 3] > 100 ? INF : 0;
+  // two-pass chamfer distance (figure / bitmap px from the transparent side)
+  for (let y = 0; y < h0; y++) for (let x_ = 0; x_ < w0; x_++) {
+    const i = y * w0 + x_; let v = dist[i];
+    if (x_ > 0) v = Math.min(v, dist[i - 1] + 1);
+    if (y > 0) v = Math.min(v, dist[i - w0] + 1);
+    if (x_ > 0 && y > 0) v = Math.min(v, dist[i - w0 - 1] + 1.414);
+    if (x_ + 1 < w0 && y > 0) v = Math.min(v, dist[i - w0 + 1] + 1.414);
+    dist[i] = v;
+  }
+  for (let y = h0 - 1; y >= 0; y--) for (let x_ = w0 - 1; x_ >= 0; x_--) {
+    const i = y * w0 + x_; let v = dist[i];
+    if (x_ + 1 < w0) v = Math.min(v, dist[i + 1] + 1);
+    if (y + 1 < h0) v = Math.min(v, dist[i + w0] + 1);
+    if (x_ + 1 < w0 && y + 1 < h0) v = Math.min(v, dist[i + w0 + 1] + 1.414);
+    if (x_ > 0 && y + 1 < h0) v = Math.min(v, dist[i + w0 - 1] + 1.414);
+    dist[i] = v;
+  }
+  // Cap the peel so a 1 pt coast (the thin Sound / Pacific lines) cannot be erased.
+  // scale is the overlay's px per figure px (1x, x2, or the Studio RS bitmap).
+  const scale = Math.max(0.8, w0 / 1600), maxPeel = 1.35 * scale * (1 - typ);
+  const samples = [];
+  for (let i = 0; i < n; i++) if (dist[i] > 0 && dist[i] < INF / 2) samples.push(dist[i]);
+  samples.sort((a, b) => a - b);
+  const half = samples.length ? samples[samples.length >> 1] : 1.0;
+  const cut = Math.max(0.25, Math.min(maxPeel, half * (1 - typ)));
+  for (let i = 0; i < n; i++) {
+    if (dist[i] > 0 && dist[i] < cut) d[i * 4 + 3] = 0;
+    else if (dist[i] >= cut && dist[i] < cut + 1) d[i * 4 + 3] = Math.round(d[i * 4 + 3] * (dist[i] - cut));
+  }
+  x.putImageData(imd, 0, 0);
+  THIN.set(k, c); while (THIN.size > 4) THIN.delete(THIN.keys().next().value);
+  return c;
+}
 let sharpTimer = null;
 function schedSharp() {
   clearTimeout(sharpTimer); sharpTimer = setTimeout(() => { const cv = $("map");
@@ -1423,13 +1473,24 @@ async function render(lite) {
     towns: townLive ? null : fitLayer(layer(st.towns, st.townsU, rs), st.townsU, rs, LW, LH),
     key: (keyLive || !key || !kU) ? null : fitLayer(layer(key, kU, rs), kU, rs, LW, LH) };
   window.__layers = Object.fromEntries(Object.entries(L2).map(([k, v]) => [k, v ? (v.naturalWidth || v.width) : 0]));
-  ctx.drawImage(L2.base, 0, 0, LW, LH);
+  { const typ = (Q.get("studio") && S.view === "wawide" && typeof window.__wawideStrokeScale === "function") ? window.__wawideStrokeScale("h") : 1;
+    ctx.drawImage((typ < 0.97 && typ > 0.15 && L2.base) ? thinOverlay(L2.base, typ, st.baseU || "base") : L2.base, 0, 0, LW, LH); }
   // 3. product lines
   ctx.save(); ctx.beginPath(); ctx.rect(st.x0, st.y0, st.W, st.H); ctx.clip();
   if (P.freeze !== undefined) {
-    const lines = contour(st, vals, P.freeze, lite ? 4 : 3);   // lite: 4 px grid = only exact (even-pixel) samples
-    strokeLines(ctx, lines, "#ffffff", pt(3.0), [pt(3.7 * P.freeze_lw), pt(1.6 * P.freeze_lw)]);   // matplotlib halo: 3 pt stroke, dashed with the line
-    strokeLines(ctx, lines, P.freeze_color, pt(P.freeze_lw), [pt(3.7 * P.freeze_lw), pt(1.6 * P.freeze_lw)]);
+    // 11-15 (t3149u): Wide is a zoomed crop of pnwhr, so a 3 pt halo + 1.6 pt dashed 32 F line
+    // becomes heavy blotches over the Cascades and Olympics. typ brings the stroke back to the
+    // regular Washington on-screen weight. Finer grid + a light blur (contour only) cleans the
+    // noisy 2.5 km islands. The Washington view (typ = 1, s = 3) is unchanged.
+    const typ = (Q.get("studio") && typeof window.__wawideStrokeScale === "function") ? window.__wawideStrokeScale("h") : 1;
+    const fz = typ < 0.97 && typ > 0.15;
+    const src = (fz && !lite) ? blur(vals, st.W, st.H, 0.9) : vals;
+    const s = lite ? 4 : (fz ? 1 : 3);
+    const lines = contour(st, src, P.freeze, s);
+    const halo = pt(3.0) * typ, lw = pt(P.freeze_lw) * typ;
+    const dash = [pt(3.7 * P.freeze_lw) * typ, pt(1.6 * P.freeze_lw) * typ];
+    strokeLines(ctx, lines, "#ffffff", Math.max(0.6, halo), dash);
+    strokeLines(ctx, lines, P.freeze_color, Math.max(0.45, lw), dash);
   }
   const gk = `${rk(run)}/${pid}/${vid}/${f}`;
   // 11-03 small fixes (tight wave views: swell-period line labels hidden under town / buoy labels, leaving a gap cut in the line):

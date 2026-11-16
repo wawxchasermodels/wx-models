@@ -101,6 +101,13 @@ check(/window\.__wawideCam = \(\) =>/.test(studio), "studio must expose __wawide
 check(/typ = Math\.max\(f\.W \/ wp\[2\], f\.H \/ wp\[3\]\) \/ kk/.test(studio.replace(/\s+/g, " ")),
   "paintStudioTowns must scale Wide labels to the Washington view's on-screen size");
 
+check(/3 \* dpi \/ 72 \* kk \* typ/.test(studio),
+  "Wide number halos must use typ so they match the regular Washington view");
+check(/function wawideStrokeScale\(/.test(studio) && /window.__wawideStrokeScale/.test(studio),
+  "Wide stroke scale must be published for the 32 F line and coast thinning");
+check(/function thinOverlay\(/.test(viewer) && /__wawideStrokeScale/.test(viewer),
+  "Wide view must thin the zoomed pnwhr coast overlay and scale the 32 F line");
+
 
 if (fail.length) {
   fail.forEach(m => console.log("FAIL " + m));

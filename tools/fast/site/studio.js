@@ -86,7 +86,9 @@ function wideRect(m) {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const n = Vs.nx * Vs.ny;
     for (const [a, b] of pts) { let best = 1e18, bk = 0; for (let q = 0; q < n; q++) { const d = (ls[q * 3] - a) ** 2 + (ls[q * 3 + 1] - b) ** 2; if (d < best) { best = d; bk = q; } }
       const x = (bk % Vs.nx + 0.5) * Vs.stride, y = ((bk / Vs.nx | 0) + 0.5) * Vs.stride; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-    WT[m] = { x: Vs.panel[0] + x0, y: Vs.panel[1] + y0, w: x1 - x0, h: y1 - y0 }; window.__studioWT = WT; renderAll();
+    WT[m] = { x: Vs.panel[0] + x0, y: Vs.panel[1] + y0, w: x1 - x0, h: y1 - y0 }; window.__studioWT = WT;
+    // 11-15 (t3149u): freeze / coast weights use typ, which needs this LUT box; redraw the source map, not just the crop.
+    if (typeof draw === "function") draw(); else renderAll();
   }).catch(() => { delete WT[m]; });
   return null;
 }
@@ -107,6 +109,25 @@ function waPanelFromState(t) {   // invert WA_IN_WAVIEW: the regular Washington 
   const q = WA_IN_WAVIEW, pw = t.w / q[2], ph = t.h / q[3];
   return { x: t.x - q[0] * pw, y: t.y - q[1] * ph, w: pw, h: ph };
 }
+// 11-15 (t3149u / city titles): on-screen scale of 1 pt on the Wide camera vs the regular Washington
+// cover-fit. Multiply source stroke widths (32 F line, coast overlay, number halos) by this so Wide
+// matches Washington; typ < 1 because Wide is a zoomed-in crop of the Pacific NW (high-res) map.
+function wawideStrokeScale(k) {
+  k = k || "h";
+  if ((typeof S === "undefined" ? "" : S.view) !== "wawide") return 1;
+  const m = (last && last.cur && last.cur.run || (typeof S !== "undefined" ? S.run : "") || "").split("/")[0];
+  const wp = (((((S.man || {}).models || {})[m] || {}).views || {}).wa || {}).panel;
+  const V = last && last.cur && last.cur.V;
+  const t = V && V.studioWide ? stateRect(V, m) : null;
+  const f = F[k];
+  if (!wp || !wp[2] || !wp[3] || !t || !f) return 1;
+  const pan = waPanelFromState(t);
+  const k0wa = Math.max(f.W / wp[2], f.H / wp[3]);
+  const k0wide = Math.max(f.W / pan.w, f.H / pan.h) / Math.sqrt(WAWIDE_AREA);
+  const typ = k0wa / k0wide;
+  return (typ > 0.15 && typ < 1.01) ? typ : 1;
+}
+window.__wawideStrokeScale = wawideStrokeScale;
 function mgBase(k) {   // meteogram: whole chart fitted inside the frame (9:16: centred a little above the middle)
   if (OBSM() || ALERTM()) { const f = F[k], iw = IW(MG.img), ih = IH(MG.img); return { cx: iw / 2, cy: ih / 2, k0: Math.max(f.W / iw, f.H / ih) }; }   // obs/alert: cover — map fills the frame
   const f = F[k], iw = IW(MG.img), ih = IH(MG.img);
@@ -1157,6 +1178,7 @@ function paintStudioTowns(c, k, r, top, bot) {
   if ((typeof S !== "undefined" ? S.view : "") === "wawide") {
     const m = (last && last.cur && last.cur.run || "").split("/")[0];
     const wp = (((((S.man || {}).models || {})[m] || {}).views || {}).wa || {}).panel;
+    // typ includes the frame zoom (kk) so names and numbers stay Washington's on-screen size when the loop is zoomed.
     if (wp && wp[2] && wp[3] && kk) typ = Math.max(f.W / wp[2], f.H / wp[3]) / kk;
   }
   const toF = (figX, figY) => [(figX * rs - r.sx) * sc, (figY * rs - r.sy) * (f.H / r.sh)];
@@ -1194,7 +1216,9 @@ function paintStudioTowns(c, k, r, top, bot) {
     const tw = c.measureText(n.text).width, hh = fs * 0.55, b = [x0 + dx, y0 + dy - hh, x0 + dx + tw, y0 + dy + hh * 0.75];
     if (hits(b) || overlap(b)) continue;
     placed.push(b); c.textAlign = "left"; c.textBaseline = "middle"; c.lineJoin = "round";
-    c.lineWidth = Math.max(1, 3 * dpi / 72 * kk); c.strokeStyle = "#ffffff"; c.strokeText(n.text, x0 + dx, y0 + dy);
+    // 11-15 (t3149u city titles): number halo must use typ like the name halo / 10.5 pt size, or Wide
+    // numbers get a heavy white box the regular Washington view does not have.
+    c.lineWidth = Math.max(1, 3 * dpi / 72 * kk * typ); c.strokeStyle = "#ffffff"; c.strokeText(n.text, x0 + dx, y0 + dy);
     c.fillStyle = n.color || "#0d0f13"; c.fillText(n.text, x0 + dx, y0 + dy);
   }
   c.restore();
