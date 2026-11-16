@@ -82,6 +82,51 @@ def fetch_coops_daily(sid, start, end):
     daily = {d: sum(vs)/len(vs) for d, vs in by.items()}
     return daily, last_dt, last_v
 
+def fetch_coops_daily_available(sid, start, end, max_back=5):
+    """Request through end, then walk the end date back when today is not
+    posted yet and the request fails or returns no observations."""
+    last_err = None
+    for i in range(max_back + 1):
+        e = end - D.timedelta(days=i)
+        if e < start:
+            break
+        try:
+            daily, last_dt, last_v = fetch_coops_daily(sid, start, e)
+        except Exception as ex:
+            last_err = ex
+            print(f"  coops {sid} end={e.isoformat()} fail: {ex}")
+            continue
+        if last_dt is not None:
+            if i:
+                print(f"  coops {sid} used end={e.isoformat()} (walked back {i} day(s))")
+            return daily, last_dt, last_v
+        print(f"  coops {sid} end={e.isoformat()} returned no observations")
+    if last_err:
+        raise last_err
+    return {}, None, None
+
+def fetch_mur_available(lat, lon, t0, end, max_back=5):
+    """MUR usually lags 1-2 days; requesting through today 404s the whole series."""
+    last_err = None
+    for i in range(max_back + 1):
+        e = end - D.timedelta(days=i)
+        t1 = e.isoformat() + "T12:00:00Z"
+        try:
+            mur_raw = SST.fetch_series("mur", "jplMURSST41", "analysed_sst",
+                                       lat, lon, t0, t1)
+        except Exception as ex:
+            last_err = ex
+            print(f"  MUR end={e.isoformat()} fail: {ex}")
+            continue
+        if mur_raw:
+            if i:
+                print(f"  MUR used end={e.isoformat()} (walked back {i} day(s))")
+            return mur_raw
+        print(f"  MUR end={e.isoformat()} returned no values")
+    if last_err:
+        raise last_err
+    return {}
+
 def parse_ndbc_rt(raw):
     """NDBC realtime2 is newest-first. Skip MM / 99.0 missing WTMP (column 15)."""
     out = []
@@ -284,7 +329,7 @@ def refresh_sst(out, seed):
         # try CO-OPS at the gauge first (sensor_id if coops, else the station id)
         gauge_id = sid if sid.isdigit() else None
         try:
-            dly, dt, val = fetch_coops_daily(sid, start90, today)
+            dly, dt, val = fetch_coops_daily_available(sid, start90, today)
             daily, last_dt, last_v, kind, hid = dly, dt, val, "coops", sid
         except Exception as e:
             print(f"  coops {sid} skip: {e}")
@@ -346,9 +391,10 @@ def refresh_sst(out, seed):
                 mur = {}
                 if pix.get("lat") is not None:
                     t0 = (today - D.timedelta(days=40)).isoformat() + "T00:00:00Z"
-                    t1 = today.isoformat() + "T12:00:00Z"
-                    mur_raw = SST.fetch_series("mur", "jplMURSST41", "analysed_sst",
-                                               pix["lat"], pix["lon"], t0, t1)
+                    # Walk the end date back: MUR for UTC today is not posted yet
+                    # and a today-end request 404s the whole series (Tacoma then
+                    # fell back to CRW even when the gauge was fresh).
+                    mur_raw = fetch_mur_available(pix["lat"], pix["lon"], t0, today)
                     for k, v in (mur_raw or {}).items():
                         v = float(v)
                         if v > 200:
