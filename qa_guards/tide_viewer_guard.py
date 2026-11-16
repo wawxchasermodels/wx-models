@@ -293,8 +293,17 @@ def check_flood_labels(tag, q, phone=False):
             blob = " ".join([banner.get("text") or ""] + [str(p.get("text") or "") for p in parts])
             if exp and "ft" not in blob:
                 fail(f"flood: {tag} phone banner missing foot values ({blob!r})")
-        elif exp and not q.get("hover"):
-            fail(f"flood: {tag} phone has flood lines but no banner above the plot")
+        elif exp:
+            fail(f"flood: {tag} phone has flood lines but no banner above the plot (must show even with a tap readout open)")
+        if banner and exp:
+            hov = q.get("hover") or {}
+            tip = hov.get("tip") if isinstance(hov, dict) else None
+            bx0, by0, bx1, by1 = banner["x"], banner["y"], banner["x"] + banner["w"], banner["y"] + banner["h"]
+            if tip and not (tip["y"] >= by1 - 0.5 or tip["y"] + tip["h"] <= by0 + 0.5 or tip["x"] >= bx1 or tip["x"] + tip["w"] <= bx0):
+                fail(f"flood: {tag} phone tap readout {tip} overlaps the flood line {banner}")
+            plot = hov.get("plot") if isinstance(hov, dict) else None
+            if plot and by1 > plot["y"] + 0.5:
+                fail(f"flood: {tag} phone flood line runs into the plot (banner bottom {by1:.1f} > plot top {plot['y']:.1f})")
         return
     if sorted(l["k"] for l in labs) != exp:
         fail(f"flood: {tag} labels {[l['k'] for l in labs]} != lines {exp}")
@@ -634,7 +643,7 @@ async def tide_page(br, W, H, dpr, phone, tag):
                 fail(f"{tag}: Flood levels on did not restore the phone flood banner")
         elif not qon.get("labels"):
             fail(f"{tag}: Flood levels on did not restore labels ({ {k: qon.get(k) for k in ('floodOn','drawn','pressed','ls')} })")
-        check_flood_labels(f"{tag} flood-on", {"floodLabels": qon.get("labels"), "floodDrawn": qon.get("drawn"), "floodBanner": qon.get("banner"), "floodLabelNote": (await pg.evaluate('() => window.TIDE.qa().floodLabelNote'))}, phone=phone)
+        check_flood_labels(f"{tag} flood-on", {"floodLabels": qon.get("labels"), "floodDrawn": qon.get("drawn"), "floodBanner": qon.get("banner"), "hover": (await pg.evaluate('() => window.TIDE.qa().hover')), "floodLabelNote": (await pg.evaluate('() => window.TIDE.qa().floodLabelNote'))}, phone=phone)
         # persist across reload
         n2 = await pg.evaluate("() => window.__tideDrawn")
         await pg.click("#floodtog")

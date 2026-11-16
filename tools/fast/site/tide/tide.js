@@ -687,11 +687,15 @@ function drawChart(c, W, H, opt) {
   const axisH = 40 * s, yL = 46 * s, xR = pad + 8 * s;
   // t3061u: phone page only — a reserved 3-line readout slot between the legend and the plot, always present so hover does not shift the chart. Studio and desktop stay as they are.
   const phoneSlotH = (!STUDIO && portrait) ? 84 : 0;
-  const slotBox = phoneSlotH ? { x: pad, y: top + 2, w: W - 2 * pad, h: phoneSlotH } : null;
+  // 11-15 (Benjamin 7:19 PM): the phone flood line gets its own row above the readout slot, so it stays visible while a tap readout is open.
+  // Reserved whenever the station has official flood levels (also with Flood levels off) so toggling never shifts the chart.
+  const phoneBanH = (phoneSlotH && (D.floods || []).length) ? 22 : 0;
+  const banBox = phoneBanH ? { x: pad, y: top + 2, w: W - 2 * pad, h: phoneBanH } : null;
+  const slotBox = phoneSlotH ? { x: pad, y: top + 2 + phoneBanH, w: W - 2 * pad, h: phoneSlotH } : null;
   // Desktop: when the hover strip wraps (flood rows + pressure/warm-water), it sits below the
   // x-axis labels. Reserve that band always so hover does not cover the axis or shift the chart.
   const deskHoverH = (!STUDIO && !portrait) ? 56 : 0;
-  const X0 = pad + yL, X1 = W - xR, Y0 = top + (phoneSlotH ? 6 + phoneSlotH : 10 * s), Y1 = H - bottomInfo - axisH - deskHoverH;
+  const X0 = pad + yL, X1 = W - xR, Y0 = top + (phoneSlotH ? 6 + phoneSlotH + phoneBanH : 10 * s), Y1 = H - bottomInfo - axisH - deskHoverH;
   // 11-15 (Benjamin site sweep, item 8): no outline for the empty readout slot on the phone page; the slot space stays reserved so a tap readout still does not shift the chart.
   // y range
   let lo = Infinity, hi = -Infinity; const scan = (a) => { for (const [, v] of a) { if (v < lo) lo = v; if (v > hi) hi = v; } };
@@ -859,8 +863,8 @@ function drawChart(c, W, H, opt) {
       if (cv != null) { const yc = Math.min(Y(cv) - 7 * s, y - 15 * s); c.strokeText(cv.toFixed(1), x, yc); c.fillStyle = COL.cond; c.fillText(cv.toFixed(1), x, yc); }
       c.strokeText(e.v.toFixed(1), x, y); c.fillStyle = COL.pred; c.fillText(e.v.toFixed(1), x, y); } }
   c.restore();
-  // Phone: compact official flood levels in the reserved slot above the plot (hidden while the hover readout uses the slot).
-  if (phoneFloodBar && slotBox && !opt.hoverT) {
+  // Phone: compact official flood levels in their own row above the readout slot; always shown while Flood levels is on.
+  if (phoneFloodBar && banBox) {
     const parts = D.floods.map((f) => ({ k: f.k, lab: f.lab, v: f.v, text: `${f.lab} ${f.v.toFixed(1)} ft`, col: FCOL[f.k] }));
     const mid = "  \u00b7  ";
     let fs = 12.5;
@@ -868,10 +872,10 @@ function drawChart(c, W, H, opt) {
       c.font = F(700, fs);
       return parts.reduce((w, p, i) => w + c.measureText(p.text).width + (i ? c.measureText(mid).width : 0), 0);
     };
-    while (fs > 9 && measure() > slotBox.w - 4 * s) fs -= 0.5;
+    while (fs > 9 && measure() > banBox.w - 4 * s) fs -= 0.5;
     const total = measure();
-    let x = slotBox.x + Math.max(0, (slotBox.w - total) / 2);
-    const y = slotBox.y + slotBox.h * 0.62;
+    let x = banBox.x + Math.max(0, (banBox.w - total) / 2);
+    const y = banBox.y + banBox.h * 0.5;
     c.textAlign = "left"; c.textBaseline = "middle";
     const boxes = [];
     parts.forEach((part, i) => {
@@ -881,7 +885,7 @@ function drawChart(c, W, H, opt) {
       boxes.push({ k: part.k, text: part.text, v: part.v, x0: x, x1: x + w, y, col: part.col });
       x += w;
     });
-    window.__tideFloodBanner = { x: slotBox.x, y: slotBox.y, w: slotBox.w, h: slotBox.h, fs, parts: boxes, text: parts.map((p) => p.text).join(" · ") };
+    window.__tideFloodBanner = { x: banBox.x, y: banBox.y, w: banBox.w, h: banBox.h, fs, parts: boxes, text: parts.map((p) => p.text).join(" · ") };
   }
   // info
   c.font = F(600, infoFs); c.fillStyle = "rgba(236,239,244,0.92)"; c.textAlign = "left"; c.textBaseline = "alphabetic";
