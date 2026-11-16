@@ -377,7 +377,9 @@ async function sstTerm(st, now) {
   if (!rec) return { adj: 0, dT: 0, ssta30: null, ssta: null, k: 0, W: 0, src: "none" };
   const ssta = rec.ssta != null ? +rec.ssta : (rec.ssta30_c != null ? +rec.ssta30_c : 0);
   const k = rec.k_ft_per_c != null ? +rec.k_ft_per_c : 0;
-  const W = rec.W != null ? +rec.W : (rec.steric_ft != null ? +rec.steric_ft : k * ssta);
+  // Always k x latest daily anomaly vs 1991-2020. Do not trust a sidecar W that may
+  // still be k x a multi-day mean (the live archive refresher until it is updated).
+  const W = (isFinite(k) && isFinite(ssta)) ? k * ssta : (rec.W != null ? +rec.W : (rec.steric_ft != null ? +rec.steric_ft : 0));
   return {
     adj: rec.adj_ft || 0, dT: rec.d_c, ssta, ssta30: ssta, k, W,
     steric: rec.steric_ft, last_day: rec.last_day, src: rec.source || rec.src || src, url: src,
