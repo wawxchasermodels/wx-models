@@ -21,11 +21,18 @@ body{display:flex;flex-direction:column;height:100vh;height:100dvh}
 #bar button.chip{padding:4px 10px}
 #bar button.chip[aria-pressed="true"]{background:#323743;border-color:#9aa0aa;color:#f4f2ee}
 #bar button.chip[aria-pressed="false"]{background:#262931;border-color:#4a4f5a;color:#a7abb3}
+#detailsBtn{margin-left:auto}
+#details{display:none;position:absolute;z-index:5;left:8px;right:8px;top:8px;max-height:min(70%, 520px);overflow:auto;background:#1d2027f5;color:#f4f2ee;border:1px solid #7d828c;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.45;box-sizing:border-box}
+#details.open{display:block}
+#details h3{margin:0 0 8px;font-size:13px;font-weight:800}
+#details dl{display:grid;grid-template-columns:minmax(8.5em,auto) 1fr;gap:3px 14px;margin:0}
+#details dt{color:#a7abb3;font-weight:600}
+#details dd{margin:0}
 #msg{position:absolute;left:0;right:0;top:40%;text-align:center;color:#c9ced8;font-weight:700;font-size:16px;pointer-events:none}
 #msg:empty{display:none}
 .lic{flex:none;font:500 10.5px/1.4 Montserrat,system-ui,sans-serif;color:#a7abb3;padding:2px 10px calc(2px + env(safe-area-inset-bottom));border-top:1px solid #2a2d34;background:#15171c}
 .lic summary{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;list-style:none}.lic summary::-webkit-details-marker{display:none}.lic p{margin:4px 0}.lic a{color:#c9ccd2}
-@media (max-width:700px){#bar{gap:6px;padding:6px}#bar label{font-size:12px}#bar select{max-width:46vw}#tnote{display:none}#tip{font-size:11.5px;padding:3px 7px;white-space:normal}}
+@media (max-width:700px){#bar{gap:6px;padding:6px}#bar label{font-size:12px}#bar select{max-width:46vw}#tnote{display:none}#detailsBtn{margin-left:0}#tip{font-size:11.5px;padding:3px 7px;white-space:normal}#details{font-size:12.5px;max-height:min(75%, 70dvh)}}
 @media (min-width:701px){#zoomreset{display:none!important}}
 /* Studio panel (studio.html?smode=tide): only the pickers; Studio draws the chart into its own 16:9 / 9:16 frames */
 html.studio,html.studio body{background:#1d2027;height:auto;min-height:0}
@@ -46,13 +53,14 @@ html.studio #wrap,html.studio .lic,html.studio #home{display:none!important}
   <button id="zoomreset" type="button" class="chip" hidden title="Return the chart to the full view">Reset</button>
   <button id="today" type="button" title="2 days back, 7 days ahead">Now</button>
   <button id="reload" type="button" title="Fetch the newest observations and guidance">Refresh</button>
+  <button id="detailsBtn" type="button" class="chip" aria-pressed="false" aria-expanded="false" aria-controls="details" title="Show the observed residual and each term as figures">Details</button>
   <span id="tnote"></span>
 </div>
-<div id="wrap"><canvas id="tc" aria-label="Tide chart"></canvas><div id="tip" hidden></div><div id="msg">Loading tides&hellip;</div></div>
+<div id="wrap"><canvas id="tc" aria-label="Tide chart"></canvas><div id="tip" hidden></div><div id="details" hidden></div><div id="msg">Loading tides&hellip;</div></div>
 <footer class="lic"><details><summary>Data: NOAA CO-OPS tide predictions and water levels &middot; NOAA STOFS-2D-Global guidance (public domain) &middot; Conditional Prediction is experimental, not an official forecast</summary>
 <p>Official prediction and observed water level: NOAA CO-OPS Data API (<a href="https://api.tidesandcurrents.noaa.gov/api/prod/">api.tidesandcurrents.noaa.gov</a>), datum MLLW, feet. Flood levels: the official NWS minor, moderate and major coastal flood levels from the CO-OPS metadata API, converted to MLLW and drawn only where they match the values cross-checked against the Tides &amp; Currents Coastal Inundation Dashboard and the NWS National Water Prediction Service (verified Nov 14, 2026). Birch Bay has no NOAA gauge of its own and uses Cherry Point (9449424).</p>
 <p>Conditional Prediction (experimental, default): the official NOAA tide prediction, plus the effect of air pressure (lower pressure raises the water; about 1 cm per hPa). For hours already past we use the pressure measured at the gauge; for the hours ahead we use a forecast from the European AIFS ensemble. A warm-water adjustment uses sea-surface temperature compared with the 1991-2020 average at this station. A correction from the last few days of gauge readings holds the leftover after pressure and warm water are taken out, and a 12-hour fade starts the line at the latest observation. The default does not use the NOAA surge model. The Wind surge chip (off by default) adds only the wind-driven part of that model, without applying the pressure or warm-water terms a second time. Experimental, not official. NOAA does not endorse this site.</p>
 <p>A daily self-calibration (10-day verification by forecast range, shrunk, capped at &plusmn;0.5 ft) is computed and archived in the background for evaluation; it is not applied to the chart or the stats.</p>
 <p>Conditional, verified (dashed): every 6 h (02/08/14/20 UTC) the Conditional Prediction is archived per station; for each past time the line shows the newest snapshot issued at least the chosen lead earlier, beside the observed line. Stats: mean absolute error and bias over hourly points (forecast &minus; observed) and the miss at the highest observed high tide, for the Conditional and the official prediction over the same hours. Before the live archive began the snapshots are a hindcast: recomputed afterwards with the previous Conditional method, using only observations up to the issue time and the newest NOAA surge-model cycle posted by then. The live amber line is the newer default and does not use that surge model unless Wind surge is on.</p></details></footer>
-<script src="tide.js?v=20261115phw2"></script>
+<script src="tide.js?v=20261115ntd1"></script>
 </body></html>

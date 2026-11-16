@@ -658,22 +658,11 @@ function drawChart(c, W, H, opt) {
     rows.forEach((r, i) => legend(pad, y1 + 50 * s + i * 24 * s, r)); top = y1 + 50 * s + (rows.length - 1) * 24 * s + 18 * s;
     const legBase = y1 + 50 * s;
     legendBox = { x: pad, y: legBase - 13.5 * s, w: W - 2 * pad, h: (rows.length - 1) * 24 * s + 16.5 * s }; }
-  // info lines (bottom)
+  // info lines (bottom): one short qualitative line + the credit. Figures go in the Details panel.
   const info = [];
-  const lastObs = D.obs.length ? D.obs[D.obs.length - 1] : null;
-  if (lastObs && D.rNow != null) info.push(`Latest observed ${lastObs[1].toFixed(2)} ft at ${fTime.format(new Date(lastObs[0]))}  \u00b7  residual (observed \u2212 predicted) ${sgn(D.rNow, 2)} ft`);
-  const bits = [];
-  if (D.pr) bits.push(`Pressure ${D.pr.hpa.toFixed(1)} hPa (about ${sgn(ibFt(D.pr.hpa) || 0, 2)} ft on the water)`);
-  if (D.sst && D.sst.src && D.sst.src !== "none") {
-    const a = D.sst.ssta, Wft = D.sst.W;
-    if (a != null) bits.push(`Sea temperature ${sgn(a, 2)} \u00b0C (${sgn(a * 1.8, 1)} \u00b0F) vs 1991-2020 average${Wft != null ? ", adding " + sgn(Wft, 2) + " ft" : ""}`);
-  } else if (D.sst && D.sst.src === "none") {
-    bits.push("Sea temperature unavailable; warm-water term set to 0 ft");
-  }
-  if (D.aifs && D.aifs.run) bits.push(`AIFS ENS ${String(D.aifs.run)}${D.aifs.src && D.aifs.src !== "aifs-ens-mean" ? " (" + D.aifs.src + " fallback)" : ""}`);
-  else if (D.aifs && D.aifs.src) bits.push(`Forecast pressure ${D.aifs.src}`);
-  if (bits.length) info.push(bits.join("  \u00b7  "));
+  info.push("Conditional accounts for air pressure, sea temperature, and recent observed water levels.");
   info.push(productsLine(T.wind, D.sst, D.aifs, D.obsP, D.sid));
+  window.__tideCanvasNotes = info.slice();
   const infoFs = portrait ? 12.5 : 12.5, lh = 18 * s;
   // wrap info lines to width
   c.font = F(600, infoFs); const wrapped = [];
@@ -942,18 +931,7 @@ function readout(t) {
   if (T.flood) for (const f of D.floods) rows.push({ k: "flood-" + f.k, lab: f.lab + " flood", col: FCOL[f.k], v: f.v, flood: true });
   const time = `${fDay.format(new Date(t))} ${fTime.format(new Date(t))} ${zoneName(t)}`;
   const bits = rows.map((r) => `<span class="tv" style="color:${r.col}">${r.lab} ${r.v.toFixed(2)} ft</span>`);
-  if (cc != null && D.partsAt) {
-    const pt = D.partsAt(t);
-    const bits2 = [`pressure ${sgn(pt.ib, 2)} ft` + (pt.p != null ? ` (${pt.p.toFixed(1)} hPa)` : ""), `warm water ${sgn(pt.W, 2)} ft`];
-    if (D.sst && D.sst.src && D.sst.src !== "none") {
-      const extra = [];
-      if (D.sst.ssta != null) extra.push(`${sgn(D.sst.ssta, 2)} \u00b0C / ${sgn(D.sst.ssta * 1.8, 1)} \u00b0F vs 1991-2020 average (not added)`);
-      if (D.sst.dT != null) extra.push(`recent ${sgn(D.sst.dT, 2)} \u00b0C, ${sgn(D.sst.adj || 0, 2)} ft fades in`);
-      if (extra.length) bits2[1] += ` (${extra.join("; ")})`;
-    }
-    if (T.wind) bits2.push(`wind ${sgn(pt.wind, 2)} ft`);
-    bits.push(`<span class="tdot">${bits2.join("  \u00b7  ")}</span>`);
-  }
+  // Term figures stay in the Details panel, not in the hover/tap readout.
   const html = `<span class="tt">${time}</span>` + bits.join("");
   return { t, rows, html };
 }
@@ -1029,13 +1007,43 @@ function draw() {
   syncZoomChrome();
 }
 function setMsg(t) { const m = $("msg"); if (m) m.textContent = STUDIO ? "" : t; }
-function note() { const n = $("tnote"); if (!n || !D) return;
+function detailsOpen() { const el = $("details"); return !!(el && el.classList.contains("open")); }
+function setDetailsOpen(on) {
+  const el = $("details"), b = $("detailsBtn");
+  if (el) { el.classList.toggle("open", !!on); el.hidden = !on; }
+  if (b) { b.setAttribute("aria-pressed", on ? "true" : "false"); b.setAttribute("aria-expanded", on ? "true" : "false"); }
+}
+function fillDetails() {
+  const el = $("details"); if (!el || !D) return;
+  const lastObs = D.obs.length ? D.obs[D.obs.length - 1] : null;
+  const tRef = lastObs ? lastObs[0] : D.now;
+  const pt = D.partsAt ? D.partsAt(tRef) : {};
+  const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   const bits = [];
-  bits.push(T.wind ? "Wind surge on" : "Default (no wind)");
-  if (D.aifs && D.aifs.run) bits.push("AIFS ENS " + String(D.aifs.run));
-  else if (D.aifs && D.aifs.src) bits.push(D.aifs.src);
-  if (T.wind && D.cyc) bits.push("surge model " + new Date(D.cyc.t).toISOString().slice(5, 13).replace("T", " ") + "Z");
-  n.textContent = bits.join("  \u00b7  "); }
+  if (lastObs) bits.push(row("Latest observed", `${lastObs[1].toFixed(2)} ft at ${fTime.format(new Date(lastObs[0]))} ${zoneName(lastObs[0])}`));
+  if (D.rNow != null) bits.push(row("Residual", `${sgn(D.rNow, 2)} ft (observed \u2212 official prediction)`));
+  if (pt.p != null) bits.push(row("Air pressure", `${pt.p.toFixed(1)} hPa, about ${sgn(pt.ib, 2)} ft on the water`));
+  else if (D.pr) bits.push(row("Air pressure", `${D.pr.hpa.toFixed(1)} hPa, about ${sgn(ibFt(D.pr.hpa) || 0, 2)} ft on the water`));
+  if (D.sst && D.sst.src && D.sst.src !== "none") {
+    const a = D.sst.ssta, Wft = (pt.W != null ? pt.W : D.sst.W);
+    let s = (Wft != null ? `${sgn(Wft, 2)} ft` : "unavailable");
+    if (a != null) s += ` from ${sgn(a, 2)} \u00b0C (${sgn(a * 1.8, 1)} \u00b0F) vs the 1991-2020 average`;
+    if (D.sst.source_short || D.sst.src) s += ` (${D.sst.source_short || D.sst.src})`;
+    bits.push(row("Sea temperature", s));
+  } else bits.push(row("Sea temperature", "unavailable; warm-water term set to 0 ft"));
+  if (pt.offset5 != null) bits.push(row("Held leftover", `${sgn(pt.offset5, 2)} ft (5-day mean after pressure and sea temperature)`));
+  if (pt.leftover != null) bits.push(row("Fade to latest observation", `${sgn(pt.leftover, 2)} ft at the newest reading, fading over 12 hours`));
+  if (T.wind && pt.wind != null) bits.push(row("Wind surge", `${sgn(pt.wind, 2)} ft`));
+  if (D.aifs && D.aifs.run) bits.push(row("Pressure forecast", `AIFS ENS ${String(D.aifs.run)}` + (D.aifs.src && D.aifs.src !== "aifs-ens-mean" ? ` (${D.aifs.src})` : "")));
+  else if (D.aifs && D.aifs.src) bits.push(row("Pressure forecast", D.aifs.src));
+  if (T.wind && D.cyc) bits.push(row("Surge model", new Date(D.cyc.t).toISOString().replace("T", " ").replace(".000Z", " UTC")));
+  el.innerHTML = `<h3>Conditional details</h3><dl>${bits.join("")}</dl>`;
+}
+function note() {
+  const n = $("tnote");
+  if (n) n.textContent = "";   // figures and cycle names live in Details, not the bar
+  fillDetails();
+}
 
 // ---- UI ----
 function syncURL() { const u = new URL(location.href); u.searchParams.set("st", T.st); u.searchParams.set("vl", String(T.vl)); u.searchParams.set("sd", String(T.sd)); if (T.from) u.searchParams.set("from", T.from); else u.searchParams.delete("from"); u.searchParams.set("days", String(T.days)); history.replaceState(null, "", u); try { localStorage.setItem("tide:st", T.st); } catch (e) { /* private */ } }
@@ -1053,6 +1061,11 @@ function ui() {
   if (ft) ft.onclick = () => { T.flood = !T.flood; try { localStorage.setItem("tide:flood", T.flood ? "1" : "0"); } catch (e) { /* private */ } floodChip(); draw(); window.__tideDrawn++; if (hoverT != null) { const cv = $("tc"), b = cv.getBoundingClientRect(); placeTip((geom.X0 + geom.X1) / 2, (geom.Y0 + geom.Y1) / 2); } };
   const wt = $("windtog");
   if (wt) wt.onclick = () => { T.wind = !T.wind; try { localStorage.setItem("tide:wind", T.wind ? "1" : "0"); } catch (e) { /* private */ } windChip(); if (D && D.condOff && D.condOn) { D.cond = T.wind ? D.condOn : D.condOff; D.condRaw = D.cond; D.windOn = !!T.wind; D.method = "stofs-free" + (T.wind ? "+wind" : ""); } note(); draw(); window.__tideDrawn++; if (hoverT != null) { const cv = $("tc"), b = cv.getBoundingClientRect(); placeTip((geom.X0 + geom.X1) / 2, (geom.Y0 + geom.Y1) / 2); } };
+  const db = $("detailsBtn");
+  if (db && !db._bound) {
+    db._bound = true;
+    db.onclick = () => setDetailsOpen(!detailsOpen());
+  }
   st.onchange = () => { T.st = st.value; syncURL(); load(); };
   ds.onchange = () => { T.days = +ds.value; syncURL(); load(); };
   fr.onchange = () => { if (/^\d{4}-\d{2}-\d{2}$/.test(fr.value)) { T.from = fr.value; syncURL(); load(); } };
@@ -1181,7 +1194,8 @@ window.TIDE = {
   qa: () => D ? { st: D.st, name: D.name, pred: D.pred.length, obs: D.obs.length, cond: D.cond.length, method: D.method, cycle: D.cyc ? new Date(D.cyc.t).toISOString() : null,
     rNow: D.rNow, rSlow: D.rSlow, bias: D.bias, flood: D.flood, floods: D.floods, floodSkip: D.floodSkip, floodOn: !!T.flood, floodDrawn: window.__tideFloodDrawn || [], floodLabels: window.__tideFloodLabels || [], floodLabelNote: window.__tideFloodLabelNote || null, legend: window.__tideLegend || [], hover: window.__tideHover || null, sid: D.sid, start: D.R.start, end: D.R.end, now: D.now,
     statsBox: window.__tideStatsBox || null, chrome: window.__tideChrome || null, arch: ARCH, calib: D.calib ? D.calib.c.map((b) => b.corr) : null, calibBg: D.calibBg ? { t: D.calibBg.t, c: D.calibBg.c.map((b) => b.corr) } : null, ver: D.ver.length, verHindcast: D.ver.filter((p) => !p[2]).length, issues: D.nIssues, archived: D.nArchive, vl: D.vl, sd: D.sd, stats: D.stats,
-    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, windCycle: D.windCycle || null, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null } : { err: window.__tideErr || null },
+    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, windCycle: D.windCycle || null, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null, detailsOpen: detailsOpen(), canvasNotes: window.__tideCanvasNotes || null } : { err: window.__tideErr || null },
+  setDetailsOpen, detailsOpen, fillDetails
 };
 ui(); syncURL(); load();
 setInterval(() => { if (document.visibilityState === "visible") load(); }, 10 * 60000);   // new observations every 6 min; refresh every 10
