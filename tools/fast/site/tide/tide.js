@@ -507,7 +507,7 @@ async function load() {
   setMsg("Loading tides\u2026");
   const key = T.st, st = sidOf(key), b0 = Math.min(R.start, now - SLOW_DAYS * DAY), eP = Math.max(R.end, now) + 3 * HR;
   try {
-    const [pred, obs, md, cyc, pr, arch, obsP, fcP, gfsP, sst] = await Promise.all([
+    let [pred, obs, md, cyc, pr, arch, obsP, fcP, gfsP, sst] = await Promise.all([
       coops("predictions", st, b0, eP, "&datum=MLLW&interval=6"),
       coops("water_level", st, b0, Math.min(R.end, now) + H6, "&datum=MLLW"),
       meta(st), stofsCycle(now).catch(() => null), pressure(st),
