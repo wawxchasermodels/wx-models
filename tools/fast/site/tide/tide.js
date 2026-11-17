@@ -205,7 +205,15 @@ const COORDS = {"9439040":[46.207306,-123.7683],"9440581":[46.28103,-124.04628],
 const SALT = {"9439040":25,"9440581":32.2,"9440910":32.2,"9441102":32.2,"9442396":32.2,"9443090":32.2,"9444090":31,"9444900":31,"9449880":31,"9449424":31,"9447130":30,"9446484":30};
 const SST_MAP = {}; // each station uses its own Coral Reef Watch or MUR pixel in sst.json; Birch Bay uses ALIAS -> Cherry Point
 const SST_OWN = {9441102:1,9442396:1,9443090:1,9444090:1,9444900:1,9446484:1};
-const P_FALLBACK = {"9439040":["9440910","9441102"],"9440581":["9440910","9441102"]};
+// Pressure neighbors (nearest first, from COORDS). Any gauge with no NOAA air pressure for the window uses the plain
+// hourly average of the first P_NEIGHBORS_N neighbors that do have it (observed/past hours). Forecast hours always use
+// the per-station AIFS ENS mean (forecastPressure). Keep identical to P_NEIGHBORS in tools/fast/tide_archive/tide_archive.py.
+const P_NEIGHBORS = {"9439040":["9440581","9440910","9441102","9442396"],"9440581":["9439040","9440910","9441102","9442396"],"9440910":["9441102","9440581","9439040","9442396"],"9441102":["9440910","9440581","9439040","9442396"],"9442396":["9443090","9444090","9441102","9440910"],"9443090":["9442396","9444090","9449880","9444900"],"9444090":["9444900","9449880","9443090","9449424"],"9444900":["9444090","9449880","9447130","9449424"],"9449880":["9449424","9444900","9444090","9447130"],"9449424":["9449880","9444900","9444090","9447130"],"9447130":["9446484","9444900","9444090","9449880"],"9446484":["9447130","9444900","9444090","9449880"]};
+const P_NEIGHBORS_N = 2;
+function avgPressure(series) {   // plain mean per hour over the series that have that hour
+  const m = new Map(); for (const pts of series) for (const [t, v] of pts) { const a = m.get(t) || [0, 0]; a[0] += v; a[1]++; m.set(t, a); }
+  return [...m.entries()].sort((x, y) => x[0] - y[0]).map(([t, a]) => [t, a[0] / a[1]]);
+}
 const H_EFF = {"9439040":0,"9440581":0,"9440910":0,"9441102":0,"9442396":0,"9443090":0,"9444090":0,"9444900":0,"9449880":0,"9449424":0,"9447130":0,"9446484":0};   // filled from backtest (m); 0 means no SST height until calibrated
 let AUX = null;
 async function loadAux() {
@@ -311,12 +319,16 @@ async function coopsMetricPressure(st, b, e) {
 }
 async function obsPressureSeries(st, b, e) {
   let pts = await coopsMetricPressure(st, b, e);
-  if (pts.length) return { pts, src: "coops:" + st, sid: st };
-  for (const fb of (P_FALLBACK[st] || [])) {
-    pts = await coopsMetricPressure(fb, b, e);
-    if (pts.length) return { pts, src: "coops:" + fb, sid: fb };
+  if (pts.length) return { pts, src: "coops:" + st, sid: st, sids: [st] };
+  const got = [];
+  for (const fb of (P_NEIGHBORS[st] || [])) {
+    if (got.length >= P_NEIGHBORS_N) break;
+    const p = await coopsMetricPressure(fb, b, e);
+    if (p.length) got.push([fb, p]);
   }
-  return { pts: [], src: null, sid: st };
+  if (!got.length) return { pts: [], src: null, sid: st, sids: [] };
+  const sids = got.map((g) => g[0]);
+  return { pts: avgPressure(got.map((g) => g[1])), src: "coops-avg:" + sids.join("+"), sid: sids[0], sids };
 }
 async function openMeteoPressure(lat, lon, model, pastDays) {
   const u = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=pressure_msl&models=${encodeURIComponent(model)}&forecast_days=16&past_days=${pastDays || 1}&timezone=UTC`;
@@ -402,10 +414,10 @@ function aifsProductLabel(aifs) {
 }
 function productsLine(wind, sst, aifs, obsP, st) {
   const parts = ["NOAA official tide prediction"];
-  const pSid = obsP && obsP.sid;
+  const pSid = obsP && obsP.sid, pSids = (obsP && obsP.sids) || (pSid ? [pSid] : []);
   if (pSid && st && pSid !== st) {
-    const raw = (STATIONS.find((s) => s[0] === pSid) || [pSid, pSid])[1];
-    parts.push("NOAA gauge water levels", raw.replace(/, (WA|OR)$/, "") + " gauge pressure");
+    const nm = (id) => ((STATIONS.find((s) => s[0] === id) || [id, id])[1]).replace(/, (WA|OR)$/, "");
+    parts.push("NOAA gauge water levels", pSids.length > 1 ? "average " + pSids.map(nm).join(" and ") + " gauge pressure" : nm(pSid) + " gauge pressure");
   } else {
     parts.push("NOAA gauge water levels and pressure");
   }
