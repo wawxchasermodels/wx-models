@@ -91,14 +91,18 @@ const ObsImg = (() => {
   const SYNC_MS = 150e3;   // PNW scans start ~1 min after the West US / full-disk scans of the same 10-min slot; MRMS radar is every ~2 min
   function matchT(L, t, tol = SYNC_MS) { if (!L || !t) return null; const x = Date.parse(t); let best = null, bd = tol + 1;
     for (const v of L) { const d = Math.abs(Date.parse(v) - x); if (d < bd) { bd = d; best = v; } } return bd <= tol ? best : null; }
+  // 11-17 zoomed in (PNW sector over West US over the full disk) every step needs three images: 13 steps = the same 2-hour loop as
+  // before (it was 24 x 5 min) at about the image count production already ran. 24 steps (72 images) ran out of graphics memory.
+  const DETAIL_N = 13;
+  const nOf = (id) => (SRC[id].kind === "star" && ST.starTile && ST.starTile[id] === "detail" ? DETAIL_N : SRC[id].n);
   function syncFrames() {
     const base = (id) => ST.all[id].filter((t) => !ST.blank.has(id + "|" + t));
-    for (const id of Object.keys(SRC)) ST.frames[id] = base(id).slice(-SRC[id].n);
+    for (const id of Object.keys(SRC)) ST.frames[id] = base(id).slice(-nOf(id));
     ST.syncNote = "";
     if (ST.radar && ST.sat && ST.all[ST.sat].length) {   // radar + satellite: the satellite times are the clock, radar takes the scan nearest each
       const R = (ST.rawR && ST.rawR.length ? ST.rawR : ST.all.radar).filter((t) => !ST.blank.has("radar|" + t)); if (!R.length) return;
       const pairs = []; for (const t of base(ST.sat)) { const r = matchT(R, t); if (r) pairs.push([t, r]); }
-      const P = pairs.slice(-SRC[ST.sat].n);
+      const P = pairs.slice(-nOf(ST.sat));
       if (P.length >= 2) { ST.frames[ST.sat] = P.map((q) => q[0]); ST.frames.radar = P.map((q) => q[1]); }
       else { ST.frames.radar = []; ST.syncNote = "Radar hidden: no radar scans at the satellite times"; }
     }
@@ -200,7 +204,7 @@ const ObsImg = (() => {
   async function starList(sec, band) {
     const x = await (await fetch(STAR(sec, band), { cache: "no-store" })).text(), re = new RegExp(`(\\d{11})_GOES18-ABI-${TAG(sec)}-${band}-${SEC[sec].sz}\\.jpg`, "g");
     const set = new Set(); let m; while ((m = re.exec(x))) set.add(m[1]);
-    return [...set].sort().slice(sec === "pnw" ? -72 : -40).map(doy2iso);   // PNW is every 5 min: 6 h of names covers a 4-h 10-min loop
+    return [...set].sort().slice(sec === "pnw" ? -48 : -40).map(doy2iso);   // PNW is every 5 min: 4 h of names covers the 2-h 10-min loop
   }
   const fname = (sec, t, band) => { const d = new Date(t), y = d.getUTCFullYear(), j = Math.round((Date.UTC(y, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(y, 0, 1)) / 864e5) + 1, p = (v, n) => String(v).padStart(n, "0");
     return `${STAR(sec, band)}${y}${p(j, 3)}${p(d.getUTCHours(), 2)}${p(d.getUTCMinutes(), 2)}_GOES18-ABI-${TAG(sec)}-${band}-${SEC[sec].sz}.jpg`; };
@@ -212,11 +216,11 @@ const ObsImg = (() => {
     // 11-17 (t3205u) one 10-min step for every sector (West US and the full disk only come every 10 min), and only times every drawn
     // sector has: a PNW frame with no same-slot West US / full disk (e.g. the newest ones, before those land) is not in the loop.
     const pick = [], gap = 10 * 60e3 - 30e3;
-    for (let i = all.length - 1; i >= 0 && pick.length < s.n + 2; i--) { const t = Date.parse(all[i]); if (!undersOk(tile, all[i])) continue; if (!pick.length || Date.parse(pick[0]) - t >= gap) pick.unshift(all[i]); }
+    for (let i = all.length - 1; i >= 0 && pick.length < (tile === "detail" ? DETAIL_N : s.n) + 2; i--) { const t = Date.parse(all[i]); if (!undersOk(tile, all[i])) continue; if (!pick.length || Date.parse(pick[0]) - t >= gap) pick.unshift(all[i]); }
     // frames that failed (not on the CDN yet, or did not line up) get another try with each new list
     for (const k of [...ST.blank]) if (k.startsWith(id + "|")) { ST.blank.delete(k); const t = k.slice(id.length + 1); for (const tl of ["detail", "wide", "fd"]) { const r = ST.img.get(id + "|" + tl + "|" + t); if (r && r.bad) ST.img.delete(id + "|" + tl + "|" + t); } }
     ST.wvMoved = false;
-    ST.all[id] = pick; ST.timesAt[id] = now; ST.starTile = ST.starTile || {}; ST.starTile[id] = tile; return pickFrames(id);
+    ST.starTile = ST.starTile || {}; ST.starTile[id] = tile; ST.all[id] = pick; ST.timesAt[id] = now; return pickFrames(id);
   }
   // frames drawn under a main frame (bottom first): full disk, then West US under a PNW frame; each the newest at or before it
   // 11-17 (t3205u) the under sectors must be the SAME scan slot as the main frame (matchT). The old rule took the newest West US /
@@ -576,9 +580,9 @@ const ObsImg = (() => {
     bar.innerHTML = `<button type="button" id="oi-radar" aria-pressed="false" title="NWS radar mosaic (MRMS base reflectivity), last 2 hours">Radar</button>
       <span class="oi-sep"></span>
       <span class="oi-lab">Satellite:</span>
-      <button type="button" id="oi-ir" aria-pressed="false" title="GOES-West Clean IR (band 13, 10.3 um): cloud-top temperature, day and night. Last 4 hours, about 40-60 min behind">Clean IR</button>
-      <button type="button" id="oi-gc" aria-pressed="false" title="GOES-West GeoColor (true color by day, IR at night), last 4 hours, about 40-60 min behind">GeoColor</button>
-      <button type="button" id="oi-wv" aria-pressed="false" title="GOES-West mid-level water vapor (band 9, 6.9 um) from NOAA/NESDIS/STAR: moisture around 500 mb (white / green moist, blue drier, yellow dry). Every 10 min, about 10-20 min behind. Last 4 hours">Water vapor</button>
+      <button type="button" id="oi-ir" aria-pressed="false" title="GOES-West Clean IR (band 13, 10.3 um): cloud-top temperature, day and night. Last 4 hours (2 hours zoomed in), about 40-60 min behind">Clean IR</button>
+      <button type="button" id="oi-gc" aria-pressed="false" title="GOES-West GeoColor (true color by day, IR at night), last 4 hours (2 hours zoomed in), about 40-60 min behind">GeoColor</button>
+      <button type="button" id="oi-wv" aria-pressed="false" title="GOES-West mid-level water vapor (band 9, 6.9 um) from NOAA/NESDIS/STAR: moisture around 500 mb (white / green moist, blue drier, yellow dry). Every 10 min, about 10-20 min behind. Last 2 hours zoomed in (4 hours wide)">Water vapor</button>
       <span class="oi-loop" id="oi-loop" hidden><span class="oi-sep"></span><button type="button" class="oi-play" id="oi-play" aria-label="Pause loop">&#10074;&#10074;</button>
       <input type="range" id="oi-slide" min="0" max="0" value="0" aria-label="Loop frame"><span class="oi-t" id="oi-t"></span><label class="oi-spd" title="Loop speed">Speed <input type="range" id="oi-speed" min="0.25" max="4" step="0.25" value="1" aria-label="Loop speed"><b id="oi-spdv">1x</b></label></span>`;
     const ly = root.querySelector("#olayers"); ly.after(bar);
