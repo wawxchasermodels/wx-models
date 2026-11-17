@@ -81,9 +81,29 @@ const ObsImg = (() => {
     // newest n frames at least stepMin apart (radar comes every ~2 min; a 5-min step gives a 2-hour loop, about all the radar server keeps)
     const pick = [], gap = s.stepMin * 60e3 - 30e3;
     for (let i = all.length - 1; i >= 0 && pick.length < s.n + (s.kind === "gibs" ? 4 : 0); i--) { const t = Date.parse(all[i]); if (!pick.length || Date.parse(pick[0]) - t >= gap) pick.unshift(all[i]); }
+    if (s.kind === "rad") ST.rawR = all.slice(-80);
     ST.all[id] = pick; ST.timesAt[id] = now; return pickFrames(id);
   }
-  function pickFrames(id) { const s = SRC[id]; ST.frames[id] = ST.all[id].filter((t) => !ST.blank.has(id + "|" + t)).slice(-s.n); return ST.frames[id]; }
+  // 11-17 (t3205u) ONE clock for everything drawn: every loop step is one time, and every layer on the map (the satellite sector,
+  // the West US / full-disk sectors drawn under it, and radar when it is on) shows a frame of that same time. Frames whose
+  // layers do not all exist at that time are left out of the loop instead of being filled with an older image (that filler is
+  // what made the ocean / Canada / radar move at a different speed from the middle of the map).
+  const SYNC_MS = 150e3;   // PNW scans start ~1 min after the West US / full-disk scans of the same 10-min slot; MRMS radar is every ~2 min
+  function matchT(L, t, tol = SYNC_MS) { if (!L || !t) return null; const x = Date.parse(t); let best = null, bd = tol + 1;
+    for (const v of L) { const d = Math.abs(Date.parse(v) - x); if (d < bd) { bd = d; best = v; } } return bd <= tol ? best : null; }
+  function syncFrames() {
+    const base = (id) => ST.all[id].filter((t) => !ST.blank.has(id + "|" + t));
+    for (const id of Object.keys(SRC)) ST.frames[id] = base(id).slice(-SRC[id].n);
+    ST.syncNote = "";
+    if (ST.radar && ST.sat && ST.all[ST.sat].length) {   // radar + satellite: the satellite times are the clock, radar takes the scan nearest each
+      const R = (ST.rawR && ST.rawR.length ? ST.rawR : ST.all.radar).filter((t) => !ST.blank.has("radar|" + t)); if (!R.length) return;
+      const pairs = []; for (const t of base(ST.sat)) { const r = matchT(R, t); if (r) pairs.push([t, r]); }
+      const P = pairs.slice(-SRC[ST.sat].n);
+      if (P.length >= 2) { ST.frames[ST.sat] = P.map((q) => q[0]); ST.frames.radar = P.map((q) => q[1]); }
+      else { ST.frames.radar = []; ST.syncNote = "Radar hidden: no radar scans at the satellite times"; }
+    }
+  }
+  function pickFrames(id) { syncFrames(); return ST.frames[id]; }
   function url(id, tile, t) {
     const s = SRC[id], T = s.tiles[tile], [w, so, e, n] = T.box, [W, H] = T.px;
     if (s.kind === "rad") return `${RAD_WMS}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${s.layer}&STYLES=&CRS=CRS:84&BBOX=${w},${so},${e},${n}&WIDTH=${W}&HEIGHT=${H}&FORMAT=${encodeURIComponent(s.fmt)}&TRANSPARENT=TRUE&TIME=${t}`;
@@ -148,7 +168,8 @@ const ObsImg = (() => {
   }
   function prune() {   // keep only images of the current frame lists
     const keep = new Set(); for (const id of Object.keys(SRC)) for (const t of ST.all[id]) for (const tile of ["detail", "wide"]) keep.add(id + "|" + tile + "|" + t);
-    if (ST.sat) for (const t of ST.all[ST.sat]) for (const [tl, u] of undersOf(ST.sat, listTile(ST.sat), t)) keep.add(ST.sat + "|" + tl + "|" + u);   // frames drawn under the loop frames
+    if (ST.sat) for (const t of ST.all[ST.sat]) for (const [tl, u] of undersOf(ST.sat, listTile(ST.sat), t)) if (u) keep.add(ST.sat + "|" + tl + "|" + u);
+    for (const id of Object.keys(SRC)) for (const t of ST.frames[id]) for (const tile of ["detail", "wide"]) keep.add(id + "|" + tile + "|" + t);   // radar scans picked to match the satellite clock   // frames drawn under the loop frames
     for (const k of [...ST.img.keys()]) if (!keep.has(k) || !on().includes(k.split("|")[0])) { const r = ST.img.get(k); r.im.src = ""; if (r.u) URL.revokeObjectURL(r.u); ST.img.delete(k); }
   }
   const tileFor = (id) => { const S = ST.obs; if (!S) return "detail";
@@ -178,7 +199,7 @@ const ObsImg = (() => {
   async function starList(sec, band) {
     const x = await (await fetch(STAR(sec, band), { cache: "no-store" })).text(), re = new RegExp(`(\\d{11})_GOES18-ABI-${TAG(sec)}-${band}-${SEC[sec].sz}\\.jpg`, "g");
     const set = new Set(); let m; while ((m = re.exec(x))) set.add(m[1]);
-    return [...set].sort().slice(-40).map(doy2iso);
+    return [...set].sort().slice(sec === "pnw" ? -72 : -40).map(doy2iso);   // PNW is every 5 min: 6 h of names covers a 4-h 10-min loop
   }
   const fname = (sec, t, band) => { const d = new Date(t), y = d.getUTCFullYear(), j = Math.round((Date.UTC(y, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(y, 0, 1)) / 864e5) + 1, p = (v, n) => String(v).padStart(n, "0");
     return `${STAR(sec, band)}${y}${p(j, 3)}${p(d.getUTCHours(), 2)}${p(d.getUTCMinutes(), 2)}_GOES18-ABI-${TAG(sec)}-${band}-${SEC[sec].sz}.jpg`; };
@@ -187,16 +208,21 @@ const ObsImg = (() => {
     if (ST.timesAt[id] && ST.starTile && ST.starTile[id] === tile && now - ST.timesAt[id] < s.refreshMin * 60e3 && ST.frames[id].length) return ST.frames[id];
     const [wus, fd] = await Promise.all([starList("wus", band), starList("fd", band)]); ST.wusT = wus.slice(-30); ST.fdT = fd.slice(-30);
     const all = tile === "detail" ? await starList("pnw", band) : wus;
-    const pick = [], gap = (tile === "detail" ? 5 : 10) * 60e3 - 30e3;
-    for (let i = all.length - 1; i >= 0 && pick.length < s.n + 2; i--) { const t = Date.parse(all[i]); if (!pick.length || Date.parse(pick[0]) - t >= gap) pick.unshift(all[i]); }
+    // 11-17 (t3205u) one 10-min step for every sector (West US and the full disk only come every 10 min), and only times every drawn
+    // sector has: a PNW frame with no same-slot West US / full disk (e.g. the newest ones, before those land) is not in the loop.
+    const pick = [], gap = 10 * 60e3 - 30e3;
+    for (let i = all.length - 1; i >= 0 && pick.length < s.n + 2; i--) { const t = Date.parse(all[i]); if (!undersOk(tile, all[i])) continue; if (!pick.length || Date.parse(pick[0]) - t >= gap) pick.unshift(all[i]); }
     // frames that failed (not on the CDN yet, or did not line up) get another try with each new list
     for (const k of [...ST.blank]) if (k.startsWith(id + "|")) { ST.blank.delete(k); const t = k.slice(id.length + 1); for (const tl of ["detail", "wide", "fd"]) { const r = ST.img.get(id + "|" + tl + "|" + t); if (r && r.bad) ST.img.delete(id + "|" + tl + "|" + t); } }
     ST.wvMoved = false;
     ST.all[id] = pick; ST.timesAt[id] = now; ST.starTile = ST.starTile || {}; ST.starTile[id] = tile; return pickFrames(id);
   }
   // frames drawn under a main frame (bottom first): full disk, then West US under a PNW frame; each the newest at or before it
-  function underT(L, t) { L = L || []; for (let i = L.length - 1; i >= 0; i--) if (Date.parse(L[i]) <= Date.parse(t) + 60e3) return L[i]; return L[0] || null; }
-  const unders = (tile, t) => [["fd", underT(ST.fdT, t)], ...(tile === "detail" ? [["wide", underT(ST.wusT, t)]] : [])].filter((x) => x[1]);
+  // 11-17 (t3205u) the under sectors must be the SAME scan slot as the main frame (matchT). The old rule took the newest West US /
+  // full disk at or before it: PNW comes every 5 min and the others every 10 (and land 10-20 min later), so the outside of the map
+  // stepped every other frame and froze on the newest frames while the middle kept moving.
+  const unders = (tile, t) => [["fd", matchT(ST.fdT, t)], ...(tile === "detail" ? [["wide", matchT(ST.wusT, t)]] : [])];
+  const undersOk = (tile, t) => unders(tile, t).every((x) => !!x[1]);
   // 11-03 (t2248u) what is drawn under a frame so the whole map stays covered at every zoom / pan: water vapor = full disk (+ West US
   // under PNW); GIBS zoomed in = the wide box under the sharper detail box.
   // 11-10: every GIBS product (Clean IR and GeoColor) uses the wide box at the same time as the detail box, and a frame
@@ -309,13 +335,13 @@ const ObsImg = (() => {
   // (and West US, under a PNW frame) sector that is drawn under it.
   function needLayers(id, t) {
     if (SRC[id].kind === "gibs") return [["detail", t], ["wide", t]];
-    if (SRC[id].kind === "star") { const tile = listTile(id); return [[tile, t], ...unders(tile, t)]; }
+    if (SRC[id].kind === "star") { const tile = listTile(id); return [[tile, t], ...unders(tile, t)]; }   // a null under time = never ready
     return [[listTile(id), t]];
   }
-  function layersReady(id, t) { return !!t && needLayers(id, t).every(([tl, u]) => { const r = ST.img.get(id + "|" + tl + "|" + u); return !!(r && r.ok); }); }
+  function layersReady(id, t) { return !!t && needLayers(id, t).every(([tl, u]) => { if (!u) return false; const r = ST.img.get(id + "|" + tl + "|" + u); return !!(r && r.ok); }); }
   function dropFailed() {   // blank or retry-failed layers are already marked bad; drop that time so it cannot stall the loop
     for (const id of on()) { let cut = false;
-      for (const t of [...ST.frames[id]]) if (needLayers(id, t).some(([tl, u]) => { const r = ST.img.get(id + "|" + tl + "|" + u); return r && r.bad && !r.ok; })) { ST.blank.add(id + "|" + t); cut = true; }
+      for (const t of [...ST.frames[id]]) if (needLayers(id, t).some(([tl, u]) => { if (!u) return true; const r = ST.img.get(id + "|" + tl + "|" + u); return r && r.bad && !r.ok; })) { ST.blank.add(id + "|" + t); cut = true; }
       if (cut) pickFrames(id); }
     if (ST.idx >= len()) ST.idx = Math.max(0, len() - 1);
   }
@@ -346,7 +372,7 @@ const ObsImg = (() => {
         for (let pass = 0; pass < 2; pass++) {   // pass 2: frames that slid in after black ones dropped out
           // 11-04 (t2299u) 6 at a time: GIBS builds each image on request (~3-10 s, never cached), so waiting on 3 left the loop half empty for a minute
           // 11-10: queue every required layer of each frame (newest back), west with east, so a frame becomes ready as a pair
-          const todo = []; for (const id of on()) for (const t of [...ST.frames[id]].reverse()) for (const [tl, u] of needLayers(id, t)) todo.push([id, tl, u, t]);
+          const todo = []; for (const id of on()) for (const t of [...ST.frames[id]].reverse()) for (const [tl, u] of needLayers(id, t)) if (u) todo.push([id, tl, u, t]);
           await Promise.all([0, 1, 2, 3, 4, 5].map(async () => {
           while (todo.length) { const [id, tile, t, mainT] = todo.shift(); if (on().includes(id)) { const r = getImg(id, tile, t); await r.p; if (r.bad) { ST.blank.add(id + "|" + mainT); pickFrames(id); } } } }));
         }
@@ -356,7 +382,7 @@ const ObsImg = (() => {
         if (!ST.frames[id].length) continue;
         const tile = listTile(id);
         for (let tries = 0; tries < 3 && ST.frames[id].length; tries++) { const f = ST.frames[id], t = f[f.length - 1];
-          const need = needLayers(id, t);   // wait for west and east (and water-vapor unders) of this time
+          const need = needLayers(id, t).filter((x) => x[1]);   // wait for west and east (and water-vapor unders) of this time
           const rs = need.map(([tl, u]) => getImg(id, tl, u));
           if ((await Promise.all(rs.map((r) => r.p))).every(Boolean)) break;
           if (SRC[id].kind === "star" || SRC[id].kind === "gibs") { ST.blank.add(id + "|" + t); pickFrames(id); } }   // newest real frame first; keep it on screen while the rest load
@@ -393,7 +419,7 @@ const ObsImg = (() => {
       for (let k = 1; k <= L; k++) { const j = (ST.idx + k) % L; if (j !== ST.idx && readyAt(j)) { nxt = j; break; } }
       if (nxt >= 0) {
         const dec = [], ahead = [];
-        const queueDec = (i, into) => { for (const id of on()) for (const [tl, u] of needLayers(id, tAt(id, i))) { const r = ST.img.get(id + "|" + tl + "|" + u); if (r && r.im && r.im.decode) into.push(r.im.decode().catch(() => {})); } };
+        const queueDec = (i, into) => { for (const id of on()) for (const [tl, u] of needLayers(id, tAt(id, i))) { if (!u) continue; const r = ST.img.get(id + "|" + tl + "|" + u); if (r && r.im && r.im.decode) into.push(r.im.decode().catch(() => {})); } };
         queueDec(nxt, dec);
         if (L > 2) { let nxt2 = -1; for (let k = 1; k <= L; k++) { const j = (nxt + k) % L; if (j !== nxt && readyAt(j)) { nxt2 = j; break; } } if (nxt2 >= 0) queueDec(nxt2, ahead); }
         if (ahead.length) Promise.all(ahead).catch(() => {});
@@ -462,9 +488,10 @@ const ObsImg = (() => {
     // STAR: still show the newest decoded sector image if unders (fd / wide) are not ready yet
     if (SRC[id].kind === "star") {
       let best = null;
+      const lt = listTile(id), inList = new Set(ST.frames[id]);
       for (const [k, r] of ST.img) {
         const [kid, tl, t] = k.split("|");
-        if (kid === id && r.ok && (!best || t > best.t)) best = { im: r.im, tile: tl, t };
+        if (kid === id && tl === lt && inList.has(t) && r.ok && (!best || t > best.t)) best = { im: r.im, tile: tl, t };
       }
       return best;
     }
@@ -487,14 +514,18 @@ const ObsImg = (() => {
       if (G.cur[u] !== token) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); G.cur[u] = token; }
       setBox(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); drew++; } catch (e) { ST.drawErr = (ST.drawErr || 0) + 1; G.cur[u] = null; } };
     const geoBox = (sec) => () => { const S_ = SEC[sec], q = S_.g; gl.uniform1f(U.geo, 1); gl.uniform1f(U.lim, -2); gl.uniform4f(U.gg, q[0], q[1], q[2] * S_.W, q[3] * S_.H); gl.uniform3f(U.cut, S_.cut[0], S_.cut[1], S_.cut[2]); gl.uniform4f(U.box, 0, 0, 1, 1); gl.uniform1f(U.alpha, 1); };
+    ST.drawn = {};
+    // 11-17 (t3205u) one step for every source: the newest loop step at or before the slider whose layers are ALL decoded
+    // (satellite sectors and radar alike); each source then draws its frame of that one step
+    const i0 = ST.idx < 0 ? len() - 1 : ST.idx; let iJ = -1; for (let j = i0; j >= 0; j--) if (readyAt(j)) { iJ = j; break; }
     for (const id of [ST.sat, ST.radar ? "radar" : ""].filter(Boolean)) {   // satellite first, radar on top
-      const f = frameImg(id, ST.idx < 0 ? len() - 1 : ST.idx);
+      const f = iJ >= 0 ? frameImg(id, iJ) : frameImg(id, i0);
       ST.dbg = { id, idx: ST.idx, listTile: listTile(id), hasF: !!f, fTile: f && f.tile, fT: f && f.t, fW: f && f.im && f.im.naturalWidth, ready: (ST.frames[id] || []).filter((t) => layersReady(id, t)).length };
       if (!f) continue;
       const u = id === "radar" ? 1 : 0;
       if (SRC[id].kind === "star") {
-        for (const [tl, tu] of unders(f.tile, f.t)) { const ru = ST.img.get(id + "|" + tl + "|" + tu); if (ru && ru.ok) draw1(tl === "fd" ? 3 : 2, ru.im, geoBox(secOf(tl))); }
-        draw1(u, f.im, geoBox(secOf(f.tile))); ST.shown[id] = f.t; continue;
+        for (const [tl, tu] of unders(f.tile, f.t)) { if (!tu) continue; const ru = ST.img.get(id + "|" + tl + "|" + tu); if (ru && ru.ok) { draw1(tl === "fd" ? 3 : 2, ru.im, geoBox(secOf(tl))); ST.drawn[id + ":" + tl] = tu; } }
+        draw1(u, f.im, geoBox(secOf(f.tile))); ST.shown[id] = f.t; ST.drawn[id + ":" + f.tile] = f.t; continue;
       }
       // 11-12: do not name this "unders" — a later const unders in this block was TDZ-shadowing the
       // unders() helper, throwing ReferenceError (swallowed by Obs.hook) so STAR frames never painted.
@@ -502,7 +533,7 @@ const ObsImg = (() => {
       if (SRC[id].kind === "gibs" && underLyr.some(([tl, tu]) => !underOk(id, tl, tu))) continue;   // wide (west) not decoded: do not paint the detail box alone
       for (const [tl, tu] of underLyr) { const ru = underOk(id, tl, tu); if (ru) draw1(2, ru.im, () => { const b = SRC[id].tiles[tl].box; gl.uniform1f(U.geo, 0); gl.uniform1f(U.lim, SRC[id].kind === "gibs" ? 0.165 : -2); gl.uniform4f(U.box, b[0], b[1], b[2], b[3]); gl.uniform1f(U.alpha, SRC[id].alpha); }); }
       draw1(u, f.im, () => { const b = SRC[id].tiles[f.tile].box; gl.uniform1f(U.geo, 0); gl.uniform1f(U.lim, SRC[id].kind === "gibs" ? 0.165 : -2); gl.uniform4f(U.box, b[0], b[1], b[2], b[3]); gl.uniform1f(U.alpha, SRC[id].alpha); });
-      ST.shown[id] = f.t;
+      ST.shown[id] = f.t; ST.drawn[id === "radar" ? "radar" : id + ":" + f.tile] = f.t;
     }
     if (drew) {
       // Flush WebGL before copying onto the map canvas. Without this, some GPUs (and headless Chromium)
@@ -535,7 +566,7 @@ const ObsImg = (() => {
       <span class="oi-lab">Satellite:</span>
       <button type="button" id="oi-ir" aria-pressed="false" title="GOES-West Clean IR (band 13, 10.3 um): cloud-top temperature, day and night. Last 4 hours, about 40-60 min behind">Clean IR</button>
       <button type="button" id="oi-gc" aria-pressed="false" title="GOES-West GeoColor (true color by day, IR at night), last 4 hours, about 40-60 min behind">GeoColor</button>
-      <button type="button" id="oi-wv" aria-pressed="false" title="GOES-West mid-level water vapor (band 9, 6.9 um) from NOAA/NESDIS/STAR: moisture around 500 mb (white / green moist, blue drier, yellow dry). Every 5 min (10 min on the wide view), about 5-10 min behind. Last 2 hours (4 hours wide)">Water vapor</button>
+      <button type="button" id="oi-wv" aria-pressed="false" title="GOES-West mid-level water vapor (band 9, 6.9 um) from NOAA/NESDIS/STAR: moisture around 500 mb (white / green moist, blue drier, yellow dry). Every 10 min, about 10-20 min behind. Last 4 hours">Water vapor</button>
       <span class="oi-loop" id="oi-loop" hidden><span class="oi-sep"></span><button type="button" class="oi-play" id="oi-play" aria-label="Pause loop">&#10074;&#10074;</button>
       <input type="range" id="oi-slide" min="0" max="0" value="0" aria-label="Loop frame"><span class="oi-t" id="oi-t"></span><label class="oi-spd" title="Loop speed">Speed <input type="range" id="oi-speed" min="0.25" max="4" step="0.25" value="1" aria-label="Loop speed"><b id="oi-spdv">1x</b></label></span>`;
     const ly = root.querySelector("#olayers"); ly.after(bar);
@@ -616,7 +647,7 @@ const ObsImg = (() => {
   function info() { return on().map((id) => ({ id, label: PILL[id], t: (ST.shown && ST.shown[id]) || tAt(id, Math.max(0, ST.idx)) })); }
   function hold(h) { ST.hold = !!h; if (!h) tick(); }
   function seek(p) { const L = len(); if (!L) return; ST.idx = Math.max(0, Math.min(L - 1, Math.floor(p * L * 0.999))); bump(); Obs.drawNow(); uiTime(); }
-  return { set, state: () => ({ speed: spd(), radar: ST.radar, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, msg: ST.msg, wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: ST.img.size, loaded: [...ST.img.values()].filter((r) => r.ok).length, dbg: ST.dbg || null }),
+  return { set, state: () => ({ speed: spd(), radar: ST.radar, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, drawn: ST.drawn || {}, msg: ST.msg || ST.syncNote || "", wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: ST.img.size, loaded: [...ST.img.values()].filter((r) => r.ok).length, dbg: ST.dbg || null }),
     _imgs: () => [...ST.img.entries()].map(([k, r]) => [k, !!r.ok, !!r.bad, r.okAt || 0]), _tile: (id) => tileFor(id), _starClean: starClean,   // test hooks (QA)
     active: () => on().length > 0, credits, info, hold, seek, refresh, ready: () => loading || Promise.resolve() };
 })();
