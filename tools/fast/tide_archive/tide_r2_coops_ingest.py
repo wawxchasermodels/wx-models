@@ -119,6 +119,8 @@ def main():
         for st in list(sts):
             extra.extend(C.P_NEIGHBORS.get(st, []))
         sts = list(dict.fromkeys([C.sid_of(s) for s in sts + extra]))
+    # typ=S pred IDs are not 6-min gauges; they are handled on the --preds path only.
+    sts = [s for s in sts if s not in C.PROXY_PRED]
     t0 = time.time()
     rows = []
     gave_up = False
@@ -160,13 +162,40 @@ def main():
                 + (f" windows={rows[-1]['fetched']}" if any(recs[p].get("calls") for p in products) or meta_calls else " (store current)"),
                 flush=True,
             )
+        # typ=S prediction sources (Sunset Beach 9447951, Kayak Point 9448094):
+        # hi/lo predictions + datums/offsets on the twice-daily path only. No
+        # observed water_level — West Beach / Driftwood use the Port Townsend residual.
+        if a.preds or a.full:
+            pred_sts = [s for s in C.PROXY_PRED if not a.st or s in (a.st or "").split(",")]
+            age = (11 * C.HR) if a.preds else (24 * C.HR)
+            for st in pred_sts:
+                rec = C.update_product(
+                    a.out, st, "predictions", now,
+                    force_full=a.full, scheduled_preds=a.preds,
+                )
+                meta_calls = C.update_meta(a.out, st, now, max_age_ms=age)
+                rows.append({
+                    "st": st,
+                    "calls": (rec.get("calls") or 0) + meta_calls,
+                    "pred_n": rec.get("n"),
+                    "wl_n": None,
+                    "air_n": None,
+                    "fetched": {"predictions": rec.get("fetched")},
+                    "meta_calls": meta_calls,
+                    "kind": "proxy-pred-hilo",
+                })
+                print(
+                    f"{st} calls={rows[-1]['calls']} pred={rows[-1]['pred_n']} (typ=S hilo)"
+                    + (f" windows={rows[-1]['fetched']}" if rec.get("calls") or meta_calls else " (store current)"),
+                    flush=True,
+                )
     except C.CoopsGiveUp as e:
         gave_up = True
         print(f"GIVE UP: {e}", flush=True)
     stt = C.stats()
     summary = {
         "updated": D.datetime.now(D.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "stations": sts,
+        "stations": sts + ([s for s in C.PROXY_PRED if a.preds or a.full] if not a.obs_only else []),
         "calls": stt["calls"],
         "http403": stt["http403"],
         "http429": stt["http429"],

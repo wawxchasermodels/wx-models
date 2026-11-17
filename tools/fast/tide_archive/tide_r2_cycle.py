@@ -8,7 +8,10 @@
   Predictions + mdapi datums: twice daily, at 04:00 and 16:00 America/Los_Angeles
   (a 10-minute window so a slightly late cycle still runs the slot), or sooner
   if the stored prediction window has less than 2 days of lead left. Never mixed
-  into the frequent observed calls.
+  into the frequent observed calls. typ=S sources Sunset Beach 9447951 and Kayak
+  Point 9448094 (West Beach / Driftwood Shores) are ingested on this path only
+  (hi/lo predictions + datums/offsets). Their observed line uses the already
+  ingested Port Townsend 9444900 residual, so the 6-minute path adds no gauges.
 
 Runs on the box (not GitHub Actions) so calls come from our own IP, not the
 shared Actions egress, and so we do not stack on this repo's tide-archive

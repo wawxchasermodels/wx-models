@@ -68,6 +68,7 @@ STATIONS = list(STATIONS_FALLBACK)
 ALIAS = {}
 P_NEIGHBORS = dict(P_NEIGHBORS_FALLBACK)
 CHART_KEYS = []  # page keys including aliases such as birchbay
+PROXY_PRED = []  # typ=S hi/lo prediction sources (9447951, 9448094); 4 AM/4 PM path only
 
 
 class CoopsGiveUp(Exception):
@@ -125,11 +126,11 @@ def _js_array(text: str, name: str) -> str | None:
 
 
 def load_stations_from_tide_js(path: str | None = None) -> None:
-    """Fill STATIONS (unique NOAA ids), ALIAS, P_NEIGHBORS, CHART_KEYS from tide.js."""
-    global STATIONS, ALIAS, P_NEIGHBORS, CHART_KEYS
+    """Fill STATIONS (unique NOAA 6-min gauges), PROXY_PRED (typ=S hi/lo sources), ALIAS, P_NEIGHBORS, CHART_KEYS from tide.js."""
+    global STATIONS, ALIAS, P_NEIGHBORS, CHART_KEYS, PROXY_PRED
     path = path or os.path.join(HERE, "../site/tide/tide.js")
     if not os.path.isfile(path):
-        STATIONS, ALIAS, P_NEIGHBORS, CHART_KEYS = list(STATIONS_FALLBACK), {}, dict(P_NEIGHBORS_FALLBACK), list(STATIONS_FALLBACK)
+        STATIONS, ALIAS, P_NEIGHBORS, CHART_KEYS, PROXY_PRED = list(STATIONS_FALLBACK), {}, dict(P_NEIGHBORS_FALLBACK), list(STATIONS_FALLBACK), []
         return
     text = open(path).read()
     arr = _js_array(text, "STATIONS") or "[]"
@@ -144,13 +145,16 @@ def load_stations_from_tide_js(path: str | None = None) -> None:
     for st, body in re.findall(r'"(\d{7}|[A-Za-z0-9]+)":\s*\[(.*?)\]', neigh_src):
         neigh[st] = re.findall(r'"([^"]+)"', body)
     proxy_src = _js_object(text, "PROXY") or "{}"
-    proxy_ids = re.findall(r'"(?:pred|ref|residual)":\s*"(\d{7})"', proxy_src)
+    # tide.js uses unquoted keys: pred: "9447951". typ=S pred IDs publish hi/lo
+    # only — they are not 6-min gauges and must not go on the frequent observed path.
+    proxy_pred = re.findall(r'(?:^|[,{\s])pred:\s*"(\d{7})"', proxy_src)
+    proxy_obs = re.findall(r'(?:^|[,{\s])(?:ref|residual):\s*"(\d{7})"', proxy_src)
     noaa = []
     for k in keys:
         sid = alias.get(k, k)
         if re.fullmatch(r"\d{7}", sid) and sid not in noaa:
             noaa.append(sid)
-    for sid in proxy_ids:
+    for sid in proxy_obs:
         if sid not in noaa:
             noaa.append(sid)
     # Also ingest any neighbor gauge not already on the page.
@@ -166,6 +170,7 @@ def load_stations_from_tide_js(path: str | None = None) -> None:
     ALIAS = alias
     P_NEIGHBORS = neigh or dict(P_NEIGHBORS_FALLBACK)
     CHART_KEYS = keys or list(STATIONS)
+    PROXY_PRED = [s for s in dict.fromkeys(proxy_pred) if s not in STATIONS]
 
 
 load_stations_from_tide_js()
@@ -354,7 +359,7 @@ def gap_to_fetch(pts: list, want_b: int, want_e: int, product: str = "", obs_onl
 
 def pred_window_short(root: str, now: int, min_lead_ms: int = 2 * DAY) -> bool:
     """True if any station's stored predictions end sooner than now+min_lead."""
-    for st in STATIONS:
+    for st in list(STATIONS) + list(PROXY_PRED):
         rec = load_series(root, st, "predictions")
         pts = rec.get("pts") or []
         if not pts or pts[-1][0] < now + min_lead_ms:
@@ -412,7 +417,11 @@ def update_product(root: str, st: str, product: str, now: int, force_full: bool 
     want_b, want_e = needed_window(product, now)
     extra = ""
     if product == "predictions":
-        extra = "&datum=MLLW&interval=6&units=english"
+        # typ=S subordinates publish hi/lo only; interval=6 returns no data.
+        if st in PROXY_PRED:
+            extra = "&datum=MLLW&interval=hilo&units=english"
+        else:
+            extra = "&datum=MLLW&interval=6&units=english"
     elif product == "water_level":
         extra = "&datum=MLLW&units=english"
     elif product == "air_pressure":
@@ -465,10 +474,13 @@ def load_meta(root: str, st: str, which: str) -> dict | None:
 
 
 def update_meta(root: str, st: str, now: int, max_age_ms: int = 24 * HR) -> int:
-    """Refresh mdapi floodlevels + datums if missing or older than max_age_ms. Returns call count."""
+    """Refresh mdapi floodlevels + datums (and tidepredoffsets for typ=S sources) if older than max_age_ms."""
     calls = 0
     os.makedirs(os.path.join(root, st), exist_ok=True)
-    for which, path in (("floodlevels", f"{MD}{st}.json?expand=floodlevels"), ("datums", f"{MD}{st}/datums.json")):
+    items = [("floodlevels", f"{MD}{st}.json?expand=floodlevels"), ("datums", f"{MD}{st}/datums.json")]
+    if st in PROXY_PRED:
+        items.append(("tidepredoffsets", f"{MD}{st}/tidepredoffsets.json"))
+    for which, path in items:
         fn = os.path.join(root, st, f"meta_{which}.json")
         age_ok = False
         if os.path.isfile(fn):
