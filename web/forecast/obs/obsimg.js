@@ -515,8 +515,14 @@ const ObsImg = (() => {
     gl.uniform2f(U.sz, W, H); gl.uniform1f(U.dpr, S.dpr); gl.uniform1f(U.k, S.k); gl.uniform1f(U.cx, S.cx); gl.uniform1f(U.cy, S.cy);
     gl.uniform1f(U.n, J.n); gl.uniform1f(U.F, J.F); gl.uniform1f(U.rho0, J.rho0); gl.uniform1f(U.L0, J.L0);     let drew = 0; ST.shown = {};
     const draw1 = (u, im, setBox) => { try { const src = gpuSrc(im), token = (src && src._im) || src; gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, G.tex[u]); gl.uniform1i(U.tex, u);
-      if (G.cur[u] !== token) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); G.cur[u] = token; }
-      setBox(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); drew++; } catch (e) { ST.drawErr = (ST.drawErr || 0) + 1; G.cur[u] = null; } };
+      if (G.cur[u] !== token) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        // 11-17: every loop step now swaps all three sector textures; same-size frames reuse the texture's storage (texSubImage2D)
+        // instead of re-allocating it each step, which ran headless / low-memory GPUs out of memory and blanked the Studio frames
+        const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height, sz = G.sz || (G.sz = []);
+        if (sz[u] && sz[u][0] === w && sz[u][1] === h) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
+        else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); sz[u] = [w, h]; }
+        G.cur[u] = token; }
+      setBox(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); drew++; } catch (e) { ST.drawErr = (ST.drawErr || 0) + 1; G.cur[u] = null; if (G.sz) G.sz[u] = null; } };
     const geoBox = (sec) => () => { const S_ = SEC[sec], q = S_.g, cr = S_.crop; gl.uniform1f(U.geo, 1); gl.uniform1f(U.lim, -2);
       if (cr) { gl.uniform4f(U.gg, q[0] + cr[0] * q[2], q[1] - cr[1] * q[3], q[2] * cr[2], q[3] * cr[3]); gl.uniform3f(U.cut, 9, -1, 9); }   // cropped full disk: no time bar / logo left to cut
       else { gl.uniform4f(U.gg, q[0], q[1], q[2] * S_.W, q[3] * S_.H); gl.uniform3f(U.cut, S_.cut[0], S_.cut[1], S_.cut[2]); } gl.uniform4f(U.box, 0, 0, 1, 1); gl.uniform1f(U.alpha, 1); };
