@@ -52,6 +52,16 @@ const LEADS = [0, 12, 24, 48], SDAYS = [3, 7];
 // Conditional archive: 6-hourly snapshots per station written by tools/fast/tide_archive/tide_archive.py (GitHub Actions) to the
 // orphan branch "tide-archive" of the public repo; raw.githubusercontent.com serves it with CORS *. Not R2.
 const ARCH = window.TIDE_ARCH || "https://raw.githubusercontent.com/wawxchasermodels/wx-models/tide-archive/v1/";
+// 11-17 (Benjamin t3208u "quick load like the other R2 maps"): every station's default chart (Days 9 from 2 days ago, Verify 24-30 h,
+// Stats 7 days) is built on a schedule by tools/fast/tide_archive/tide_r2_build.py, which runs THIS file headless in Chromium (same load(), same
+// numbers) and stores one JSON per station in R2 (bucket wx-models-data, read through /d/ like the map data). The page draws that file
+// at once. Live NOAA / S3 / archive requests run only as a fallback (file missing, wrong calculation version, another view) or a
+// background top-up of the latest observed hours if the file is older than R2_FRESH; full live calculation only if the file is missing or older than R2_STALE. Never before the first paint.
+const TIDE_R2 = window.TIDE_R2 || "/d/tide/v1/";
+const R2_FRESH = 15 * 60000, R2_STALE = 3 * 3600000, R2_MS = 4000, R2_SCHEMA = 1;
+const CALC_VER = "20261116sstfc1";   // bump whenever the Conditional / verification calculation changes (files from another version are ignored)
+const HEADLESS = !!window.TIDE_HEADLESS;
+let ARCH_UPDATED = null;   // index.json "updated" seen by the last archive() call (written into the R2 file)
 const COL = { pred: "#5aa9ff", obs: "#ff5d5d", cond: "#ffb02e", ver: "rgba(255,222,160,0.85)", now: "#f4f2ee", flood: "#ff7a45", floodMod: "#e6194b", floodMaj: "#c74bff", grid: "#2c3039", axis: "#a7abb3", text: "#f4f2ee", bg: "#15171c" };
 const H6 = 6 * 60000, HR = 3600000, DAY = 86400000;
 const TAU_BIAS = 12 * HR, TAU_RELAX = 24 * HR, SLOW_DAYS = 30;
@@ -147,19 +157,23 @@ function range() {
 // 11-16 (Benjamin 7:18 PM): every network request gives up after FETCH_MS, so a hung NOAA/S3/archive request ends in the
 // usual "Could not load tides" (required data) or the normal fallback (optional data) instead of an endless spinner.
 const FETCH_MS = 18000;
-function tfetch(u, opt) {
+// 11-17 speed (Benjamin t3206u): optional extras that never hold up the chart (STOFS file probes, GFS for Wind surge, the
+// verification archive) give up sooner.
+const EXTRA_MS = 8000;
+function tfetch(u, opt, ms) {
   const ac = typeof AbortController === "function" ? new AbortController() : null;
-  const tm = ac ? setTimeout(() => ac.abort(), FETCH_MS) : null;   // left armed until the body is read; abort after completion is a no-op
+  const tm = ac ? setTimeout(() => ac.abort(), ms || FETCH_MS) : null;   // left armed until the body is read; abort after completion is a no-op
   return fetch(u, Object.assign({}, opt || {}, ac ? { signal: ac.signal } : {})).catch((e) => { if (tm) clearTimeout(tm); throw (e && e.name === "AbortError") ? new Error("request timed out") : e; });
 }
-async function getJSON(u) { const r = await tfetch(u, { cache: "no-store" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); try { return await r.json(); } catch (e) { throw (e && e.name === "AbortError") ? new Error("request timed out") : e; } }
+async function getJSON(u, ms) { const r = await tfetch(u, { cache: "no-store" }, ms); if (!r.ok) throw new Error(`HTTP ${r.status}`); try { return await r.json(); } catch (e) { throw (e && e.name === "AbortError") ? new Error("request timed out") : e; } }
 async function coops(product, st, b, e, extra) {
+  // 11-17 speed: the 30-day chunks are requested at once (they used to wait for each other); same URLs, same merge.
+  const urls = [];
+  for (let t = b; t < e; t += 30 * DAY) urls.push(`${API}?product=${product}&application=wx_models_tides&station=${st}&begin_date=${encodeURIComponent(gmt(t))}&end_date=${encodeURIComponent(gmt(Math.min(e, t + 30 * DAY)))}&time_zone=gmt&units=english&format=json${extra || ""}`);
+  const js = await Promise.all(urls.map((u) => getJSON(u)));
   const out = [];
-  for (let t = b; t < e; t += 30 * DAY) {
-    const u = `${API}?product=${product}&application=wx_models_tides&station=${st}&begin_date=${encodeURIComponent(gmt(t))}&end_date=${encodeURIComponent(gmt(Math.min(e, t + 30 * DAY)))}&time_zone=gmt&units=english&format=json${extra || ""}`;
-    const j = await getJSON(u); const a = j.predictions || j.data || [];
-    for (const p of a) { const v = parseFloat(p.v); if (isFinite(v)) out.push([parseT(p.t), v]); }
-  }
+  for (const j of js) { const a = j.predictions || j.data || [];
+    for (const p of a) { const v = parseFloat(p.v); if (isFinite(v)) out.push([parseT(p.t), v]); } }
   out.sort((a, b) => a[0] - b[0]); const o2 = []; for (const p of out) if (!o2.length || p[0] > o2[o2.length - 1][0]) o2.push(p); return o2;
 }
 async function meta(st) {
@@ -181,8 +195,10 @@ function stofsKey(t) {
   return `stofs_2d_glo.${d.getUTCFullYear()}${z(d.getUTCMonth() + 1)}${z(d.getUTCDate())}/stofs_2d_glo.t${z(d.getUTCHours())}z.points.swl.shef`;
 }
 function stofsCyc(t) { return t ? { t, url: S3 + stofsKey(t) } : null; }
+const STOFS_HAS = new Map();   // 11-17 speed: cycle -> true (file exists, kept) or miss time (re-checked after 5 min)
 async function stofsHas(t) {
-  try { const r = await tfetch(`${S3}?list-type=2&prefix=${encodeURIComponent(stofsKey(t))}`); return /<KeyCount>[1-9]/.test(await r.text()); }
+  const m = STOFS_HAS.get(t); if (m === true || (m && Date.now() - m < 5 * 60000)) return m === true;
+  try { const r = await tfetch(`${S3}?list-type=2&prefix=${encodeURIComponent(stofsKey(t))}`, null, EXTRA_MS); const ok = /<KeyCount>[1-9]/.test(await r.text()); STOFS_HAS.set(t, ok ? true : Date.now()); return ok; }
   catch (e) { return false; }
 }
 async function stofsCycle(now) {
@@ -239,29 +255,35 @@ function avgPressure(series) {   // plain mean per hour over the series that hav
   return [...m.entries()].sort((x, y) => x[0] - y[0]).map(([t, a]) => [t, a[0] / a[1]]);
 }
 const H_EFF = {"9439040":0,"9440581":0,"9440910":0,"9441102":0,"9442396":0,"9443090":0,"9444090":0,"9444900":0,"9449880":0,"9449424":0,"9447130":0,"9446484":0,"westbeach":0,"driftwood":0};   // filled from backtest (m); 0 means no SST height until calibrated
-let AUX = null;
-async function loadAux() {
-  if (AUX) return AUX;
+let AUX = null, AUX_P = null;
+function loadAux() {   // 11-17 speed: one shared request set per page (was downloaded twice per load), files in parallel
+  if (AUX) return Promise.resolve(AUX);
+  if (!AUX_P) AUX_P = loadAux1().catch((e) => { AUX_P = null; throw e; });
+  return AUX_P;
+}
+async function loadAux1() {
+  const pIdx = loadArchIndex(), pLocalA = fetchJsonOk("aifs_ens_msl.json"), pArchA = pIdx.then((idx) => { const u = archSidecarUrl(idx, "aifs_ens_msl.json"); return u ? fetchJsonOk(u) : null; });
   const localAux = await fetchJsonOk("tide_aux.json");
   if (localAux && localAux.H_eff_m) for (const k of Object.keys(localAux.H_eff_m)) H_EFF[k] = localAux.H_eff_m[k];
-  const idx = await loadArchIndex();
-  const localA = await fetchJsonOk("aifs_ens_msl.json");
-  const archAifs = archSidecarUrl(idx, "aifs_ens_msl.json");
-  const archA = archAifs ? await fetchJsonOk(archAifs) : null;
+  const localA = await pLocalA;
+  const archA = await pArchA;
   const fromAux = localAux && (localAux.aifs || (localAux.steps && localAux.init ? localAux : null));
   const aifs = pickFresher(pickFresher(localA, fromAux), archA);
   AUX = aifs || localAux || {};
   if (localAux && localAux.H_eff_m) AUX.H_eff_m = localAux.H_eff_m;
   return AUX;
 }
-let ANOM = null;
-async function loadAnom() {
-  if (ANOM) return ANOM;
+let ANOM = null, ANOM_P = null;
+function loadAnom() {
+  if (ANOM) return Promise.resolve(ANOM);
+  if (!ANOM_P) ANOM_P = loadAnom1().catch((e) => { ANOM_P = null; throw e; });
+  return ANOM_P;
+}
+async function loadAnom1() {
   const unwrap = (j) => { const rec = (j && j.anom) ? j.anom : j; return rec && rec.stations ? rec : null; };
-  const idx = await loadArchIndex();
+  const pArch = loadArchIndex().then((idx) => { const u = archSidecarUrl(idx, "stofs_anom.json"); return u ? fetchJsonOk(u) : null; });
   const local = unwrap(await fetchJsonOk("stofs_anom.json")) || unwrap(await fetchJsonOk("tide_aux.json"));
-  const archAnom = archSidecarUrl(idx, "stofs_anom.json");
-  const arch = archAnom ? unwrap(await fetchJsonOk(archAnom)) : null;
+  const arch = unwrap(await pArch);
   ANOM = pickFresher(local, arch) || { stations: {} };
   return ANOM;
 }
@@ -279,7 +301,12 @@ function cycleMs(rec) {
   }
   return null;
 }
-async function fetchJsonOk(u) {
+const JSON_MEMO = new Map(), JSON_TTL = 5 * 60000;   // 11-17 speed: a station switch reuses a sidecar fetched < 5 min ago (refresh is every 10)
+function fetchJsonOk(u) {
+  const m = JSON_MEMO.get(u); if (m && Date.now() - m.t < JSON_TTL) return m.p;
+  const p = fetchJsonOk1(u); JSON_MEMO.set(u, { t: Date.now(), p }); return p;
+}
+async function fetchJsonOk1(u) {
   // A missing archive or sidecar file must not throw: keep the copy shipped with the site, or the 0 / persist fallbacks.
   try { const r = await tfetch(u, { cache: "no-store" }); if (r.ok) return await r.json(); } catch (e) { /* 404 / CORS / offline is fine */ }
   return null;
@@ -365,9 +392,9 @@ async function obsPressureSeries(st, b, e, opt) {
   setNoBaro(st, true);
   return neighbors(await nbP());
 }
-async function openMeteoPressure(lat, lon, model, pastDays) {
+async function openMeteoPressure(lat, lon, model, pastDays, ms) {
   const u = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=pressure_msl&models=${encodeURIComponent(model)}&forecast_days=16&past_days=${pastDays || 1}&timezone=UTC`;
-  const j = await getJSON(u);
+  const j = await getJSON(u, ms);
   const t = (j.hourly && j.hourly.time) || [], p = (j.hourly && j.hourly.pressure_msl) || [];
   const pts = [];
   for (let i = 0; i < t.length; i++) if (p[i] != null && isFinite(p[i])) pts.push([parseT(t[i].length === 16 ? t[i] + ":00" : t[i]), p[i]]);
@@ -420,8 +447,8 @@ async function forecastPressure(st) {
 }
 async function gfsPressure(st) {
   const [lat, lon] = COORDS[st] || [46.9, -124.1];
-  try { const r = await openMeteoPressure(lat, lon, "gfs_seamless", 2); if (r.n) return r.pts; } catch (e) { /* none */ }
-  try { const r = await openMeteoPressure(lat, lon, "gfs_global", 2); if (r.n) return r.pts; } catch (e) { /* none */ }
+  try { const r = await openMeteoPressure(lat, lon, "gfs_seamless", 2, EXTRA_MS); if (r.n) return r.pts; } catch (e) { /* none */ }
+  try { const r = await openMeteoPressure(lat, lon, "gfs_global", 2, EXTRA_MS); if (r.n) return r.pts; } catch (e) { /* none */ }
   return [];
 }
 // SST sidecar (sst.json): shipped with the site; a newer copy on the tide-archive branch wins. A 404 there is fine.
@@ -468,11 +495,13 @@ async function sstTerm(st, now) {
   const sstId = SST_MAP[st] || st;
   const usable = (row) => row && (isFinite(row.W) || isFinite(row.steric_ft) || (isFinite(row.k_ft_per_c) && (isFinite(row.ssta) || isFinite(row.ssta30_c))) || (isFinite(row.adj_ft) && isFinite(row.ssta30_c)));
   const rowOf = (j) => j && (j.stations && j.stations[sstId] || (j.sst && j.sst[sstId]) || (j[sstId] && typeof j[sstId] === "object" ? j[sstId] : null));
+  const pAux = loadAux(), pLocal = fetchJsonOk("sst.json");
   const idx = await loadArchIndex();
-  const localJ = await fetchJsonOk("sst.json");
   const archSst = (SSTU && SSTU !== "sst.json") ? (archSidecarUrl(idx, "sst.json") || null) : null;
-  const archJ = archSst ? await fetchJsonOk(archSst) : null;
-  const aux = await loadAux();
+  const pArch = archSst ? fetchJsonOk(archSst) : null;
+  const localJ = await pLocal;
+  const archJ = pArch ? await pArch : null;
+  const aux = await pAux;
   const pack = pickFresher(localJ, archJ) || aux;
   const rec = usable(rowOf(pack)) ? rowOf(pack) : (usable(rowOf(aux)) ? rowOf(aux) : null);
   const src = rec ? (pack === archJ ? SSTU : (pack === localJ ? "sst.json" : "tide_aux.json")) : "none";
@@ -496,10 +525,11 @@ async function sstTerm(st, now) {
 const SSTFC_MAX_AGE = 72 * HR;
 async function sstFcTerm(st, now) {
   const sstId = SST_MAP[st] || st;
+  const pLocal = fetchJsonOk("sst_fc.json");   // 11-17 speed: requested alongside; still used only when the archive copy is missing
   const idx = await loadArchIndex();
   const u = archSidecarUrl(idx, "sst_fc.json");
   const arch = u ? await fetchJsonOk(u) : null;
-  const local = arch ? null : await fetchJsonOk("sst_fc.json");
+  const local = arch ? null : await pLocal;
   const j = arch || local;
   if (!j || !j.stations) return null;
   const gen = Date.parse(j.generated_at || "");
@@ -522,9 +552,9 @@ function sstFcDelta(fc, t0, t) {
 
 async function archive(st, b, e) {   // snapshots issued in [b, e] (ms); missing months are fine (archive not started yet)
   const months = []; for (let d = new Date(b); d.getTime() <= e + 31 * DAY; d.setUTCMonth(d.getUTCMonth() + 1, 1)) { const m = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; if (!months.includes(m) && Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) <= e) months.push(m); }
-  let have = null, calib = null; try { const r = await tfetch(`${ARCH}index.json`, { cache: "no-cache" }); if (r.ok) { const j = await r.json(); have = (j.months || {})[st] || []; calib = (j.calib || {})[st] || null; } } catch (err) { have = null; }
+  let have = null, calib = null; try { const r = await tfetch(`${ARCH}index.json`, { cache: "no-cache" }, EXTRA_MS); if (r.ok) { const j = await r.json(); have = (j.months || {})[st] || []; calib = (j.calib || {})[st] || null; ARCH_UPDATED = j.updated || null; } } catch (err) { have = null; }
   if (!have) return { issues: [], calib: null };
-  const got = await Promise.all(months.filter((m) => have.includes(m)).map(async (m) => { try { const r = await tfetch(`${ARCH}${st}/${m}.json`, { cache: "no-cache" }); return r.ok ? (await r.json()).issues || [] : []; } catch (err) { return []; } }));
+  const got = await Promise.all(months.filter((m) => have.includes(m)).map(async (m) => { try { const r = await tfetch(`${ARCH}${st}/${m}.json`, { cache: "no-cache" }, EXTRA_MS); return r.ok ? (await r.json()).issues || [] : []; } catch (err) { return []; } }));
   return { issues: got.flat().filter((i) => i.t >= b && i.t <= e && Array.isArray(i.r)).sort((x, y) => x.t - y.t), calib };
 }
 // daily self-calibration (tools/fast/tide_archive/calibrate.py): correction by lead, 0 at lead 0, range values at the range centres
@@ -576,6 +606,57 @@ function holdLast(pts, t) {
   return null;
 }
 
+// ---- precomputed chart file (R2) ----
+function encS(a) { if (!a) return null; const t = [], v = []; let p = 0; for (const x of a) { t.push(x[0] - p); p = x[0]; v.push(x[1]); } return { t, v }; }
+function decS(e) { if (!e) return null; const out = []; let p = 0; for (let i = 0; i < e.t.length; i++) { p += e.t[i]; out.push([p, e.v[i]]); } return out; }
+function encVer(a) { const b = encS(a); b.k = a.map((x) => x[2]); b.i = a.map((x) => x[3]); b.c = a.map((x) => (x[4] ? 1 : 0)); return b; }
+function decVer(e) { return decS(e).map((x, j) => [x[0], x[1], e.k[j], e.i[j], !!e.c[j]]); }
+function snapshot(d) {   // headless build: the finished chart state, functions replaced by the values the page reads from them
+  const lastObs = d.obs.length ? d.obs[d.obs.length - 1] : null, tRef = lastObs ? lastObs[0] : d.now, parts = {};
+  const put = (t) => { if (d.partsAt && t != null && isFinite(t)) parts[String(t)] = d.partsAt(t); };
+  put(tRef); const fc = d.sst && d.sst.fc; if (fc && fc.pts && fc.pts.length) put(Math.min(d.R.end, fc.end));
+  const strip = (x) => x && Object.fromEntries(Object.entries(x).filter(([k]) => k !== "pts"));
+  const skip = new Set(["pred", "obs", "cond", "condRaw", "condOff", "condOn", "partsAt", "ver", "fcP", "obsP", "windTest", "stage", "final", "method", "windOn", "R", "now"]);
+  const rest = {}; for (const [k, v] of Object.entries(d)) if (!skip.has(k)) rest[k] = v;
+  return { schema: R2_SCHEMA, calc: CALC_VER, st: d.st, R: { start: d.R.start, end: d.R.end }, gen_now: d.now, generated_at: new Date(d.now).toISOString(),
+    vl: d.vl, sd: d.sd, days: T.days, arch_updated: ARCH_UPDATED, windTest: d.windTest, parts,
+    d: Object.assign(rest, { pred: encS(d.pred), obs: encS(d.obs), condOff: encS(d.condOff), condOn: encS(d.condOn), ver: encVer(d.ver), fcP: strip(d.fcP), obsP: strip(d.obsP) }) };
+}
+function fromSnapshot(j, key, R) {   // null unless the file is exactly this station, view and calculation
+  if (!j || j.schema !== R2_SCHEMA || j.calc !== CALC_VER || j.st !== key || !j.R || j.R.start !== R.start || j.R.end !== R.end || j.vl !== T.vl || j.sd !== T.sd || j.days !== T.days || !j.d) return null;
+  const x = j.d, d = Object.assign({}, x, { R: { start: j.R.start, end: j.R.end, now: R.now }, now: R.now, genNow: j.gen_now,
+    pred: decS(x.pred), obs: decS(x.obs), condOff: decS(x.condOff), condOn: decS(x.condOn), ver: decVer(x.ver),
+    partsAt: (t) => (j.parts && j.parts[String(t)]) || {}, windTest: j.windTest, final: true, stage: "r2" });
+  if (!d.pred || !d.pred.length || !d.condOff || !d.condOn) return null;
+  d.cond = T.wind ? d.condOn : d.condOff; d.condRaw = d.cond; d.windOn = !!T.wind; d.method = "stofs-free" + (T.wind ? "+wind" : "");
+  return d;
+}
+async function topUpLatestObs(key, my) {
+  // Non-blocking: splice the newest observed hours into the already-drawn R2 chart.
+  try {
+    const now = Date.now();
+    const proxy = (D && D.proxy) || PROXY[key] || null;
+    const obsSt = proxy ? proxy.residual : sidOf(key);
+    const obsRaw = await coops("water_level", obsSt, now - 6 * HR, now + H6, "&datum=MLLW");
+    if (my !== seq || !D || !D.obs) return;
+    let obs = obsRaw;
+    if (proxy) {
+      const ptPred = await coops("predictions", proxy.residual, now - 6 * HR, now + H6, "&datum=MLLW&interval=6");
+      obs = [];
+      for (const [tt, v] of obsRaw) {
+        const pPT = interp(ptPred, tt), pLoc = interp(D.pred, tt);
+        if (pPT != null && pLoc != null) obs.push([tt, pLoc + (v - pPT)]);
+      }
+    }
+    const m = new Map(D.obs);
+    let n = 0;
+    for (const [tt, v] of obs) { if (m.get(tt) !== v) { m.set(tt, v); n++; } }
+    if (!n) { if (window.__tideR2) window.__tideR2.obsTopUp = 0; return; }
+    D.obs = [...m.entries()].sort((a, b) => a[0] - b[0]);
+    if (window.__tideR2) window.__tideR2.obsTopUp = n;
+    note(); draw();
+  } catch (e) { if (window.__tideR2) window.__tideR2.obsTopUpErr = String(e && e.message || e).slice(0, 160); }
+}
 // Official 6-min curve for a NOAA subordinate (offset) station: warp the reference
 // station's official 6-min predictions with the published tidepredoffsets. Subordinate
 // stations have no interval=6 product (hi/lo only). Checked 2026-11-17 against official
@@ -613,24 +694,153 @@ async function load() {
   const predRef = proxy ? proxy.ref : sidOf(key), resSt = proxy ? proxy.residual : null;
   const st = proxy ? proxy.pred : sidOf(key);
   const b0 = Math.min(R.start, now - SLOW_DAYS * DAY), eP = Math.max(R.end, now) + 3 * HR;
+  if (!HEADLESS && T.vl === 24 && T.sd === 7 && T.days === 9 && !T.from) {
+    // Precomputed file first (one small JSON). The archive index request runs alongside: if the archive gained a snapshot after the
+    // file was built, the live calculation tops the chart up.
+    const url = `${TIDE_R2}${encodeURIComponent(key)}.json`;
+    const pIdx = tfetch(`${ARCH}index.json`, { cache: "no-cache" }, EXTRA_MS).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const pre = window.__tideR2Pre; let snap = null;
+    if (pre && pre.url === url && !pre.used) { pre.used = true; snap = await pre.p; }   // started by index.html before tide.js loaded
+    else { try { const r = await tfetch(url, { cache: "no-cache" }, R2_MS); if (r.ok) snap = await r.json(); } catch (e) { snap = null; } }
+    if (my !== seq) return;
+    const d = fromSnapshot(snap, key, R);
+    window.__tideR2 = { url, used: !!d, generated: snap && snap.generated_at, why: d ? null : (snap ? "file is for another view or calculation" : "no file") };
+    if (d) {
+      D = d; window.__tideWindTest = d.windTest; setMsg(""); note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1;
+      const idx = await pIdx; if (my !== seq) return;
+      const age = Date.now() - snap.gen_now, newerArch = !!(idx && idx.updated && (!snap.arch_updated || idx.updated > snap.arch_updated));
+      const stale = age > R2_STALE;
+      Object.assign(window.__tideR2, { ageMin: Math.round(age / 6000) / 10, newerArch, stale, topUp: stale });
+      window.__tideDrawn++;
+      // Background: latest observed hours only (one short NOAA call, 18 s timeout). Never blocks first paint.
+      // Full live calculation only if the file is missing or older than R2_STALE (3 h).
+      if (!stale) {
+        if (age > R2_FRESH) void topUpLatestObs(key, my);
+        return;
+      }
+    }
+  }
+  // 11-17 speed (Benjamin t3206u): every request still starts at once, but the chart no longer waits for the slowest one.
+  // Paint 1: official + observed as soon as NOAA answers. Paint 2: the Conditional (wind surge off) once its inputs are in.
+  // Final: the 1.8 MB STOFS file, GFS and the archive; the same calculation as before runs on the complete inputs, so the
+  // finished chart is identical. window.__tideDrawn still counts finished loads only (Studio and the guards wait on it);
+  // window.__tidePaint counts every paint.
+  const pPred = coops("predictions", predRef, b0, eP, "&datum=MLLW&interval=6");
+  const pObs = coops("water_level", resSt || sidOf(key), b0, Math.min(R.end, now) + H6, "&datum=MLLW");
+  const pResPred = (resSt && resSt !== predRef) ? coops("predictions", resSt, b0, Math.min(R.end, now) + H6, "&datum=MLLW&interval=6") : Promise.resolve(null);
+  const pMd = proxy ? Promise.resolve({ shef: "", flood: null, floods: [], floodSkip: [] }) : meta(sidOf(key));
+  const pCyc = stofsCycle(now).catch(() => null);
+  const pPr = proxy ? Promise.resolve(null) : pressure(sidOf(key));
+  const pArch = archive(locId, Math.min(R.start, now - T.sd * DAY) - 61 * HR, Math.min(R.end, now)).catch(() => ({ issues: [], calib: null }));
+  const pObsP = obsPressureSeries(locId, b0, now + HR, proxy ? { neighborsOnly: true } : null).catch(() => ({ pts: [], src: null }));
+  const pFcP = forecastPressure(locId).catch(() => ({ pts: [], src: null }));
+  const pGfsP = gfsPressure(locId).catch(() => []);
+  const pSst = sstTerm(locId, now).catch(() => ({ dT: 0, W: 0, src: "none" }));
+  const pAnom = loadAnom().catch(() => null);
+  const pSstFc = sstFcTerm(locId, now).catch(() => null);
+  const settled = (p) => { const box = { done: false, v: undefined }; p.then((v) => { box.done = true; box.v = v; }, () => {}); return box; };
+  const sMd = settled(pMd), sArch = settled(pArch), sPr = settled(pPr);
+  const name = (STATIONS.find((s) => s[0] === key) || [key, key])[1];
+  const sameView = !!(D && D.final && D.st === key && D.R.start === R.start && D.R.end === R.end && D.vl === T.vl && D.sd === T.sd);
+  const compute = (pred, obs, md, cyc, pr, arch, obsP, fcP, gfsP, sst, sstFc, sto, cycHasAnom) => {
+      if (sst && sst.src !== "none") sst.fc = sstFc; else sstFc = null;
+      // Benjamin t3018u: the chart and stats show the RAW Conditional; the daily calibration is archived in the background only.
+      const issues = arch.issues, calib = null, calibBg = arch.calib;
+      const pmap = new Map(pred);
+      // residual = observed - predicted (6-min)
+      const res = []; for (const [t, v] of obs) { const p = pmap.has(t) ? pmap.get(t) : interp(pred, t); if (p != null) res.push([t, v - p]); }
+      const tObs = obs.length ? obs[obs.length - 1][0] : null;
+      const mean = (a) => a.length ? a.reduce((s, x) => s + x[1], 0) / a.length : null;
+      const rSlow = mean(res.filter((r) => r[0] >= now - SLOW_DAYS * DAY));
+      const rNow = tObs != null && now - tObs < 6 * HR ? mean(res.filter((r) => r[0] >= tObs - HR)) : null;
+      // If the anomaly sidecar is for an older STOFS cycle than the newest SWL file,
+      // anomAt() would return null (cycle mismatch > 1 h) and Wind surge would add
+      // exactly 0 while the chip still looks on. Use the SWL cycle that matches the
+      // sidecar instead, until a fresh sidecar is shipped or published to the archive.
+      const latestCyc = cyc, anomInit = cycleMs(ANOM);
+      if (cyc && anomInit != null && Math.abs(anomInit - cyc.t) > HR && cycHasAnom) cyc = stofsCyc(anomInit);
+      const windCycle = { latest: latestCyc && latestCyc.t, used: cyc && cyc.t, sidecar: anomInit, matched: !!(cyc && anomInit != null && Math.abs((anomInit) - cyc.t) <= HR) };
+      // STOFS sub-tidal water level (swl = combined - model tide: pressure + wind surge + STOFS sea level anomaly), 3 h running mean.
+      // Hindcast 11-09..11-13 (9 cycles x 11 WA/OR stations, 3-72 h leads): swl + fading bias MAE 0.25 ft; cwl - official 0.35; persistence 0.88; official alone 1.40.
+      let rs = null;
+      if (sto) { const raw = sto.pts;
+        const n = Math.max(1, Math.round(1.5 * HR / sto.step)); rs = raw.map((r, i) => { let s = 0, c = 0; for (let j = Math.max(0, i - n); j <= Math.min(raw.length - 1, i + n); j++) { s += raw[j][1]; c++; } return [r[0], s / c]; }); }
+      const t0c = tObs != null && rNow != null ? tObs : now;   // the conditional line starts at the newest observation
+      const rsNow = rs ? interp(rs, t0c) : null;
+      const bias = rNow != null && rsNow != null ? rNow - rsNow : 0;
+      const base = rSlow != null ? rSlow : 0;
+      const rsEnd = rs && rs.length ? rs[rs.length - 1] : null;
+      const pObsPts = (obsP && obsP.pts) || [], pFcPts = (fcP && fcP.pts) || [], pGfsPts = gfsP || [];
+      const pIB = (t) => { const po = (t <= now) ? interp(pObsPts, t) : null; return po != null ? po : holdLast(pFcPts, t); };
+      // SST term: k x latest daily anomaly vs the 1991-2020 average. Full anomaly, not a
+      // recent-change increment — default does not use STOFS, so there is no 5-day model bias to double-count.
+      const W = (sst && sst.W != null && isFinite(sst.W)) ? +sst.W : ((sst && sst.k && (sst.ssta != null || sst.ssta30 != null)) ? sst.k * (sst.ssta != null ? sst.ssta : sst.ssta30) : 0);
+      const r0v = rNow != null ? rNow : (base || 0);
+      const cycT = cyc && cyc.t != null ? cyc.t : null;
+      const ibA0 = ibFt(pIB(t0c)) || 0;
+      const anom0 = (cycT != null) ? anomAt(st, t0c, cycT) : null;
+      const wFull0 = (rsNow != null) ? windOnly(rsNow, anom0, interp(pGfsPts, t0c)) : null;
+      // Multi-day observed leftover: mean of (gauge residual minus the pressure and warm-water parts)
+      // over the 5 days ending at the newest observation. Held through the forecast. Not a STOFS field.
+      let offSum = 0, offN = 0;
+      const t5 = t0c - 5 * DAY;
+      for (const [tt, rr] of res) {
+        if (tt < t5 || tt > t0c) continue;
+        const ibh = ibFt(pIB(tt));
+        if (ibh == null) continue;
+        offSum += rr - ibh - W; offN++;
+      }
+      const offset5 = offN ? offSum / offN : 0;
+      const leftover = r0v - ibA0 - W - offset5;
+      const kSst = (sst && isFinite(sst.k)) ? +sst.k : 0;
+      const Wat = (t) => W + kSst * sstFcDelta(sstFc, t0c, t);   // = W at and before the newest observation
+      const partsAt = (t) => {
+        const dt = t - t0c;
+        const ibv = ibFt(pIB(t));
+        const ib = ibv == null ? ibA0 : ibv;
+        const pNow = pIB(t);
+        const Wt = Wat(t);
+        const off = ib + Wt + offset5 + leftover * fadeAt(dt);
+        const inStofs = !!(rs && rsEnd && t <= rsEnd[0]);
+        const rsT = inStofs ? interp(rs, t) : null;
+        const anom = (inStofs && cycT != null) ? anomAt(st, t, cycT) : null;
+        const wT = inStofs ? windOnly(rsT, anom, interp(pGfsPts, t)) : null;
+        const wind = windComp(wT, wFull0, dt);
+        return { ib, W: Wt, wind, off, on: off + wind, p: pNow, offset5, leftover, anom, dSst: Wt === W ? 0 : (Wt - W) / (kSst || 1) };
+      };
+      const resid = (t) => T.wind ? partsAt(t).on : partsAt(t).off;
+      const cond = [], condRaw = [], condOff = [], condOn = [];
+      if (R.end > t0c && (rNow != null || W || sstFc || pFcPts.length || pObsPts.length)) for (const [t, v] of pred) if (t >= t0c && t <= R.end) {
+        const pt = partsAt(t);
+        condOff.push([t, v + pt.off]); condOn.push([t, v + pt.on]);
+        const r = T.wind ? pt.on : pt.off;
+        condRaw.push([t, v + r]); cond.push([t, v + r]);
+      }
+      const windTest = (function () {
+        if (!condOff.length || condOff.length !== condOn.length) return { ok: false, n: 0 };
+        let n = 0, fail = 0, zmatch = 0;
+        for (let i = 0; i < condOff.length; i++) {
+          const t = condOff[i][0], pt = partsAt(t);
+          n++;
+          if (Math.abs((condOn[i][1] - condOff[i][1]) - pt.wind) > 1e-9) fail++;
+          if (Math.abs(pt.wind) <= 1e-12 && Math.abs(condOn[i][1] - condOff[i][1]) > 1e-9) fail++;
+          if (Math.abs(pt.wind) <= 1e-12) zmatch++;
+        }
+        return { ok: fail === 0, n, fail, zeroWindHours: zmatch };
+      })();
+      const name = (STATIONS.find((s) => s[0] === key) || [key, key])[1];
+      const tPast = Math.min(R.end, tObs != null ? tObs : now);
+      const verAll = verified(pred, issues, T.vl, tPast, Math.min(R.start, now - T.sd * DAY) - HR);   // raw snapshots (r)
+      const ver = verAll.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR);
+      const stats = T.vl && tObs != null ? verStats(pred, obs, verAll, tObs - T.sd * DAY, tObs) : null;
+      const prNow = pIB(now) != null ? { t: now, hpa: pIB(now) } : pr;
+      return { st: key, sid: st, name, R, now, pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR), obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
+        cond, condRaw, condOff, condOn, partsAt, sst, fcP, obsP, calib, calibBg, ver, stats, vl: T.vl, sd: T.sd, nIssues: issues.length, nArchive: issues.filter((i) => i.kind === "archive").length, rNow, rSlow, bias, cyc: sto ? cyc : null, stofsEnd: rsEnd ? rsEnd[0] : null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: prNow, tObs, method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle,
+        aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency }, windTest, proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null };
+  };
+  const paint = (d) => { D = d; setMsg(""); note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1; };
   try {
-    let [refPred, obsRaw, resPred, md, cyc, pr, arch, obsP, fcP, gfsP, sst, , sstFc] = await Promise.all([
-      coops("predictions", predRef, b0, eP, "&datum=MLLW&interval=6"),
-      coops("water_level", resSt || sidOf(key), b0, Math.min(R.end, now) + H6, "&datum=MLLW"),
-      (resSt && resSt !== predRef) ? coops("predictions", resSt, b0, Math.min(R.end, now) + H6, "&datum=MLLW&interval=6") : Promise.resolve(null),
-      proxy ? Promise.resolve({ shef: "", flood: null, floods: [], floodSkip: [] }) : meta(sidOf(key)),
-      stofsCycle(now).catch(() => null),
-      proxy ? Promise.resolve(null) : pressure(sidOf(key)),
-      archive(locId, Math.min(R.start, now - T.sd * DAY) - 61 * HR, Math.min(R.end, now)).catch(() => ({ issues: [], calib: null })),
-      obsPressureSeries(locId, b0, now + HR, proxy ? { neighborsOnly: true } : null).catch(() => ({ pts: [], src: null })),
-      forecastPressure(locId).catch(() => ({ pts: [], src: null })),
-      gfsPressure(locId).catch(() => []),
-      sstTerm(locId, now).catch(() => ({ dT: 0, W: 0, src: "none" })),
-      loadAnom().catch(() => null),
-      sstFcTerm(locId, now).catch(() => null)]);
-    if (sst && sst.src !== "none") sst.fc = sstFc; else sstFc = null;
-    // Benjamin t3018u: the chart and stats show the RAW Conditional; the daily calibration is archived in the background only.
-    const issues = arch.issues, calib = null, calibBg = arch.calib;
+    const [refPred, obsRaw, resPred] = await Promise.all([pPred, pObs, pResPred]);
     if (my !== seq) return;
     let pred, obs;
     if (proxy) {
@@ -640,107 +850,40 @@ async function load() {
       if (!ptPred.length) throw new Error("no Port Townsend predictions returned");
       if (!obsRaw.length) throw new Error("no Port Townsend observations returned");
       obs = [];
-      for (const [t, v] of obsRaw) {
-        const pPT = interp(ptPred, t), pLoc = interp(pred, t);
-        if (pPT != null && pLoc != null) obs.push([t, pLoc + (v - pPT)]);
+      for (const [tt, v] of obsRaw) {
+        const pPT = interp(ptPred, tt), pLoc = interp(pred, tt);
+        if (pPT != null && pLoc != null) obs.push([tt, pLoc + (v - pPT)]);
       }
     } else { pred = refPred; obs = obsRaw; }
     if (!pred.length) throw new Error("no predictions returned");
-    const pmap = new Map(pred);
-    // residual = observed - predicted (6-min)
-    const res = []; for (const [t, v] of obs) { const p = pmap.has(t) ? pmap.get(t) : interp(pred, t); if (p != null) res.push([t, v - p]); }
-    const tObs = obs.length ? obs[obs.length - 1][0] : null;
-    const mean = (a) => a.length ? a.reduce((s, x) => s + x[1], 0) / a.length : null;
-    const rSlow = mean(res.filter((r) => r[0] >= now - SLOW_DAYS * DAY));
-    const rNow = tObs != null && now - tObs < 6 * HR ? mean(res.filter((r) => r[0] >= tObs - HR)) : null;
-    // If the anomaly sidecar is for an older STOFS cycle than the newest SWL file,
-    // anomAt() would return null (cycle mismatch > 1 h) and Wind surge would add
-    // exactly 0 while the chip still looks on. Use the SWL cycle that matches the
-    // sidecar instead, until a fresh sidecar is shipped or published to the archive.
-    const latestCyc = cyc, anomInit = cycleMs(ANOM);
-    if (cyc && anomInit != null && Math.abs(anomInit - cyc.t) > HR && await stofsHas(anomInit)) cyc = stofsCyc(anomInit);
-    const windCycle = { latest: latestCyc && latestCyc.t, used: cyc && cyc.t, sidecar: anomInit, matched: !!(cyc && anomInit != null && Math.abs((anomInit) - cyc.t) <= HR) };
-    let sto = null; try { sto = await stofsSeries(md.shef, cyc); } catch (e) { sto = null; }
+    // Paint 1 (skipped on the 10-min refresh / verification picker of the chart already on screen, so its Conditional line never blinks off)
+    if (!sameView) {
+      const md = sMd.done ? sMd.v : { flood: null, floods: [], floodSkip: [] };
+      const tObs = obs.length ? obs[obs.length - 1][0] : null;
+      paint({ st: key, sid: st, name, R, now, pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR), obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
+        cond: [], condRaw: [], condOff: null, condOn: null, partsAt: null, sst: null, fcP: null, obsP: null, calib: null, calibBg: null, ver: [], stats: null, vl: T.vl, sd: T.sd, nIssues: 0, nArchive: 0,
+        rNow: null, rSlow: null, bias: 0, cyc: null, stofsEnd: null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: sPr.done ? sPr.v : null, tObs,
+        method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle: null, aifs: null, stage: 1, proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null });
+    }
+    // Paint 2: Conditional (wind surge off needs no STOFS / GFS); the archive is used if it is already in
+    const [md, pr, obsP, fcP, sst, sstFc] = await Promise.all([pMd, pPr, pObsP, pFcP, pSst, pSstFc]);
     if (my !== seq) return;
-    // STOFS sub-tidal water level (swl = combined - model tide: pressure + wind surge + STOFS sea level anomaly), 3 h running mean.
-    // Hindcast 11-09..11-13 (9 cycles x 11 WA/OR stations, 3-72 h leads): swl + fading bias MAE 0.25 ft; cwl - official 0.35; persistence 0.88; official alone 1.40.
-    let rs = null;
-    if (sto) { const raw = sto.pts;
-      const n = Math.max(1, Math.round(1.5 * HR / sto.step)); rs = raw.map((r, i) => { let s = 0, c = 0; for (let j = Math.max(0, i - n); j <= Math.min(raw.length - 1, i + n); j++) { s += raw[j][1]; c++; } return [r[0], s / c]; }); }
-    const t0c = tObs != null && rNow != null ? tObs : now;   // the conditional line starts at the newest observation
-    const rsNow = rs ? interp(rs, t0c) : null;
-    const bias = rNow != null && rsNow != null ? rNow - rsNow : 0;
-    const base = rSlow != null ? rSlow : 0;
-    const rsEnd = rs && rs.length ? rs[rs.length - 1] : null;
-    const pObsPts = (obsP && obsP.pts) || [], pFcPts = (fcP && fcP.pts) || [], pGfsPts = gfsP || [];
-    const pIB = (t) => { const po = (t <= now) ? interp(pObsPts, t) : null; return po != null ? po : holdLast(pFcPts, t); };
-    // SST term: k x latest daily anomaly vs the 1991-2020 average. Full anomaly, not a
-    // recent-change increment — default does not use STOFS, so there is no 5-day model bias to double-count.
-    const W = (sst && sst.W != null && isFinite(sst.W)) ? +sst.W : ((sst && sst.k && (sst.ssta != null || sst.ssta30 != null)) ? sst.k * (sst.ssta != null ? sst.ssta : sst.ssta30) : 0);
-    const r0v = rNow != null ? rNow : (base || 0);
-    const cycT = cyc && cyc.t != null ? cyc.t : null;
-    const ibA0 = ibFt(pIB(t0c)) || 0;
-    const anom0 = (cycT != null) ? anomAt(st, t0c, cycT) : null;
-    const wFull0 = (rsNow != null) ? windOnly(rsNow, anom0, interp(pGfsPts, t0c)) : null;
-    // Multi-day observed leftover: mean of (gauge residual minus the pressure and warm-water parts)
-    // over the 5 days ending at the newest observation. Held through the forecast. Not a STOFS field.
-    let offSum = 0, offN = 0;
-    const t5 = t0c - 5 * DAY;
-    for (const [tt, rr] of res) {
-      if (tt < t5 || tt > t0c) continue;
-      const ibh = ibFt(pIB(tt));
-      if (ibh == null) continue;
-      offSum += rr - ibh - W; offN++;
+    if (!T.wind && !sameView) {
+      const d2 = compute(pred, obs, md, null, pr, sArch.done ? sArch.v : { issues: [], calib: null }, obsP, fcP, [], sst, sstFc, null, false);
+      d2.condOn = null; d2.cyc = null; d2.stofsEnd = null; d2.windCycle = null; d2.stage = 2;   // wind parts arrive with the final paint
+      paint(d2);
     }
-    const offset5 = offN ? offSum / offN : 0;
-    const leftover = r0v - ibA0 - W - offset5;
-    const kSst = (sst && isFinite(sst.k)) ? +sst.k : 0;
-    const Wat = (t) => W + kSst * sstFcDelta(sstFc, t0c, t);   // = W at and before the newest observation
-    const partsAt = (t) => {
-      const dt = t - t0c;
-      const ibv = ibFt(pIB(t));
-      const ib = ibv == null ? ibA0 : ibv;
-      const pNow = pIB(t);
-      const Wt = Wat(t);
-      const off = ib + Wt + offset5 + leftover * fadeAt(dt);
-      const inStofs = !!(rs && rsEnd && t <= rsEnd[0]);
-      const rsT = inStofs ? interp(rs, t) : null;
-      const anom = (inStofs && cycT != null) ? anomAt(st, t, cycT) : null;
-      const wT = inStofs ? windOnly(rsT, anom, interp(pGfsPts, t)) : null;
-      const wind = windComp(wT, wFull0, dt);
-      return { ib, W: Wt, wind, off, on: off + wind, p: pNow, offset5, leftover, anom, dSst: Wt === W ? 0 : (Wt - W) / (kSst || 1) };
-    };
-    const resid = (t) => T.wind ? partsAt(t).on : partsAt(t).off;
-    const cond = [], condRaw = [], condOff = [], condOn = [];
-    if (R.end > t0c && (rNow != null || W || sstFc || pFcPts.length || pObsPts.length)) for (const [t, v] of pred) if (t >= t0c && t <= R.end) {
-      const pt = partsAt(t);
-      condOff.push([t, v + pt.off]); condOn.push([t, v + pt.on]);
-      const r = T.wind ? pt.on : pt.off;
-      condRaw.push([t, v + r]); cond.push([t, v + r]);
-    }
-    window.__tideWindTest = (function () {
-      if (!condOff.length || condOff.length !== condOn.length) return { ok: false, n: 0 };
-      let n = 0, fail = 0, zmatch = 0;
-      for (let i = 0; i < condOff.length; i++) {
-        const t = condOff[i][0], pt = partsAt(t);
-        n++;
-        if (Math.abs((condOn[i][1] - condOff[i][1]) - pt.wind) > 1e-9) fail++;
-        if (Math.abs(pt.wind) <= 1e-12 && Math.abs(condOn[i][1] - condOff[i][1]) > 1e-9) fail++;
-        if (Math.abs(pt.wind) <= 1e-12) zmatch++;
-      }
-      return { ok: fail === 0, n, fail, zeroWindHours: zmatch };
-    })();
-    const name = (STATIONS.find((s) => s[0] === key) || [key, key])[1];
-    const tPast = Math.min(R.end, tObs != null ? tObs : now);
-    const verAll = verified(pred, issues, T.vl, tPast, Math.min(R.start, now - T.sd * DAY) - HR);   // raw snapshots (r)
-    const ver = verAll.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR);
-    const stats = T.vl && tObs != null ? verStats(pred, obs, verAll, tObs - T.sd * DAY, tObs) : null;
-    const prNow = pIB(now) != null ? { t: now, hpa: pIB(now) } : pr;
-    D = { st: key, sid: st, name, R, now, pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR), obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
-      cond, condRaw, condOff, condOn, partsAt, sst, fcP, obsP, calib, calibBg, ver, stats, vl: T.vl, sd: T.sd, nIssues: issues.length, nArchive: issues.filter((i) => i.kind === "archive").length, rNow, rSlow, bias, cyc: sto ? cyc : null, stofsEnd: rsEnd ? rsEnd[0] : null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: prNow, tObs, method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle,
-      aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency },
-      proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null };
-    setMsg(""); note(); draw(); window.__tideDrawn++;
+    // Final: the same inputs as before, all of them
+    const [arch, cyc0, gfsP] = await Promise.all([pArch, pCyc, pGfsP, pAnom]);
+    if (my !== seq) return;
+    const anomInit = cycleMs(ANOM);
+    const cycHasAnom = !!(cyc0 && anomInit != null && Math.abs(anomInit - cyc0.t) > HR && await stofsHas(anomInit));
+    const cycUse = cycHasAnom ? stofsCyc(anomInit) : cyc0;
+    let sto = null; try { sto = await stofsSeries(md.shef, cycUse); } catch (e) { sto = null; }
+    if (my !== seq) return;
+    const d3 = compute(pred, obs, md, cyc0, pr, arch, obsP, fcP, gfsP, sst, sstFc, sto, cycHasAnom);
+    window.__tideWindTest = d3.windTest; d3.final = true; d3.stage = 3;
+    paint(d3); window.__tideDrawn++;
   } catch (e) {
     if (my !== seq) return; D = null; setMsg(`Could not load tides for this station (${e.message || e}).`); window.__tideErr = String(e.message || e); window.__tideDrawn++;
   }
@@ -1333,6 +1476,11 @@ window.TIDE = {
     condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, windCycle: D.windCycle || null, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null, detailsOpen: detailsOpen(), canvasNotes: window.__tideCanvasNotes || null, predSid: D.predSid || D.sid, residualSid: D.residualSid || null, proxyNote: D.proxyNote || null } : { err: window.__tideErr || null },
   setDetailsOpen, detailsOpen, fillDetails
 };
-ui(); syncURL(); load();
-setInterval(() => { if (document.visibilityState === "visible") load(); }, 10 * 60000);   // new observations every 6 min; refresh every 10
+if (HEADLESS) {   // tools/fast/tide_archive/tide_r2_build.py: build one station's default chart and return the file contents
+  window.TIDE.build = async (key) => { T.st = key; T.vl = 24; T.sd = 7; T.days = 9; T.from = ""; T.wind = false; D = null; window.__tideErr = null;
+    await load(); if (!D || !D.final) throw new Error(window.__tideErr || "no chart"); return snapshot(D); };
+} else {
+  ui(); syncURL(); load();
+  setInterval(() => { if (document.visibilityState === "visible") load(); }, 10 * 60000);   // re-reads the precomputed file (rebuilt about every 20 min); latest-obs top-up if > 15 min old, full live only if > 3 h
+}
 })();

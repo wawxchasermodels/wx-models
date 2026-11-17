@@ -1,0 +1,41 @@
+# Tide charts -> R2 (Benjamin 11-17 t3225u / 10:50-10:51 PT: split NOAA refresh).
+# Ingest + chart rebuild run on the box (tools/fast/tide_archive/tide_r2_cycle.py):
+#   - observed water_level + air_pressure every 6 min, new readings since last timestamp only
+#   - predictions + mdapi datums at 04:00 and 16:00 America/Los_Angeles (or if the lead runs short)
+#   - paced >= 0.3 s, 20/45/90 s back-off, 5 min cap; chart builder makes zero CO-OPS calls
+# The box is used instead of a scheduled Actions job so we do not share GitHub's
+# egress IP with this repo's tide-archive workflow (already a heavy CO-OPS caller)
+# or with other Actions runners NOAA has been 403-throttling.
+# This workflow is a manual backup: rebuild charts from the store already in R2
+# (zero CO-OPS). It does not ingest. tide/preview/v1/ is left in place.
+name: tide-r2
+on:
+  workflow_dispatch:
+    inputs:
+      prefix:
+        description: "R2 chart prefix (must be tide/v1/ or tide/preview/v1/)"
+        default: "tide/v1/"
+concurrency:
+  group: tide-r2
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TIDE_R2_PREFIX: ${{ inputs.prefix || 'tide/v1/' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install boto3==1.43.122 playwright==1.64.1 && python3 -m playwright install --with-deps chromium
+      - name: Rebuild charts from the R2 CO-OPS store (zero CO-OPS)
+        env:
+          CF_PAGES_KEY: ${{ secrets.CF_PAGES_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 tools/fast/tide_archive/tide_r2_publish.py --prefix "$TIDE_R2_PREFIX"
