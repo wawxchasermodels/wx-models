@@ -317,18 +317,28 @@ async function coopsMetricPressure(st, b, e) {
   } catch (e) { /* none */ }
   return out;
 }
+// 11-16 speed: a gauge known to have no barometer (remembered 24 h) skips its own request; neighbors are fetched in parallel.
+const NOBARO_KEY = "tide:nobaro:";
+function noBaro(st) { try { const t = +localStorage.getItem(NOBARO_KEY + st); return t && Date.now() - t < DAY; } catch (e) { return false; } }
+function setNoBaro(st, on) { try { if (on) localStorage.setItem(NOBARO_KEY + st, String(Date.now())); else localStorage.removeItem(NOBARO_KEY + st); } catch (e) { /* private mode */ } }
 async function obsPressureSeries(st, b, e) {
-  let pts = await coopsMetricPressure(st, b, e);
-  if (pts.length) return { pts, src: "coops:" + st, sid: st, sids: [st] };
-  const got = [];
-  for (const fb of (P_NEIGHBORS[st] || [])) {
-    if (got.length >= P_NEIGHBORS_N) break;
-    const p = await coopsMetricPressure(fb, b, e);
-    if (p.length) got.push([fb, p]);
+  const nbs = P_NEIGHBORS[st] || [];
+  const nbP = () => Promise.all(nbs.map((fb) => coopsMetricPressure(fb, b, e)));
+  const neighbors = (all) => {
+    const got = []; for (let k = 0; k < nbs.length && got.length < P_NEIGHBORS_N; k++) if (all[k].length) got.push([nbs[k], all[k]]);
+    if (!got.length) return { pts: [], src: null, sid: st, sids: [] };
+    const sids = got.map((g) => g[0]);
+    return { pts: avgPressure(got.map((g) => g[1])), src: "coops-avg:" + sids.join("+"), sid: sids[0], sids };
+  };
+  if (noBaro(st)) {   // own request runs alongside, only to notice a barometer coming back
+    const [own, all] = await Promise.all([coopsMetricPressure(st, b, e), nbP()]);
+    if (own.length) { setNoBaro(st, false); return { pts: own, src: "coops:" + st, sid: st, sids: [st] }; }
+    return neighbors(all);
   }
-  if (!got.length) return { pts: [], src: null, sid: st, sids: [] };
-  const sids = got.map((g) => g[0]);
-  return { pts: avgPressure(got.map((g) => g[1])), src: "coops-avg:" + sids.join("+"), sid: sids[0], sids };
+  const pts = await coopsMetricPressure(st, b, e);
+  if (pts.length) return { pts, src: "coops:" + st, sid: st, sids: [st] };
+  setNoBaro(st, true);
+  return neighbors(await nbP());
 }
 async function openMeteoPressure(lat, lon, model, pastDays) {
   const u = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=pressure_msl&models=${encodeURIComponent(model)}&forecast_days=16&past_days=${pastDays || 1}&timezone=UTC`;
