@@ -121,8 +121,10 @@ const ObsImg = (() => {
     if (!im || !fullPx.has(im)) return im;
     const w = im.naturalWidth, h = im.naturalHeight; if (!w || !h) return im;
     const k = w + "x" + h; let c = pxPool[k];
-    if (!c) { c = pxPool[k] = document.createElement("canvas"); c.width = w; c.height = h; }
-    if (c._im !== im) { c.getContext("2d").drawImage(im, 0, 0); c._im = im; }
+    // 11-17 a CPU (willReadFrequently) canvas per size: uploading from it keeps no per-image GPU copy. Uploading each of the ~40
+    // STAR frames straight from its <img> left a GPU copy of every frame and intermittently blanked the Studio frames.
+    if (!c) { c = pxPool[k] = document.createElement("canvas"); c.width = w; c.height = h; c._g = c.getContext("2d", { willReadFrequently: true }); }
+    if (c._im !== im) { c._g.clearRect(0, 0, w, h); c._g.drawImage(im, 0, 0); c._im = im; }
     return c;
   }
   function getImg(id, tile, t) {   // cached Image; r.ok means loaded and decoded (null on failure)
@@ -329,7 +331,7 @@ const ObsImg = (() => {
         let out = null; try { out = await starClean(raw, sec, band, SEC[sec].crop); } catch (e) { out = null; } raw.onload = raw.onerror = null; raw.src = "";   // free the raw copy
         if (out === "moved") { ST.wvMoved = true; r.bad = true; res(null); return; }
         if (!out) { r.bad = true; res(null); return; }
-        r.u = URL.createObjectURL(out); r.im.onload = () => { r.ok = true; r.okAt = (typeof performance !== "undefined" ? performance.now() : Date.now()); res(r.im); bump(); if (ST.obs && layersReady(id, t)) Obs.redraw(); else uiTime(); };
+        r.u = URL.createObjectURL(out); r.im.onload = () => { fullPx.add(r.im); r.ok = true; r.okAt = (typeof performance !== "undefined" ? performance.now() : Date.now()); res(r.im); bump(); if (ST.obs && layersReady(id, t)) Obs.redraw(); else uiTime(); };
         r.im.onerror = () => { r.bad = true; res(null); }; r.im.src = r.u; };
       raw.src = fname(sec, t, band); });
   }
