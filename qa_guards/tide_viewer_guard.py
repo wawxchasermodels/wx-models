@@ -39,7 +39,9 @@ pass_chart_guard.py and label_sharpness_guard.py (towns only). Checks:
     phone / Studio. Turning it on adds only the STOFS wind component (STOFS surge minus IB on STOFS forcing pressure).
     qa().windTest must report wind-on minus wind-off equals that wind component, and zero-wind hours match between modes.
   7 (t3044u) station list: Birch Bay present (alias of Cherry Point 9449424, loads with all lines and no errors), the
-    dropdown is A to Z by name and matches TIDE.stations, the default is still Westport 9441102
+    dropdown is A to Z by name and matches TIDE.stations, the default is still Westport 9441102.
+    If West Beach (Whidbey) or Driftwood Shores (Camano) are listed, they load with official + observed + Conditional,
+    show a visible Port Townsend observed-source note, and draw no flood lines (no official NWS flood levels).
   11 Conditional minus official (the default / wind-off residual) must not jump unrealistically from one
      hour to the next. A step larger than 0.30 ft in an hour fails. That catches a forecast-pressure
      seam such as snapping back to the issue-time inverse-barometer term when the AIFS extract ends.
@@ -50,7 +52,7 @@ Code failures always block. If NOAA's own APIs are unreachable from this box the
 (not always_block), so the same outage on production is KNOWN and does not block unrelated ships.
 Usage: tide_viewer_guard.py <site url> [shotdir] [--json PATH]   Exit 0 = PASS, 1 = FAIL.
 """
-import asyncio, json, os, sys, urllib.request
+import asyncio, json, os, re, sys, urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 sys.path.insert(0, "/workspace/studio_refresh_qa")
@@ -264,7 +266,7 @@ def flood_triple_check():
     tf = tempfile.NamedTemporaryFile("w", suffix=".js", delete=False); tf.write(src); tf.close()
     st, alias, table = FV.stations_from_tidejs(tf.name)
     if not table: fail("flood: served tide.js has no verified FLOOD table"); return None, None
-    try: rows = FV.check(sorted({alias.get(k, k) for k, _ in st}))
+    try: rows = FV.check(sorted({alias.get(k, k) for k, _ in st if re.fullmatch(r"\d{7}", str(alias.get(k, k)))}))
     except Exception as e: fail(f"flood: triple-check sources unreachable ({type(e).__name__}: {str(e)[:150]})", block=False); return table, alias
     for sid, r in rows.items():
         for k in FLV:
@@ -495,6 +497,19 @@ async def stations_check(br, table, alias):
             if sid != "9449424": fail(f"stations: Birch Bay data station is {sid} (expected Cherry Point 9449424)")
             for k in ("pred", "obs", "cond"):
                 if not q.get(k): fail(f"stations: Birch Bay has no {k} points", block=not DATA_DOWN)
+        if key in ("westbeach", "driftwood") or nm.startswith("West Beach") or nm.startswith("Driftwood Shores"):
+            want_pred = "9447951" if (key == "westbeach" or nm.startswith("West Beach")) else "9448094"
+            if sid != want_pred and q.get("predSid") != want_pred:
+                fail(f"stations: {nm} prediction station is {sid}/{q.get('predSid')} (expected {want_pred})")
+            if q.get("residualSid") != "9444900":
+                fail(f"stations: {nm} residual source is {q.get('residualSid')} (expected Port Townsend 9444900)")
+            notes = " ".join(q.get("canvasNotes") or []) + " " + (q.get("proxyNote") or "") + " " + (q.get("products") or "")
+            if "Port Townsend" not in notes:
+                fail(f"stations: {nm} is missing the visible Port Townsend observed-source note ({q.get('canvasNotes')})")
+            for k in ("pred", "obs", "cond"):
+                if not q.get(k): fail(f"stations: {nm} has no {k} points", block=not DATA_DOWN)
+            if q.get("floods"):
+                fail(f"stations: {nm} drew flood levels {q.get('floods')} but has no official NWS flood levels")
         got = {f["k"]: f["v"] for f in q.get("floods") or []}
         if table is not None:
             for k in FLV:

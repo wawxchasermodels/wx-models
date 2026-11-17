@@ -326,13 +326,14 @@ def refresh_sst(out, seed):
         reason = None
         daily, last_dt, last_v, kind, hid = {}, None, None, None, None
 
-        # try CO-OPS at the gauge first (sensor_id if coops, else the station id)
-        gauge_id = sid if sid.isdigit() else None
-        try:
-            dly, dt, val = fetch_coops_daily_available(sid, start90, today)
-            daily, last_dt, last_v, kind, hid = dly, dt, val, "coops", sid
-        except Exception as e:
-            print(f"  coops {sid} skip: {e}")
+        # try CO-OPS at the gauge first (numeric station ids only; westbeach/driftwood/birchbay have no gauge)
+        gauge_id = sid if str(sid).isdigit() else None
+        if gauge_id:
+            try:
+                dly, dt, val = fetch_coops_daily_available(gauge_id, start90, today)
+                daily, last_dt, last_v, kind, hid = dly, dt, val, "coops", gauge_id
+            except Exception as e:
+                print(f"  coops {sid} skip: {e}")
 
         def fresh(dt, dly):
             if dt is None:

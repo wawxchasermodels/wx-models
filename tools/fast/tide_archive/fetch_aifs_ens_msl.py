@@ -27,6 +27,8 @@ STATIONS = {
     "9449424": ("Cherry Point, WA", 48.862717, -122.75858),
     "9447130": ("Seattle, WA", 47.60264, -122.3393),
     "9446484": ("Tacoma, WA", 47.2667, -122.4133),
+    "westbeach": ("West Beach (Whidbey), WA", 48.3108, -122.7495),
+    "driftwood": ("Driftwood Shores (Camano), WA", 48.19232, -122.47321),
 }
 HOSTS = [
     "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",

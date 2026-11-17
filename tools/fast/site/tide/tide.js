@@ -12,14 +12,30 @@ const S3 = "https://noaa-gestofs-pds.s3.amazonaws.com/";
 const TZ = "America/Los_Angeles";
 // Benjamin t3044u: list A to Z by name (default stays Westport 9441102). Birch Bay has no NOAA gauge, prediction station or
 // STOFS point of its own (CO-OPS metadata, 11-14); it uses Cherry Point 9449424, the nearest NOAA gauge, about 4 mi south on the same shore.
+// West Beach (Whidbey) and Driftwood Shores (Camano) also have no live gauge (t3222u, 11-17). Official prediction is the
+// published NOAA subordinate (offset) tide: Sunset Beach 9447951 (3.4 km SSE of West Beach, typ=S of Port Townsend) and
+// Kayak Point 9448094 (10.0 km ESE of Driftwood Shores, typ=S of Seattle). Those stations publish hi/lo only, so the 6-min
+// official curve is the reference station's official 6-min predictions warped by the published tidepredoffsets (checked
+// 11-17 against official hi/lo: heights within 0.002 ft, times within 4 min). The observed line is that official prediction
+// plus the Port Townsend 9444900 residual (observed minus predicted) at the same clock time. No official NWS flood levels.
 const STATIONS = [
-  ["9439040", "Astoria, OR"], ["birchbay", "Birch Bay, WA"], ["9440581", "Cape Disappointment, WA"], ["9449424", "Cherry Point, WA"], ["9449880", "Friday Harbor, WA"],
+  ["9439040", "Astoria, OR"], ["birchbay", "Birch Bay, WA"], ["9440581", "Cape Disappointment, WA"], ["9449424", "Cherry Point, WA"],
+  ["driftwood", "Driftwood Shores (Camano), WA"], ["9449880", "Friday Harbor, WA"],
   ["9442396", "La Push, WA"], ["9443090", "Neah Bay, WA"], ["9444090", "Port Angeles, WA"], ["9444900", "Port Townsend, WA"],
-  ["9447130", "Seattle, WA"], ["9446484", "Tacoma, WA"], ["9440910", "Toke Point, WA"], ["9441102", "Westport, WA"],
+  ["9447130", "Seattle, WA"], ["9446484", "Tacoma, WA"], ["9440910", "Toke Point, WA"], ["westbeach", "West Beach (Whidbey), WA"], ["9441102", "Westport, WA"],
 ];
 const ALIAS = {"birchbay": "9449424"};
 const sidOf = (k) => ALIAS[k] || k;
-const stLabel = (k) => ALIAS[k] ? `Cherry Point ${ALIAS[k]}` : k;
+// Official NOAA tidepredoffsets.json, 2026-11-17. typ R = height ratio. West Beach coords: Joseph Whidbey State Park /
+// West Beach. Driftwood Shores: GNIS 48.19232, -122.47321 (east Camano, Port Susan).
+const PROXY = {
+  westbeach: { pred: "9447951", predName: "Sunset Beach", ref: "9444900", residual: "9444900",
+    off: { typ: "R", htR: 0.87, ltR: 0.95, htMin: -27, ltMin: -16 }, lat: 48.3108, lon: -122.7495 },
+  driftwood: { pred: "9448094", predName: "Kayak Point", ref: "9447130", residual: "9444900",
+    off: { typ: "R", htR: 0.99, ltR: 0.99, htMin: 0, ltMin: -2 }, lat: 48.19232, lon: -122.47321 },
+};
+const PROXY_NOTE = "Observed water level comes from the Port Townsend gauge.";
+const stLabel = (k) => ALIAS[k] ? `Cherry Point ${ALIAS[k]}` : (PROXY[k] ? PROXY[k].pred : k);
 // 9440581 is NOAA's official "Cape Disappointment" harmonic / PORTS gauge (CPTW1): live water levels and
 // official predictions. It has no air-pressure sensor; observed pressure is borrowed from Toke Point,
 // then Westport (same fallback as Astoria). SST uses a per-station Coral Reef Watch or MUR pixel (see sst.json). No official
@@ -209,20 +225,20 @@ function rhoUnesco(T, S) {
 }
 function alphaThermal(T, S) { const dT = 0.05, r1 = rhoUnesco(T - dT, S), r2 = rhoUnesco(T + dT, S); return -(r2 - r1) / (2 * dT) / ((r1 + r2) / 2); }
 function Wft(dT, T, S, He) { if (dT == null || T == null || !He) return 0; return alphaThermal(T, S) * dT * He * FT_PER_M; }
-const COORDS = {"9439040":[46.207306,-123.7683],"9440581":[46.28103,-124.04628],"9440910":[46.7075,-123.96694],"9441102":[46.90431,-124.10508],"9442396":[47.912838,-124.63574],"9443090":[48.370724,-124.601585],"9444090":[48.125,-123.44],"9444900":[48.11122,-122.759674],"9449880":[48.545277,-123.0125],"9449424":[48.862717,-122.75858],"9447130":[47.60264,-122.3393],"9446484":[47.2667,-122.4133]};
-const SALT = {"9439040":25,"9440581":32.2,"9440910":32.2,"9441102":32.2,"9442396":32.2,"9443090":32.2,"9444090":31,"9444900":31,"9449880":31,"9449424":31,"9447130":30,"9446484":30};
+const COORDS = {"9439040":[46.207306,-123.7683],"9440581":[46.28103,-124.04628],"9440910":[46.7075,-123.96694],"9441102":[46.90431,-124.10508],"9442396":[47.912838,-124.63574],"9443090":[48.370724,-124.601585],"9444090":[48.125,-123.44],"9444900":[48.11122,-122.759674],"9449880":[48.545277,-123.0125],"9449424":[48.862717,-122.75858],"9447130":[47.60264,-122.3393],"9446484":[47.2667,-122.4133],"westbeach":[48.3108,-122.7495],"driftwood":[48.19232,-122.47321]};
+const SALT = {"9439040":25,"9440581":32.2,"9440910":32.2,"9441102":32.2,"9442396":32.2,"9443090":32.2,"9444090":31,"9444900":31,"9449880":31,"9449424":31,"9447130":30,"9446484":30,"westbeach":31,"driftwood":30};
 const SST_MAP = {}; // each station uses its own Coral Reef Watch or MUR pixel in sst.json; Birch Bay uses ALIAS -> Cherry Point
 const SST_OWN = {9441102:1,9442396:1,9443090:1,9444090:1,9444900:1,9446484:1};
 // Pressure neighbors (nearest first, from COORDS). Any gauge with no NOAA air pressure for the window uses the plain
 // hourly average of the first P_NEIGHBORS_N neighbors that do have it (observed/past hours). Forecast hours always use
 // the per-station AIFS ENS mean (forecastPressure). Keep identical to P_NEIGHBORS in tools/fast/tide_archive/tide_archive.py.
-const P_NEIGHBORS = {"9439040":["9440581","9440910","9441102","9442396"],"9440581":["9439040","9440910","9441102","9442396"],"9440910":["9441102","9440581","9439040","9442396"],"9441102":["9440910","9440581","9439040","9442396"],"9442396":["9443090","9444090","9441102","9440910"],"9443090":["9442396","9444090","9449880","9444900"],"9444090":["9444900","9449880","9443090","9449424"],"9444900":["9444090","9449880","9447130","9449424"],"9449880":["9449424","9444900","9444090","9447130"],"9449424":["9449880","9444900","9444090","9447130"],"9447130":["9446484","9444900","9444090","9449880"],"9446484":["9447130","9444900","9444090","9449880"]};
+const P_NEIGHBORS = {"9439040":["9440581","9440910","9441102","9442396"],"9440581":["9439040","9440910","9441102","9442396"],"9440910":["9441102","9440581","9439040","9442396"],"9441102":["9440910","9440581","9439040","9442396"],"9442396":["9443090","9444090","9441102","9440910"],"9443090":["9442396","9444090","9449880","9444900"],"9444090":["9444900","9449880","9443090","9449424"],"9444900":["9444090","9449880","9447130","9449424"],"9449880":["9449424","9444900","9444090","9447130"],"9449424":["9449880","9444900","9444090","9447130"],"9447130":["9446484","9444900","9444090","9449880"],"9446484":["9447130","9444900","9444090","9449880"],"westbeach":["9444900","9449880","9444090","9449424"],"driftwood":["9444900","9449880","9447130","9444090"]};
 const P_NEIGHBORS_N = 2;
 function avgPressure(series) {   // plain mean per hour over the series that have that hour
   const m = new Map(); for (const pts of series) for (const [t, v] of pts) { const a = m.get(t) || [0, 0]; a[0] += v; a[1]++; m.set(t, a); }
   return [...m.entries()].sort((x, y) => x[0] - y[0]).map(([t, a]) => [t, a[0] / a[1]]);
 }
-const H_EFF = {"9439040":0,"9440581":0,"9440910":0,"9441102":0,"9442396":0,"9443090":0,"9444090":0,"9444900":0,"9449880":0,"9449424":0,"9447130":0,"9446484":0};   // filled from backtest (m); 0 means no SST height until calibrated
+const H_EFF = {"9439040":0,"9440581":0,"9440910":0,"9441102":0,"9442396":0,"9443090":0,"9444090":0,"9444900":0,"9449880":0,"9449424":0,"9447130":0,"9446484":0,"westbeach":0,"driftwood":0};   // filled from backtest (m); 0 means no SST height until calibrated
 let AUX = null;
 async function loadAux() {
   if (AUX) return AUX;
@@ -329,7 +345,7 @@ async function coopsMetricPressure(st, b, e) {
 const NOBARO_KEY = "tide:nobaro:";
 function noBaro(st) { try { const t = +localStorage.getItem(NOBARO_KEY + st); return t && Date.now() - t < DAY; } catch (e) { return false; } }
 function setNoBaro(st, on) { try { if (on) localStorage.setItem(NOBARO_KEY + st, String(Date.now())); else localStorage.removeItem(NOBARO_KEY + st); } catch (e) { /* private mode */ } }
-async function obsPressureSeries(st, b, e) {
+async function obsPressureSeries(st, b, e, opt) {
   const nbs = P_NEIGHBORS[st] || [];
   const nbP = () => Promise.all(nbs.map((fb) => coopsMetricPressure(fb, b, e)));
   const neighbors = (all) => {
@@ -338,6 +354,7 @@ async function obsPressureSeries(st, b, e) {
     const sids = got.map((g) => g[0]);
     return { pts: avgPressure(got.map((g) => g[1])), src: "coops-avg:" + sids.join("+"), sid: sids[0], sids };
   };
+  if (opt && opt.neighborsOnly) return neighbors(await nbP());
   if (noBaro(st)) {   // own request runs alongside, only to notice a barometer coming back
     const [own, all] = await Promise.all([coopsMetricPressure(st, b, e), nbP()]);
     if (own.length) { setNoBaro(st, false); return { pts: own, src: "coops:" + st, sid: st, sids: [st] }; }
@@ -559,6 +576,32 @@ function holdLast(pts, t) {
   return null;
 }
 
+// Official 6-min curve for a NOAA subordinate (offset) station: warp the reference
+// station's official 6-min predictions with the published tidepredoffsets. Subordinate
+// stations have no interval=6 product (hi/lo only). Checked 2026-11-17 against official
+// hi/lo: heights within 0.002 ft, times within 4 min (6-min grid).
+function applyPredOffsets(ref, off) {
+  if (!ref || ref.length < 5 || !off) return [];
+  const ext = extremes(ref, ref[0][0], ref[ref.length - 1][0]);
+  if (ext.length < 2) return [];
+  const tOff = (hi) => (hi ? off.htMin : off.ltMin) * 60000;
+  const hAdj = (v, hi) => off.typ === "R" ? v * (hi ? off.htR : off.ltR) : v + (hi ? off.htR : off.ltR);
+  const wext = ext.map((e) => ({ t: e.t + tOff(e.hi), v: hAdj(e.v, e.hi), hi: e.hi }));
+  const step = 6 * 60000, t0 = wext[0].t, t1 = wext[wext.length - 1].t;
+  const out = [];
+  let t = Math.ceil(t0 / step) * step, j = 0;
+  while (t <= t1 && j + 1 < wext.length) {
+    while (j + 1 < wext.length && wext[j + 1].t < t) j++;
+    if (j + 1 >= wext.length) break;
+    const a = wext[j], b = wext[j + 1], ra = ext[j], rb = ext[j + 1];
+    if (b.t === a.t) { t += step; continue; }
+    const u = (t - a.t) / (b.t - a.t), tRef = ra.t + u * (rb.t - ra.t), vRef = interp(ref, tRef);
+    if (vRef != null) out.push([t, (rb.v === ra.v) ? a.v : a.v + (vRef - ra.v) / (rb.v - ra.v) * (b.v - a.v)]);
+    t += step;
+  }
+  return out;
+}
+
 async function load() {
   zoomReset(); syncZoomChrome();
   // t3131u: hide a leftover hover strip immediately so flood numbers (and every other row)
@@ -566,27 +609,46 @@ async function load() {
   hoverT = null; window.__tideHover = null; const _tip = $("tip"); if (_tip) _tip.hidden = true;
   const my = ++seq; const R = range(); const now = R.now;
   setMsg("Loading tides\u2026");
-  const key = T.st, st = sidOf(key), b0 = Math.min(R.start, now - SLOW_DAYS * DAY), eP = Math.max(R.end, now) + 3 * HR;
+  const key = T.st, proxy = PROXY[key] || null, locId = proxy ? key : sidOf(key);
+  const predRef = proxy ? proxy.ref : sidOf(key), resSt = proxy ? proxy.residual : null;
+  const st = proxy ? proxy.pred : sidOf(key);
+  const b0 = Math.min(R.start, now - SLOW_DAYS * DAY), eP = Math.max(R.end, now) + 3 * HR;
   try {
-    let [pred, obs, md, cyc, pr, arch, obsP, fcP, gfsP, sst, , sstFc] = await Promise.all([
-      coops("predictions", st, b0, eP, "&datum=MLLW&interval=6"),
-      coops("water_level", st, b0, Math.min(R.end, now) + H6, "&datum=MLLW"),
-      meta(st), stofsCycle(now).catch(() => null), pressure(st),
-      archive(st, Math.min(R.start, now - T.sd * DAY) - 61 * HR, Math.min(R.end, now)).catch(() => ({ issues: [], calib: null })),
-      obsPressureSeries(st, b0, now + HR).catch(() => ({ pts: [], src: null })),
-      forecastPressure(st).catch(() => ({ pts: [], src: null })),
-      gfsPressure(st).catch(() => []),
-      sstTerm(st, now).catch(() => ({ dT: 0, W: 0, src: "none" })),
+    let [refPred, obsRaw, resPred, md, cyc, pr, arch, obsP, fcP, gfsP, sst, , sstFc] = await Promise.all([
+      coops("predictions", predRef, b0, eP, "&datum=MLLW&interval=6"),
+      coops("water_level", resSt || sidOf(key), b0, Math.min(R.end, now) + H6, "&datum=MLLW"),
+      (resSt && resSt !== predRef) ? coops("predictions", resSt, b0, Math.min(R.end, now) + H6, "&datum=MLLW&interval=6") : Promise.resolve(null),
+      proxy ? Promise.resolve({ shef: "", flood: null, floods: [], floodSkip: [] }) : meta(sidOf(key)),
+      stofsCycle(now).catch(() => null),
+      proxy ? Promise.resolve(null) : pressure(sidOf(key)),
+      archive(locId, Math.min(R.start, now - T.sd * DAY) - 61 * HR, Math.min(R.end, now)).catch(() => ({ issues: [], calib: null })),
+      obsPressureSeries(locId, b0, now + HR, proxy ? { neighborsOnly: true } : null).catch(() => ({ pts: [], src: null })),
+      forecastPressure(locId).catch(() => ({ pts: [], src: null })),
+      gfsPressure(locId).catch(() => []),
+      sstTerm(locId, now).catch(() => ({ dT: 0, W: 0, src: "none" })),
       loadAnom().catch(() => null),
-      sstFcTerm(st, now).catch(() => null)]);
+      sstFcTerm(locId, now).catch(() => null)]);
     if (sst && sst.src !== "none") sst.fc = sstFc; else sstFc = null;
     // Benjamin t3018u: the chart and stats show the RAW Conditional; the daily calibration is archived in the background only.
     const issues = arch.issues, calib = null, calibBg = arch.calib;
     if (my !== seq) return;
+    let pred, obs;
+    if (proxy) {
+      pred = applyPredOffsets(refPred, proxy.off);
+      if (!pred.length) throw new Error("no official predictions for this station");
+      const ptPred = (resSt === predRef) ? refPred : (resPred || []);
+      if (!ptPred.length) throw new Error("no Port Townsend predictions returned");
+      if (!obsRaw.length) throw new Error("no Port Townsend observations returned");
+      obs = [];
+      for (const [t, v] of obsRaw) {
+        const pPT = interp(ptPred, t), pLoc = interp(pred, t);
+        if (pPT != null && pLoc != null) obs.push([t, pLoc + (v - pPT)]);
+      }
+    } else { pred = refPred; obs = obsRaw; }
     if (!pred.length) throw new Error("no predictions returned");
     const pmap = new Map(pred);
     // residual = observed - predicted (6-min)
-    const res = []; for (const [t, v] of obs) { const p = pmap.get(t); if (p != null) res.push([t, v - p]); }
+    const res = []; for (const [t, v] of obs) { const p = pmap.has(t) ? pmap.get(t) : interp(pred, t); if (p != null) res.push([t, v - p]); }
     const tObs = obs.length ? obs[obs.length - 1][0] : null;
     const mean = (a) => a.length ? a.reduce((s, x) => s + x[1], 0) / a.length : null;
     const rSlow = mean(res.filter((r) => r[0] >= now - SLOW_DAYS * DAY));
@@ -676,7 +738,8 @@ async function load() {
     const prNow = pIB(now) != null ? { t: now, hpa: pIB(now) } : pr;
     D = { st: key, sid: st, name, R, now, pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR), obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
       cond, condRaw, condOff, condOn, partsAt, sst, fcP, obsP, calib, calibBg, ver, stats, vl: T.vl, sd: T.sd, nIssues: issues.length, nArchive: issues.filter((i) => i.kind === "archive").length, rNow, rSlow, bias, cyc: sto ? cyc : null, stofsEnd: rsEnd ? rsEnd[0] : null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: prNow, tObs, method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle,
-      aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency } };
+      aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency },
+      proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null };
     setMsg(""); note(); draw(); window.__tideDrawn++;
   } catch (e) {
     if (my !== seq) return; D = null; setMsg(`Could not load tides for this station (${e.message || e}).`); window.__tideErr = String(e.message || e); window.__tideDrawn++;
@@ -726,6 +789,7 @@ function drawChart(c, W, H, opt) {
     legendBox = { x: pad, y: legBase - 13.5 * s, w: W - 2 * pad, h: (rows.length - 1) * 24 * s + 16.5 * s }; }
   // info lines (bottom): one short qualitative line + the credit. Figures go in the Details panel.
   const info = [];
+  if (D.proxyNote) info.push(D.proxyNote);
   info.push(D.sst && D.sst.fc ? "Conditional accounts for air pressure, sea temperature and its forecast, and recent observed water levels." : "Conditional accounts for air pressure, sea temperature, and recent observed water levels.");
   info.push(productsLine(T.wind, D.sst, D.aifs, D.obsP, D.sid));
   window.__tideCanvasNotes = info.slice();
@@ -1086,6 +1150,7 @@ function fillDetails() {
   const pt = D.partsAt ? D.partsAt(tRef) : {};
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   const bits = [];
+  if (D.proxy) bits.push(row("Observed source", `No NOAA gauge at this location. Official prediction is the ${D.proxy.predName} (${D.proxy.pred}) subordinate tide (from ${D.proxy.ref}). The observed line is that prediction plus the Port Townsend (9444900) residual (observed minus predicted).`));
   if (lastObs) bits.push(row("Latest observed", `${lastObs[1].toFixed(2)} ft at ${fTime.format(new Date(lastObs[0]))} ${zoneName(lastObs[0])}`));
   if (D.rNow != null) bits.push(row("Residual", `${sgn(D.rNow, 2)} ft (observed \u2212 official prediction)`));
   if (pt.p != null) bits.push(row("Air pressure", `${pt.p.toFixed(1)} hPa, about ${sgn(pt.ib, 2)} ft on the water`));
@@ -1265,7 +1330,7 @@ window.TIDE = {
   qa: () => D ? { st: D.st, name: D.name, pred: D.pred.length, obs: D.obs.length, cond: D.cond.length, method: D.method, cycle: D.cyc ? new Date(D.cyc.t).toISOString() : null,
     rNow: D.rNow, rSlow: D.rSlow, bias: D.bias, flood: D.flood, floods: D.floods, floodSkip: D.floodSkip, floodOn: !!T.flood, floodDrawn: window.__tideFloodDrawn || [], floodLabels: window.__tideFloodLabels || [], floodLabelNote: window.__tideFloodLabelNote || null, legend: window.__tideLegend || [], hover: window.__tideHover || null, sid: D.sid, start: D.R.start, end: D.R.end, now: D.now,
     statsBox: window.__tideStatsBox || null, chrome: window.__tideChrome || null, arch: ARCH, calib: D.calib ? D.calib.c.map((b) => b.corr) : null, calibBg: D.calibBg ? { t: D.calibBg.t, c: D.calibBg.c.map((b) => b.corr) } : null, ver: D.ver.length, verHindcast: D.ver.filter((p) => !p[2]).length, issues: D.nIssues, archived: D.nArchive, vl: D.vl, sd: D.sd, stats: D.stats,
-    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, windCycle: D.windCycle || null, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null, detailsOpen: detailsOpen(), canvasNotes: window.__tideCanvasNotes || null } : { err: window.__tideErr || null },
+    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, windCycle: D.windCycle || null, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null, detailsOpen: detailsOpen(), canvasNotes: window.__tideCanvasNotes || null, predSid: D.predSid || D.sid, residualSid: D.residualSid || null, proxyNote: D.proxyNote || null } : { err: window.__tideErr || null },
   setDetailsOpen, detailsOpen, fillDetails
 };
 ui(); syncURL(); load();

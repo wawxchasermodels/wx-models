@@ -33,6 +33,8 @@ STATIONS = {
     "9449424": {"name": "Cherry Point, WA", "lat": 48.862717, "lon": -122.75858, "sound": True, "ndbc": ["CHYW1", "CPNW1"]},
     "9447130": {"name": "Seattle, WA", "lat": 47.60264, "lon": -122.3393, "sound": True, "ndbc": ["WPOW1"]},
     "9446484": {"name": "Tacoma, WA", "lat": 47.2667, "lon": -122.4133, "sound": True, "ndbc": ["TCNW1", "TCMW1"]},
+    "westbeach": {"name": "West Beach (Whidbey), WA", "lat": 48.3108, "lon": -122.7495, "sound": True, "ndbc": []},
+    "driftwood": {"name": "Driftwood Shores (Camano), WA", "lat": 48.19232, "lon": -122.47321, "sound": True, "ndbc": []},
 }
 
 CW_ERD = "https://coastwatch.noaa.gov/erddap/griddap"
