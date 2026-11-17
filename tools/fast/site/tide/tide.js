@@ -128,7 +128,15 @@ function range() {
 }
 
 // ---- data ----
-async function getJSON(u) { const r = await fetch(u, { cache: "no-store" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }
+// 11-16 (Benjamin 7:18 PM): every network request gives up after FETCH_MS, so a hung NOAA/S3/archive request ends in the
+// usual "Could not load tides" (required data) or the normal fallback (optional data) instead of an endless spinner.
+const FETCH_MS = 18000;
+function tfetch(u, opt) {
+  const ac = typeof AbortController === "function" ? new AbortController() : null;
+  const tm = ac ? setTimeout(() => ac.abort(), FETCH_MS) : null;   // left armed until the body is read; abort after completion is a no-op
+  return fetch(u, Object.assign({}, opt || {}, ac ? { signal: ac.signal } : {})).catch((e) => { if (tm) clearTimeout(tm); throw (e && e.name === "AbortError") ? new Error("request timed out") : e; });
+}
+async function getJSON(u) { const r = await tfetch(u, { cache: "no-store" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); try { return await r.json(); } catch (e) { throw (e && e.name === "AbortError") ? new Error("request timed out") : e; } }
 async function coops(product, st, b, e, extra) {
   const out = [];
   for (let t = b; t < e; t += 30 * DAY) {
@@ -158,7 +166,7 @@ function stofsKey(t) {
 }
 function stofsCyc(t) { return t ? { t, url: S3 + stofsKey(t) } : null; }
 async function stofsHas(t) {
-  try { const r = await fetch(`${S3}?list-type=2&prefix=${encodeURIComponent(stofsKey(t))}`); return /<KeyCount>[1-9]/.test(await r.text()); }
+  try { const r = await tfetch(`${S3}?list-type=2&prefix=${encodeURIComponent(stofsKey(t))}`); return /<KeyCount>[1-9]/.test(await r.text()); }
   catch (e) { return false; }
 }
 async function stofsCycle(now) {
@@ -169,7 +177,7 @@ async function stofsCycle(now) {
 let shefCache = { url: "", txt: "" };
 async function stofsSeries(shef, cyc) {
   if (!shef || !cyc) return null;
-  if (shefCache.url !== cyc.url) { const r = await fetch(cyc.url); if (!r.ok) return null; shefCache = { url: cyc.url, txt: await r.text() }; }
+  if (shefCache.url !== cyc.url) { const r = await tfetch(cyc.url); if (!r.ok) return null; shefCache = { url: cyc.url, txt: await r.text() }; }
   const L = shefCache.txt.split("\n"); let i = L.findIndex((l) => l.startsWith(`.E ${shef} `)); if (i < 0) return null;
   const h = L[i], m = h.match(/(\d{8}) Z DH(\d{2})(\d{2}).*?DIN(\d+)\/(.*)$/); if (!m) return null;
   const t0 = Date.UTC(+m[1].slice(0, 4), +m[1].slice(4, 6) - 1, +m[1].slice(6, 8), +m[2], +m[3]), step = +m[4] * 60000;
@@ -257,7 +265,7 @@ function cycleMs(rec) {
 }
 async function fetchJsonOk(u) {
   // A missing archive or sidecar file must not throw: keep the copy shipped with the site, or the 0 / persist fallbacks.
-  try { const r = await fetch(u, { cache: "no-store" }); if (r.ok) return await r.json(); } catch (e) { /* 404 / CORS / offline is fine */ }
+  try { const r = await tfetch(u, { cache: "no-store" }); if (r.ok) return await r.json(); } catch (e) { /* 404 / CORS / offline is fine */ }
   return null;
 }
 function recFreshness(rec) {
@@ -466,9 +474,9 @@ async function sstTerm(st, now) {
 
 async function archive(st, b, e) {   // snapshots issued in [b, e] (ms); missing months are fine (archive not started yet)
   const months = []; for (let d = new Date(b); d.getTime() <= e + 31 * DAY; d.setUTCMonth(d.getUTCMonth() + 1, 1)) { const m = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; if (!months.includes(m) && Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) <= e) months.push(m); }
-  let have = null, calib = null; try { const r = await fetch(`${ARCH}index.json`, { cache: "no-cache" }); if (r.ok) { const j = await r.json(); have = (j.months || {})[st] || []; calib = (j.calib || {})[st] || null; } } catch (err) { have = null; }
+  let have = null, calib = null; try { const r = await tfetch(`${ARCH}index.json`, { cache: "no-cache" }); if (r.ok) { const j = await r.json(); have = (j.months || {})[st] || []; calib = (j.calib || {})[st] || null; } } catch (err) { have = null; }
   if (!have) return { issues: [], calib: null };
-  const got = await Promise.all(months.filter((m) => have.includes(m)).map(async (m) => { try { const r = await fetch(`${ARCH}${st}/${m}.json`, { cache: "no-cache" }); return r.ok ? (await r.json()).issues || [] : []; } catch (err) { return []; } }));
+  const got = await Promise.all(months.filter((m) => have.includes(m)).map(async (m) => { try { const r = await tfetch(`${ARCH}${st}/${m}.json`, { cache: "no-cache" }); return r.ok ? (await r.json()).issues || [] : []; } catch (err) { return []; } }));
   return { issues: got.flat().filter((i) => i.t >= b && i.t <= e && Array.isArray(i.r)).sort((x, y) => x.t - y.t), calib };
 }
 // daily self-calibration (tools/fast/tide_archive/calibrate.py): correction by lead, 0 at lead 0, range values at the range centres
