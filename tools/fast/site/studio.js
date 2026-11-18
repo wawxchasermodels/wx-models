@@ -1168,7 +1168,11 @@ function renderMg(k, frO) {
 // at backing scale and drops or nudges any label that would sit in the title/date band, the footer, or past the frame edge.
 function paintStudioTowns(c, k, r, top, bot) {
   const src = window.__studioTownSrc;
-  if (!src || !src.items || !src.items.length || !r || !r.sw || !r.rs) { window.__studioTownBoxes = []; return; }
+  if (!src || !src.items || !src.items.length || !r || !r.sw || !r.rs) {
+    window.__studioTownBoxes = [];
+    if (window.__studioTownKept) window.__studioTownKept[k] = null;
+    return;
+  }
   const f = F[k], rs = r.rs, sc = f.W / r.sw, dpi = src.dpi || 100, kk = sc * rs;
   // 11-15 (t3093u): Washington typography (9.5 / 8.0 pt, weight 600, halo 2.6, dots 3.6 / 4.6) is
   // stored on the Wide labels; the two views use different figure scales, so a bare camera scale
@@ -1183,31 +1187,99 @@ function paintStudioTowns(c, k, r, top, bot) {
   }
   const toF = (figX, figY) => [(figX * rs - r.sx) * sc, (figY * rs - r.sy) * (f.H / r.sh)];
   const margin = 8, hits = (b) => b[0] < margin || b[1] < top || b[2] > f.W - margin || b[3] > bot;
+  const offFrame = (b) => b[2] < 0 || b[3] < 0 || b[0] > f.W || b[1] > f.H;
   const shifts = [[0, 0], [0, -18], [0, -36], [20, 0], [-20, 0], [0, 16], [32, -14], [-32, -14], [0, -54]];
   c.save();
   const placed = [], overlap = (b) => placed.some((a) => b[0] < a[2] + 2 && b[2] > a[0] - 2 && b[1] < a[3] + 2 && b[3] > a[1] - 2);
   const kept = new Map();
-  for (const it of src.items) if (it.k === "t") {
-    const [x0, y0] = toF(it.x * src.LW, it.y * src.LH), fs = it.size * dpi / 72 * kk * typ;
+  const srcKey = `${(typeof S !== "undefined" ? S.view : "")}|${(last && last.cur && last.cur.pid) || ""}|${src.LW}x${src.LH}|${src.items.length}`;
+  const store = window.__studioTownKept || (window.__studioTownKept = {});
+  const prev = (store[k] && store[k].key === srcKey) ? store[k] : null;
+  const moving = !!(window.__studioCamMoving && window.__studioCamMoving[k]);
+
+  const paintName = (it, x0, y0, fs, dx, dy) => {
     const font = `${it.style === "italic" ? "italic " : ""}${it.w || 600} ${fs}px Montserrat`;
-    c.font = font; const tw = c.measureText(it.t).width, hh = fs * 0.55, base = [x0, y0 - hh, x0 + tw, y0 + hh * 0.75];
-    let shift = null;
-    for (const [dx, dy] of shifts) { const b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy]; if (hits(b) || overlap(b)) continue; shift = [dx, dy, b]; break; }
-    if (!shift) continue;
-    kept.set(it.t, shift); placed.push(shift[2]);
     c.font = font; c.textAlign = "left"; c.textBaseline = "middle"; c.lineJoin = "round";
     c.lineWidth = Math.max(1, (it.halo == null ? 2.6 : it.halo) * dpi / 72 * kk * typ); c.strokeStyle = "#ffffff";
-    c.strokeText(it.t, x0 + shift[0], y0 + shift[1]); c.fillStyle = it.fill || "#1b1d22"; c.fillText(it.t, x0 + shift[0], y0 + shift[1]);
-  }
-  for (const it of src.items) if (it.k === "m") {
-    const [x, y] = toF(it.x * src.LW, it.y * src.LH);
-    if (x < margin || y < top || x > f.W - margin || y > bot) continue;
+    c.strokeText(it.t, x0 + dx, y0 + dy); c.fillStyle = it.fill || "#1b1d22"; c.fillText(it.t, x0 + dx, y0 + dy);
+  };
+  const paintDot = (it, x, y) => {
     const rad = (it.ms || 3.6) / 2 * dpi / 72 * kk * typ;
     c.beginPath();
     if (it.mk === "^") { const h = rad * 1.15; c.moveTo(x, y - h); c.lineTo(x + h * 0.95, y + h * 0.75); c.lineTo(x - h * 0.95, y + h * 0.75); c.closePath(); }
     else c.arc(x, y, Math.max(1, rad), 0, 2 * Math.PI);
     c.fillStyle = it.fill || "#1b1d22"; c.strokeStyle = it.stroke || "#ffffff"; c.lineWidth = (it.mew || 0) * dpi / 72 * kk * typ;
     if (it.mew) c.stroke(); c.fill();
+  };
+  const paintNum = (n, x0, y0, dx, dy) => {
+    const fs = n.size * dpi / 72 * kk * typ; c.font = `800 ${fs}px Montserrat`;
+    c.textAlign = "left"; c.textBaseline = "middle"; c.lineJoin = "round";
+    // 11-15 (t3149u city titles): number halo must use typ like the name halo / 10.5 pt size, or Wide
+    // numbers get a heavy white box the regular Washington view does not have.
+    c.lineWidth = Math.max(1, 3 * dpi / 72 * kk * typ); c.strokeStyle = "#ffffff"; c.strokeText(n.text, x0 + dx, y0 + dy);
+    c.fillStyle = n.color || "#0d0f13"; c.fillText(n.text, x0 + dx, y0 + dy);
+  };
+  const nameBox = (it, x0, y0, fs) => {
+    const font = `${it.style === "italic" ? "italic " : ""}${it.w || 600} ${fs}px Montserrat`;
+    c.font = font; const tw = c.measureText(it.t).width, hh = fs * 0.55;
+    return { font, tw, hh, base: [x0, y0 - hh, x0 + tw, y0 + hh * 0.75] };
+  };
+
+  // t3237u: while the camera is moving, keep the last name set and its nudges; labels move with
+  // the map and are only clipped when they have left the frame. Collision waits until the move ends.
+  if (moving && prev && prev.names && prev.names.length) {
+    const byT = new Map(src.items.filter((it) => it.k === "t").map((it) => [it.t, it]));
+    for (const rec of prev.names) {
+      const it = byT.get(rec.t) || rec;
+      const [x0, y0] = toF(it.x * src.LW, it.y * src.LH), fs = it.size * dpi / 72 * kk * typ;
+      const { base } = nameBox(it, x0, y0, fs), b = [base[0] + rec.dx, base[1] + rec.dy, base[2] + rec.dx, base[3] + rec.dy];
+      if (offFrame(b)) continue;
+      kept.set(it.t, [rec.dx, rec.dy, b]); placed.push(b);
+      paintName(it, x0, y0, fs, rec.dx, rec.dy);
+    }
+    for (const it of src.items) if (it.k === "m") {
+      const [x, y] = toF(it.x * src.LW, it.y * src.LH);
+      if (x < -24 || y < -24 || x > f.W + 24 || y > f.H + 24) continue;
+      paintDot(it, x, y);
+    }
+    for (const n of src.nums || []) {
+      if (src.items.some((t) => t.k === "t" && t.t === n.name) && !kept.has(n.name)) continue;
+      const sh = kept.get(n.name), [x0, y0] = toF(n.x * src.LW, n.y * src.LH), dx = sh ? sh[0] : 0, dy = sh ? sh[1] : 0;
+      const fs = n.size * dpi / 72 * kk * typ; c.font = `800 ${fs}px Montserrat`;
+      const tw = c.measureText(n.text).width, hh = fs * 0.55, b = [x0 + dx, y0 + dy - hh, x0 + dx + tw, y0 + dy + hh * 0.75];
+      if (offFrame(b)) continue;
+      placed.push(b); paintNum(n, x0, y0, dx, dy);
+    }
+    c.restore();
+    window.__studioTownBoxes = placed;
+    return;
+  }
+
+  // Settled: keep previous names at their previous nudges when they still fit (t2557u-style
+  // hysteresis), then fill newly visible gaps. A kept label is not moved if its old nudge is clear.
+  const prevMap = new Map((prev && prev.names || []).map((rec) => [rec.t, rec]));
+  const placeOne = (it, prefer) => {
+    const [x0, y0] = toF(it.x * src.LW, it.y * src.LH), fs = it.size * dpi / 72 * kk * typ;
+    const { base } = nameBox(it, x0, y0, fs);
+    const order = prefer ? [prefer, ...shifts.filter((s) => s[0] !== prefer[0] || s[1] !== prefer[1])] : shifts;
+    let shift = null;
+    for (const [dx, dy] of order) {
+      const b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
+      if (hits(b) || overlap(b)) continue; shift = [dx, dy, b]; break;
+    }
+    if (!shift) return false;
+    kept.set(it.t, shift); placed.push(shift[2]);
+    paintName(it, x0, y0, fs, shift[0], shift[1]);
+    return true;
+  };
+  for (const it of src.items) if (it.k === "t" && prevMap.has(it.t)) {
+    const rec = prevMap.get(it.t); placeOne(it, [rec.dx, rec.dy]);
+  }
+  for (const it of src.items) if (it.k === "t" && !kept.has(it.t)) placeOne(it, null);
+  for (const it of src.items) if (it.k === "m") {
+    const [x, y] = toF(it.x * src.LW, it.y * src.LH);
+    if (x < margin || y < top || x > f.W - margin || y > bot) continue;
+    paintDot(it, x, y);
   }
   for (const n of src.nums || []) {
     if (src.items.some((t) => t.k === "t" && t.t === n.name) && !kept.has(n.name)) continue;
@@ -1215,15 +1287,19 @@ function paintStudioTowns(c, k, r, top, bot) {
     const fs = n.size * dpi / 72 * kk * typ; c.font = `800 ${fs}px Montserrat`;
     const tw = c.measureText(n.text).width, hh = fs * 0.55, b = [x0 + dx, y0 + dy - hh, x0 + dx + tw, y0 + dy + hh * 0.75];
     if (hits(b) || overlap(b)) continue;
-    placed.push(b); c.textAlign = "left"; c.textBaseline = "middle"; c.lineJoin = "round";
-    // 11-15 (t3149u city titles): number halo must use typ like the name halo / 10.5 pt size, or Wide
-    // numbers get a heavy white box the regular Washington view does not have.
-    c.lineWidth = Math.max(1, 3 * dpi / 72 * kk * typ); c.strokeStyle = "#ffffff"; c.strokeText(n.text, x0 + dx, y0 + dy);
-    c.fillStyle = n.color || "#0d0f13"; c.fillText(n.text, x0 + dx, y0 + dy);
+    placed.push(b); paintNum(n, x0, y0, dx, dy);
   }
   c.restore();
   window.__studioTownBoxes = placed;
+  store[k] = {
+    key: srcKey,
+    names: [...kept.entries()].map(([t, sh]) => {
+      const it = src.items.find((i) => i.k === "t" && i.t === t);
+      return it ? { t, x: it.x, y: it.y, size: it.size, style: it.style, w: it.w, halo: it.halo, fill: it.fill, dx: sh[0], dy: sh[1] } : null;
+    }).filter(Boolean)
+  };
 }
+
 async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   ssFit(F[k], REC.flat ? 1 : PSS);   // every Studio frame is 2x so titles, keys, credits and labels rasterize at export size
   if (MG.on) return renderMg(k, frO);
@@ -1273,6 +1349,7 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   const nDl = window.creditLines ? [].concat(...window.creditLines(cur.pid, cur.P, (cur.P.towns || "numbers") !== "none").map(l => (NE_KEEP.has(cur.pid) ? l : l.replace("  Basemap: Natural Earth.", "")).split("  "))).length : 0;
   const crY = f.H - 70 - Math.max(0, nDl - 2) * ((k === "v" ? 15 : 14) + 7);
   const cbW = k === "v" ? f.W - 2 * f.pad : Math.min(1100, f.W * 0.58), cbS = k === "v" ? 28 : 24, cbY = k === "v" ? Math.round(crY - 22 - 14 - 34 - cbS * 1.35) : f.H - f.bot + 72;
+  paintStudioTowns(c0, k, r, headBot + 10, cbY - 16);
   if (!colorbar(c, P, f.pad, cbY, cbW, k === "v" ? 34 : 26, cbS)) {
     try { const im = await getKey(cur.pid, cur.V === VIEWS()[S.view] ? S.view : S.view); const s_ = cbW / im.naturalWidth; c.drawImage(im, f.pad, cbY - 30, cbW, im.naturalHeight * s_); } catch (e) { /* no key */ }
   }
@@ -1306,7 +1383,6 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   const dUp = k === "v" ? 0 : dl.length * dlh + 4;
   if (logo) { c.font = `800 ${k === "v" ? 34 : 28}px Montserrat`; c.fillStyle = "#fff"; c.textAlign = "right"; c.fillText(logo, f.W - f.pad, f.H - (k === "v" ? 70 : 60) - dUp); c.textAlign = "left"; }
   c.restore();
-  paintStudioTowns(c0, k, r, headBot + 10, cbY - 16);
   c.save(); sharpShadow(c, k);
   if (P.lows) { lowKey(c, f, k, cbY, cbS); strongestMember(c, f, k, cur, r, headBot, cbY); }
   c.restore();
@@ -1357,6 +1433,19 @@ function placeMem() {
 }
 addEventListener("resize", () => requestAnimationFrame(placeMem));
 window.onStudioDraw = (cv, cur, step, lite) => { try { pinBar(); placeMem(); } catch (e) { /* bar not ready */ } const first_ = !last; last = { cv, cur, step, lite: !!lite }; if (first_ && !CLEAN) setTimeout(() => { try { fitFrames(); } catch (e) { /* layout not ready */ } }, 300); /* 11-04: remember the Map layout once the map is up */ renderAll(); try { scrubSync(); } catch (e) { /* scrubber not built */ } if (lite) return; if (PLAY.on) PLAY.next(); if (!REC.on && typeof mpSync === "function") try { mpSync(); } catch (e) { /* panel not ready */ } };
+// t3237u: while a Studio frame is panned or zoomed, keep the last town-name set and
+// re-run collision only when the move ends (see paintStudioTowns).
+const camSettleT = { v: 0, h: 0 };
+window.__studioCamMoving = window.__studioCamMoving || { v: 0, h: 0 };
+function studioCamMove(k, settle) {
+  window.__studioCamMoving[k] = 1;
+  clearTimeout(camSettleT[k]);
+  if (settle !== false) camSettleT[k] = setTimeout(() => { studioCamEnd(k); render(k); }, 180);
+}
+function studioCamEnd(k) {
+  clearTimeout(camSettleT[k]);
+  window.__studioCamMoving[k] = 0;
+}
 // drag / keys / zoom / buttons
 for (const k of ["v", "h"]) {
   const f = F[k], cv = f.cv; let d = null;
@@ -1373,6 +1462,7 @@ for (const k of ["v", "h"]) {
     if (!d || pz || (d.id !== undefined && e.pointerId !== d.id)) return; const s = f.W / cv.clientWidth, fr = getFr(k);
     fr.dx = d.fr.dx + (e.clientX - d.x) * s; fr.dy = d.fr.dy + (e.clientY - d.y) * s;
     // 11-05 t2480u: Active Alerts pan/zoom is per Studio frame (fr), not the shared Alerts mercator camera — so 9:16 and 16:9 move independently.
+    studioCamMove(k, false);
     if (OBSM()) { obsPan(k, fr); d.x = e.clientX; d.y = e.clientY; d.fr = Object.assign({}, fr); setFr(k, fr); render(k); return; }   // 11-04: free pan
     const r = crop(k, fr);   // keep the stored offset inside the panel
     fr.dx = (r.bx - r.cx) * r.kk; fr.dy = (r.by - r.cy) * r.kk; setFr(k, fr); render(k); });
@@ -1384,8 +1474,8 @@ for (const k of ["v", "h"]) {
     if (wasDrag && ALERTM() && typeof Alerts !== "undefined") {
       window.__alertSettle = window.__alertSettle || {}; window.__alertSettle[k] = 1;
       if (Alerts.settleFrameLabels) Alerts.settleFrameLabels(k);
-      render(k);
     }
+    if (wasDrag) { studioCamEnd(k); render(k); }
   }; cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up); cv.addEventListener("lostpointercapture", (e) => { if (d && e.pointerId === d.id) up(e); });
   // 10-31 1:39 PM (Benjamin, iPhone): two-finger pinch zooms the frame (1-2.5x) about the fingers' midpoint; moving both fingers pans
   let pz = null;
@@ -1406,27 +1496,27 @@ for (const k of ["v", "h"]) {
     if (PD) { e.preventDefault(); return; }
     if (!pz) return; e.preventDefault(); if (e.targetTouches.length !== 2 || e.touches.length !== 2) return;   // a finger elsewhere (scrubber, other frame, a third one): hold the zoom
     const [a, b] = [oxy(e.targetTouches[0]), oxy(e.targetTouches[1])], ox = (a[0] + b[0]) / 2, oy = (a[1] + b[1]) / 2;
-    if (OBSM()) { const zo = Math.min(2.5, Math.max(0.05, pz.z * Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])) / pz.d)), fo = obsZoom(k, getFr(k), zo); setFr(k, fo); render(k); window.__spinch = { k, zoom: zo }; return; }   // 11-04: zoom out past 1x
+    if (OBSM()) { const zo = Math.min(2.5, Math.max(0.05, pz.z * Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])) / pz.d)), fo = obsZoom(k, getFr(k), zo); studioCamMove(k); setFr(k, fo); render(k); window.__spinch = { k, zoom: zo }; return; }   // 11-04: zoom out past 1x
     const zRaw = pz.z * Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])) / pz.d;
     const z = ALERTM() ? alertZ(zRaw) : Math.min(2.5, Math.max(1, zRaw)), kk = base(k).k0 * z;
     const fr = frAt(k, pz.mx - (ox - f.W / 2) / kk, pz.my - (oy - f.H / 2) / kk, z), r = crop(k, fr);   // map point under the fingers stays under them
-    fr.dx = (r.bx - r.cx) * r.kk; fr.dy = (r.by - r.cy) * r.kk; setFr(k, fr); render(k); window.__spinch = { k, zoom: z };
+    fr.dx = (r.bx - r.cx) * r.kk; fr.dy = (r.by - r.cy) * r.kk; studioCamMove(k); setFr(k, fr); render(k); window.__spinch = { k, zoom: z };
   }, { passive: false });
-  const pend = (e) => { if (pz && e.targetTouches.length < 2) pz = null; if (e.targetTouches.length < 2) setTimeout(() => { cv._alertPinch = 0; }, 0); };
+  const pend = (e) => { const wasPz = !!pz; if (pz && e.targetTouches.length < 2) pz = null; if (e.targetTouches.length < 2) { setTimeout(() => { cv._alertPinch = 0; }, 0); if (wasPz) { studioCamEnd(k); render(k); } } };
   cv.addEventListener("touchend", pend); cv.addEventListener("touchcancel", pend);
   cv.addEventListener("keydown", (e) => {
     const fr = getFr(k), st = e.shiftKey ? 10 : 1; let hit = true;
-    if (OBSM() && ["+", "=", "-"].includes(e.key)) { obsZoom(k, fr, obsZv(fr) / 100 + (e.key === "-" ? -0.01 : 0.01)); e.preventDefault(); e.stopPropagation(); setFr(k, fr); render(k); return; }
+    if (OBSM() && ["+", "=", "-"].includes(e.key)) { obsZoom(k, fr, obsZv(fr) / 100 + (e.key === "-" ? -0.01 : 0.01)); e.preventDefault(); e.stopPropagation(); studioCamMove(k); setFr(k, fr); render(k); return; }
     if (e.key === "ArrowLeft") fr.dx -= st; else if (e.key === "ArrowRight") fr.dx += st; else if (e.key === "ArrowUp") fr.dy -= st; else if (e.key === "ArrowDown") fr.dy += st;
     else if (e.key === "+" || e.key === "=") fr.zoom = ALERTM() ? alertZ((fr.zoom || 1) + 0.01) : Math.min(2.5, (fr.zoom || 1) + 0.01); else if (e.key === "-") fr.zoom = ALERTM() ? alertZ((fr.zoom || 1) - 0.01) : Math.max(1, (fr.zoom || 1) - 0.01);
     else if (e.key === "0") { fr.dx = fr.dy = 0; fr.zoom = 1; } else hit = false;
     if (hit && OBSM() && e.key.startsWith("Arrow")) obsPan(k, fr);
-    if (hit) { e.preventDefault(); e.stopPropagation(); setFr(k, fr); render(k); }
+    if (hit) { e.preventDefault(); e.stopPropagation(); studioCamMove(k); setFr(k, fr); render(k); }
   }, true);
-  f.zoom.oninput = () => { const fr = getFr(k); if (CMPM()) { f.zoom.value = "100"; return; } if (OBSM()) obsZoom(k, fr, f.zoom.value / 100); else if (ALERTM()) { fr.zoom = alertZ(f.zoom.value / 100); } else { fr.zoom = Math.max(1, f.zoom.value / 100); } setFr(k, fr); render(k); };
+  f.zoom.oninput = () => { const fr = getFr(k); if (CMPM()) { f.zoom.value = "100"; return; } if (OBSM()) obsZoom(k, fr, f.zoom.value / 100); else if (ALERTM()) { fr.zoom = alertZ(f.zoom.value / 100); } else { fr.zoom = Math.max(1, f.zoom.value / 100); } studioCamMove(k); setFr(k, fr); render(k); };
   cv.parentNode.querySelector(".shd").addEventListener("click", async (e) => {
     const a = e.target.closest("button[data-a]"); if (!a || (!last && !WEBM() && !CMPM() && !WAFCM() && !OBSM() && !TIDEM())) return;
-    if (a.dataset.a === "reset") { setFr(k, { dx: 0, dy: 0, zoom: 1 }); if (f.zoom) f.zoom.value = "100"; render(k); }   // t2912u: only this frame; do not resetView / redraw the other Observations view
+    if (a.dataset.a === "reset") { studioCamEnd(k); setFr(k, { dx: 0, dy: 0, zoom: 1 }); if (f.zoom) f.zoom.value = "100"; render(k); }   // t2912u: only this frame; do not resetView / redraw the other Observations view
     if (a.dataset.a === "mp4" && (!MG.on || OBSM() || CMPM())) openMp4(k);
     if (a.dataset.a === "png" && ALERTM()) { if (!MG.img) return; const I = alertInfo(), st = I && I.t ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(I.t).replace(/[^0-9]/g, "") : "now";
       const nm = `alerts_wa_${(I && I.title || "all").replace(/[^a-z0-9]+/gi, "-").toLowerCase()}_${st}PT_${F[k].cv.width}x${F[k].cv.height}.png`;
@@ -1481,19 +1571,19 @@ for (const k of ["v", "h"]) {
     e.preventDefault();
     const fr = getFr(k), s = f.W / (cv.clientWidth || 1);
     if (e.ctrlKey || e.metaKey) {
-      if (OBSM()) { const zt = obsZv(fr) / 100 * Math.exp(-e.deltaY * 0.01); if (zt < 1 || frSub(fr) < 1) { obsZoom(k, fr, zt); setFr(k, fr); render(k); return; } }   // t2900u / t2912u: zoom out widens this frame only
+      if (OBSM()) { const zt = obsZv(fr) / 100 * Math.exp(-e.deltaY * 0.01); if (zt < 1 || frSub(fr) < 1) { obsZoom(k, fr, zt); studioCamMove(k); setFr(k, fr); render(k); return; } }   // t2900u / t2912u: zoom out widens this frame only
       const z0 = OBSM() ? (fr.zoom || 1) : ALERTM() ? alertZ(fr.zoom || 1) : Math.max(1, fr.zoom || 1);
       const zRaw = z0 * Math.exp(-e.deltaY * 0.01);
       const z = OBSM() ? Math.min(2.5, Math.max(OBS_ZMIN, zRaw)) : ALERTM() ? alertZ(zRaw) : Math.min(2.5, Math.max(1, zRaw));
       const b = cv.getBoundingClientRect(), ox = (e.clientX - b.left) * f.W / b.width, oy = (e.clientY - b.top) * f.H / b.height;
       const r0 = crop(k, fr), mx = r0.cx + (ox - f.W / 2) / r0.kk, my = r0.cy + (oy - f.H / 2) / r0.kk;
       const kk = base(k).k0 * z, fr2 = frAt(k, mx - (ox - f.W / 2) / kk, my - (oy - f.H / 2) / kk, z), r = crop(k, fr2);
-      fr2.dx = (r.bx - r.cx) * r.kk; fr2.dy = (r.by - r.cy) * r.kk; setFr(k, fr2); render(k); return;
+      fr2.dx = (r.bx - r.cx) * r.kk; fr2.dy = (r.by - r.cy) * r.kk; studioCamMove(k); setFr(k, fr2); render(k); return;
     }
     fr.dx -= (e.deltaX || 0) * s; fr.dy -= (e.deltaY || 0) * s;
     if (OBSM()) obsPan(k, fr);
     else { const r = crop(k, fr); fr.dx = (r.bx - r.cx) * r.kk; fr.dy = (r.by - r.cy) * r.kk; }
-    setFr(k, fr); render(k);
+    studioCamMove(k); setFr(k, fr); render(k);
   }, { passive: false });
 }
 function drawPins(k, c, r) {
