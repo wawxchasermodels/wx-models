@@ -1149,7 +1149,7 @@ function drawChart(c, W, H, opt) {
   if (D.condTail && D.condFrom != null && D.condFrom < t1) {   // custom view: days after the precomputed file, still loading or not available
     const xa = Math.max(X0, X(D.condFrom)) + 8 * s, lab = D.condTail === "loading" ? "Loading conditional\u2026" : "Conditional not available for these days";
     c.save(); c.font = F(700, 11.5); c.textAlign = "left"; c.textBaseline = "top";
-    const tw = c.measureText(lab).width, ya = Y0 + 34 * s;
+    const tw = c.measureText(lab).width, ya = Y1 - 22 * s;
     if (xa + tw < X1 - 4 * s) { c.lineJoin = "round"; c.lineWidth = 4 * s; c.strokeStyle = COL.bg; c.strokeText(lab, xa, ya); c.fillStyle = "rgba(255,176,46,0.9)"; c.fillText(lab, xa, ya); window.__tideTailNote = { lab, x: xa, y: ya, w: tw }; }
     c.restore(); }
   for (const t of fTag) { c.save(); t(); c.restore(); }   // flood names (plain, on top of their lines) over the curves
