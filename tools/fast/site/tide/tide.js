@@ -631,6 +631,27 @@ function fromSnapshot(j, key, R) {   // null unless the file is exactly this sta
   d.cond = T.wind ? d.condOn : d.condOff; d.condRaw = d.cond; d.windOn = !!T.wind; d.method = "stofs-free" + (T.wind ? "+wind" : "");
   return d;
 }
+// 11-18 (Benjamin "Fix the custom-date Conditional now"): a custom From / Days view (not the default the file was built for) still
+// takes the Conditional from the precomputed file for every time the file covers, painted as soon as the file arrives; only the
+// days after the file ends come from the live calculation. Those tail days show "Loading conditional…" and never hold up the rest.
+async function snapFile(key) {
+  const url = `${TIDE_R2}${encodeURIComponent(key)}.json`, pre = window.__tideR2Pre;
+  if (pre && pre.url === url && !pre.used) { pre.used = true; const j = await pre.p; if (j) return j; }
+  try { const r = await tfetch(url, { cache: "no-cache" }, R2_MS); return r.ok ? await r.json() : null; } catch (e) { return null; }
+}
+function overlapFromSnap(j, key, R) {   // null unless the file is this station and calculation and its Conditional overlaps R
+  if (!j || j.schema !== R2_SCHEMA || j.calc !== CALC_VER || j.st !== key || !j.R || !j.d) return null;
+  const x = j.d, condOff = decS(x.condOff), condOn = decS(x.condOn), pred = decS(x.pred);
+  if (!condOff || !condOn || !condOff.length || !pred || !pred.length) return null;
+  const inR = (a) => a.filter((p) => p[0] >= R.start && p[0] <= R.end), near = (a) => (a || []).filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR);
+  const cOff = inR(condOff), cOn = inR(condOn);
+  if (!cOff.length || cOff.length !== cOn.length) return null;
+  const sameVer = j.vl === T.vl, sameStats = sameVer && j.sd === T.sd;
+  return { gen: j.gen_now, generated: j.generated_at, fresh: Date.now() - j.gen_now <= R2_STALE, fileEnd: condOff[condOff.length - 1][0],
+    condEnd: cOff[cOff.length - 1][0], condOff: cOff, condOn: cOn, pred: near(pred), obs: near(decS(x.obs)),
+    ver: sameVer && x.ver ? decVer(x.ver).filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR) : null, stats: sameStats ? x.stats || null : null,
+    partsAt: (t) => (j.parts && j.parts[String(t)]) || {}, x, windTest: j.windTest };
+}
 async function topUpLatestObs(key, my) {
   // Non-blocking: splice the newest observed hours into the already-drawn R2 chart.
   try {
@@ -839,6 +860,39 @@ async function load() {
         aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency }, windTest, proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null };
   };
   const paint = (d) => { D = d; setMsg(""); note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1; };
+  // Custom view: precomputed Conditional for the overlap (see overlapFromSnap). Default view and the headless build never get here with a file.
+  let ov = null, live = null, tailDead = false, tailTimer = null;
+  const withOv = (d) => {
+    if (!ov || !d) return d;
+    const cut = ov.condEnd, tl = (a) => (a || []).filter((p) => p[0] > cut), o = Object.assign({}, d);
+    if (ov.fresh || !(d.cond && d.cond.length)) {   // older than R2_STALE: only a stand-in until the live line is in
+      o.condOff = ov.condOff.concat(tl(d.condOff)); o.condOn = ov.condOn.concat(tl(d.condOn));
+      o.cond = (T.wind ? ov.condOn : ov.condOff).concat(tl(d.cond)); o.condRaw = o.cond;
+      if (!(o.ver && o.ver.length) && ov.ver) o.ver = ov.ver;
+      if (!o.stats && ov.stats) o.stats = ov.stats;
+      if (!o.partsAt) o.partsAt = ov.partsAt;
+    }
+    const needTail = R.end - cut > HR && !tl(d.cond).length;
+    o.condTail = needTail ? (tailDead || d.final ? "none" : "loading") : null; o.condFrom = needTail ? cut : null;
+    o.r2Overlap = { fresh: ov.fresh, condEnd: cut, generated: ov.generated };
+    return o;
+  };
+  const paintLive = (d) => { live = d; paint(withOv(d)); };
+  if (!HEADLESS && !(T.vl === 24 && T.sd === 7 && T.days === 9 && !T.from)) {
+    snapFile(key).then((j) => overlapFromSnap(j, key, R)).catch(() => null).then((o) => {
+      if (my !== seq) return;
+      window.__tideOverlap = o ? { used: true, fresh: o.fresh, condEnd: new Date(o.condEnd).toISOString(), fileEnd: new Date(o.fileEnd).toISOString(), generated: o.generated, n: o.condOff.length } : { used: false };
+      if (!o) return;
+      ov = o;
+      if (R.end - o.condEnd > HR) tailTimer = setTimeout(() => { tailDead = true; if (my === seq && D && D.condTail === "loading") { D.condTail = "none"; draw(); } }, 30000);
+      if (live) { if (!live.final || !(live.cond && live.cond.length) || o.fresh) paint(withOv(live)); return; }
+      if (sameView) return;   // the chart already on screen keeps its line until the refresh finishes
+      const x = o.x, md = sMd.done ? sMd.v : null;
+      paint(withOv(Object.assign({}, x, { st: key, R, now, pred: o.pred, obs: o.obs, cond: [], condRaw: [], condOff: null, condOn: null, partsAt: null,
+        ver: [], stats: null, vl: T.vl, sd: T.sd, cyc: null, stofsEnd: null, windCycle: null, method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind,
+        flood: md ? md.flood : x.flood, floods: md ? md.floods || [] : x.floods || [], floodSkip: md ? md.floodSkip || [] : x.floodSkip || [], final: false, stage: "r2o" })));
+    });
+  }
   try {
     const [refPred, obsRaw, resPred] = await Promise.all([pPred, pObs, pResPred]);
     if (my !== seq) return;
@@ -860,7 +914,7 @@ async function load() {
     if (!sameView) {
       const md = sMd.done ? sMd.v : { flood: null, floods: [], floodSkip: [] };
       const tObs = obs.length ? obs[obs.length - 1][0] : null;
-      paint({ st: key, sid: st, name, R, now, pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR), obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
+      paintLive({ st: key, sid: st, name, R, now, pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR), obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
         cond: [], condRaw: [], condOff: null, condOn: null, partsAt: null, sst: null, fcP: null, obsP: null, calib: null, calibBg: null, ver: [], stats: null, vl: T.vl, sd: T.sd, nIssues: 0, nArchive: 0,
         rNow: null, rSlow: null, bias: 0, cyc: null, stofsEnd: null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: sPr.done ? sPr.v : null, tObs,
         method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle: null, aifs: null, stage: 1, proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null });
@@ -871,7 +925,7 @@ async function load() {
     if (!T.wind && !sameView) {
       const d2 = compute(pred, obs, md, null, pr, sArch.done ? sArch.v : { issues: [], calib: null }, obsP, fcP, [], sst, sstFc, null, false);
       d2.condOn = null; d2.cyc = null; d2.stofsEnd = null; d2.windCycle = null; d2.stage = 2;   // wind parts arrive with the final paint
-      paint(d2);
+      paintLive(d2);
     }
     // Final: the same inputs as before, all of them
     const [arch, cyc0, gfsP] = await Promise.all([pArch, pCyc, pGfsP, pAnom]);
@@ -883,9 +937,14 @@ async function load() {
     if (my !== seq) return;
     const d3 = compute(pred, obs, md, cyc0, pr, arch, obsP, fcP, gfsP, sst, sstFc, sto, cycHasAnom);
     window.__tideWindTest = d3.windTest; d3.final = true; d3.stage = 3;
-    paint(d3); window.__tideDrawn++;
+    if (tailTimer) clearTimeout(tailTimer);
+    paintLive(d3); window.__tideDrawn++;
   } catch (e) {
-    if (my !== seq) return; D = null; setMsg(`Could not load tides for this station (${e.message || e}).`); window.__tideErr = String(e.message || e); window.__tideDrawn++;
+    if (my !== seq) return;
+    if (tailTimer) clearTimeout(tailTimer);
+    if (ov && D && D.st === key && D.R.start === R.start && D.R.end === R.end && D.cond && D.cond.length) {   // keep the precomputed overlap on screen
+      tailDead = true; if (D.condTail === "loading") D.condTail = "none"; window.__tideErr = String(e.message || e); draw(); window.__tideDrawn++; return; }
+    D = null; setMsg(`Could not load tides for this station (${e.message || e}).`); window.__tideErr = String(e.message || e); window.__tideDrawn++;
   }
 }
 
@@ -1086,6 +1145,13 @@ function drawChart(c, W, H, opt) {
       const lab = xb - xa > 210 * s ? "Verified line: hindcast (before the archive started)" : "hindcast"; if (xb - xa > c.measureText(lab).width + 10 * s) c.fillText(lab, xa + 6 * s, Y1 - 9 * s); } }
   line(D.obs, COL.obs, 2.2, 31 * 60000);
   if (D.cond.length) { c.save(); c.shadowColor = "rgba(0,0,0,0.55)"; c.shadowBlur = 3 * s; line(D.cond, COL.cond, 3.2); c.restore(); }
+  window.__tideTailNote = null;
+  if (D.condTail && D.condFrom != null && D.condFrom < t1) {   // custom view: days after the precomputed file, still loading or not available
+    const xa = Math.max(X0, X(D.condFrom)) + 8 * s, lab = D.condTail === "loading" ? "Loading conditional\u2026" : "Conditional not available for these days";
+    c.save(); c.font = F(700, 11.5); c.textAlign = "left"; c.textBaseline = "top";
+    const tw = c.measureText(lab).width, ya = Y0 + 34 * s;
+    if (xa + tw < X1 - 4 * s) { c.lineJoin = "round"; c.lineWidth = 4 * s; c.strokeStyle = COL.bg; c.strokeText(lab, xa, ya); c.fillStyle = "rgba(255,176,46,0.9)"; c.fillText(lab, xa, ya); window.__tideTailNote = { lab, x: xa, y: ya, w: tw }; }
+    c.restore(); }
   for (const t of fTag) { c.save(); t(); c.restore(); }   // flood names (plain, on top of their lines) over the curves
   // now line
   window.__tideNowLabel = null;
@@ -1473,7 +1539,7 @@ window.TIDE = {
   qa: () => D ? { st: D.st, name: D.name, pred: D.pred.length, obs: D.obs.length, cond: D.cond.length, method: D.method, cycle: D.cyc ? new Date(D.cyc.t).toISOString() : null,
     rNow: D.rNow, rSlow: D.rSlow, bias: D.bias, flood: D.flood, floods: D.floods, floodSkip: D.floodSkip, floodOn: !!T.flood, floodDrawn: window.__tideFloodDrawn || [], floodLabels: window.__tideFloodLabels || [], floodLabelNote: window.__tideFloodLabelNote || null, legend: window.__tideLegend || [], hover: window.__tideHover || null, sid: D.sid, start: D.R.start, end: D.R.end, now: D.now,
     statsBox: window.__tideStatsBox || null, chrome: window.__tideChrome || null, arch: ARCH, calib: D.calib ? D.calib.c.map((b) => b.corr) : null, calibBg: D.calibBg ? { t: D.calibBg.t, c: D.calibBg.c.map((b) => b.corr) } : null, ver: D.ver.length, verHindcast: D.ver.filter((p) => !p[2]).length, issues: D.nIssues, archived: D.nArchive, vl: D.vl, sd: D.sd, stats: D.stats,
-    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, windCycle: D.windCycle || null, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null, detailsOpen: detailsOpen(), canvasNotes: window.__tideCanvasNotes || null, predSid: D.predSid || D.sid, residualSid: D.residualSid || null, proxyNote: D.proxyNote || null } : { err: window.__tideErr || null },
+    condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, windCycle: D.windCycle || null, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null, detailsOpen: detailsOpen(), canvasNotes: window.__tideCanvasNotes || null, predSid: D.predSid || D.sid, residualSid: D.residualSid || null, proxyNote: D.proxyNote || null, stage: D.stage, condStart: D.cond.length ? D.cond[0][0] : null, condEnd: D.cond.length ? D.cond[D.cond.length - 1][0] : null, predEnd: D.pred.length ? D.pred[D.pred.length - 1][0] : null, condTail: D.condTail || null, r2Overlap: D.r2Overlap || null, overlap: window.__tideOverlap || null, tailNote: window.__tideTailNote || null } : { err: window.__tideErr || null },
   setDetailsOpen, detailsOpen, fillDetails
 };
 if (HEADLESS) {   // tools/fast/tide_archive/tide_r2_build.py: build one station's default chart and return the file contents
