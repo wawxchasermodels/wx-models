@@ -1375,6 +1375,19 @@ function jumpNote(html, ms) {
   let n = $("jumpnote"); if (!n) { n = document.createElement("div"); n.id = "jumpnote"; $("wrap").appendChild(n); }
   n.innerHTML = html; n.hidden = false; clearTimeout(n._t); if (ms) n._t = setTimeout(() => { n.hidden = true; }, ms); return n;
 }
+// 11-18 (Benjamin t3236u): while the slider is dragged through an hour with no map (NBM 6 h snowfall, etc.),
+// keep the last good frame on screen. A small note names the missing hour; it does not replace the field.
+// Pointer-up still snaps to the nearest valid hour. Studio recording (__vjNoJump) still shows the empty frame.
+function missHourNote(f, on) {
+  let n = $("misshour");
+  if (!on) { if (n) n.hidden = true; return n; }
+  if (!n) {
+    n = document.createElement("div"); n.id = "misshour";
+    n.setAttribute("role", "status");
+    const host = $("wrap") || document.body; host.appendChild(n);
+  }
+  n.textContent = "no map at F+" + f; n.hidden = false; return n;
+}
 async function otherRunWith(run, pid) {   // nearest run of the same model (newest first) whose fields cover this product
   const [m, c] = run.split("/"), need = (PRODS()[pid] || {}).fields || [], rs = [...(S.man.runs[m] || [])].filter(x => x !== c).sort((a, b) => Math.abs(+a.slice(0, 10) - +c.slice(0, 10)) - Math.abs(+b.slice(0, 10) - +c.slice(0, 10)) || (b > a ? 1 : -1));
   for (const x of rs.slice(0, 4)) { try { const R_ = await loadRun(`${m}/${x}`), has = new Set(R_.fields || []); if (need.every(f_ => has.has(f_))) return `${m}/${x}`; } catch (e) { /* skip */ } }
@@ -1407,6 +1420,16 @@ async function render(lite) {
         const n = jumpNote(`This run has no ${PRODS()[pid].title} maps.` + (r2 ? ` <button type="button" id="jumprun">Open ${r2.split("/")[1].slice(8)}Z ${r2.split("/")[1].slice(4, 6)}-${r2.split("/")[1].slice(6, 8)} run</button>` : " Try another run in the Runs menu."), 0);
         const b = n.querySelector("#jumprun"); if (b) b.onclick = async () => { await loadRun(r2); S.run = r2; $("run").value = r2; n.hidden = true; setLists(); draw(); }; });
     }
+    // Drag: keep the last good map. Only wipe to the basemap + message when there is no frame to hold
+    // (first paint, Studio no-jump recording, or a product missing from the whole run after pointer-up).
+    const cvHold = $("map");
+    if (S.dragging && !window.__vjNoJump && cvHold && cvHold.width && window.__drawn) {
+      missHourNote(f, true);
+      window.__drawn = `${pid}/${vid}/${f}~hold`;
+      postCompare(run, pid, vid, step);
+      return;
+    }
+    missHourNote(f, false);
     const V = VIEWS()[vid] || rrfsMenuViews()[vid], cv = $("map"), st2 = await viewStatic(vid);
     if (!V) return;
     const ctx = sizeMap(cv, V, lite), [LW, LH] = V.fig; ctx.fillStyle = S.man.style.BG; ctx.fillRect(0, 0, LW, LH); ctx.drawImage(layer(st2.base, st2.baseU, cv._rs), 0, 0, LW, LH);
@@ -1584,6 +1607,7 @@ async function render(lite) {
   S.cur = { st, D, vals, P, pid, V, run, f, maxv, memberLows: (P.lows && S.lowPanel && S.lowPanel.members) || [] };
   S.last = { data_ms: t1 - t0, fill_ms: t2 - t1, overlay_ms: t3 - t2, total_ms: t3 - t0 };
   $("stat").textContent = `F+${f}  data ${S.last.data_ms.toFixed(0)} ms · fill ${S.last.fill_ms.toFixed(0)} ms · lines/labels ${S.last.overlay_ms.toFixed(0)} ms`;
+  missHourNote(f, false);
   window.__drawn = `${pid}/${vid}/${f}` + (lite ? "~" : ""); window.__rs = rs;
   showCoast(cv, V, { title: prodTitle(pid, P.title), valid: prodValid(pid, P.title, step.valid_line), sub: `${S.runs[run].runline}  \u00b7  ${V.label}  \u00b7  ${extra}`, badge: step.badge, P, pid, maxv, towns: !!(haveTowns && tmode !== "none") });
   if (coastNow && P.lows && S.lowPanel) paintCoastStrongLow(cv, V, S.lowPanel, { maxv });

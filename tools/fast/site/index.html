@@ -32,6 +32,8 @@ canvas{display:block;width:auto;height:auto;max-width:100%;max-height:100%;touch
 #zreset{position:absolute;right:10px;top:10px;z-index:2;background:#262931ee;color:#f4f2ee;border:1px solid #7d828c;border-radius:6px;padding:5px 10px;font:inherit;font-size:13px;cursor:pointer}
 #jumpnote{position:absolute;left:50%;top:44px;transform:translateX(-50%);z-index:4;background:#1d2027f0;color:#ffd27a;border:1px solid #6b5a2e;border-radius:8px;padding:5px 12px;font-weight:700;font-size:13px;max-width:90%;text-align:center}
 #jumpnote[hidden]{display:none}#jumpnote button{margin-left:8px;background:#2f8cff;color:#fff;border:0;border-radius:6px;padding:3px 9px;font:inherit;cursor:pointer}
+#misshour{position:absolute;right:10px;top:44px;z-index:4;background:#1d2027e6;color:#ffd27a;border:1px solid #6b5a2e;border-radius:6px;padding:3px 8px;font-weight:700;font-size:12px;pointer-events:none}
+#misshour[hidden]{display:none}
 #tip{position:absolute;pointer-events:none;background:#1d2027ee;color:#fff;border:1px solid #7d828c;border-radius:6px;padding:3px 8px;font-weight:700;font-size:14px;white-space:nowrap}
 @media (max-width:1500px){#stat{display:none}}
 @media (max-width:700px){#wrap{align-items:flex-start}}
@@ -131,7 +133,7 @@ table.pf td small.el{color:#a7abb3;font-weight:500;font-size:11px}table.pf td.fz
 </div>
 <div id="wrap"><canvas id="map"></canvas><div id="tip" hidden></div></div>
 <div id="dock"></div>
-<script src="viewer.js?v=20261117sync5"></script>
+<script src="viewer.js?v=20261118scrub1"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>

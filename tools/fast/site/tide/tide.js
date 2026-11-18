@@ -990,21 +990,24 @@ function drawChart(c, W, H, opt) {
     const legBase = y1 + 50 * s;
     legendBox = { x: pad, y: legBase - 13.5 * s, w: W - 2 * pad, h: (rows.length - 1) * 24 * s + 16.5 * s }; }
   // info lines (bottom): one short qualitative line + the credit. Figures go in the Details panel.
-  const info = [];
-  if (D.proxyNote) info.push(D.proxyNote);
-  info.push(D.sst && D.sst.fc ? "Conditional accounts for air pressure, sea temperature and its forecast, and recent observed water levels." : "Conditional accounts for air pressure, sea temperature, and recent observed water levels.");
-  info.push(productsLine(T.wind, D.sst, D.aifs, D.obsP, D.sid));
+  const infoBase = [];
+  if (D.proxyNote) infoBase.push(D.proxyNote);
+  infoBase.push(D.sst && D.sst.fc ? "Conditional accounts for air pressure, sea temperature and its forecast, and recent observed water levels." : "Conditional accounts for air pressure, sea temperature, and recent observed water levels.");
+  const info = infoBase.concat([productsLine(T.wind, D.sst, D.aifs, D.obsP, D.sid)]);
   window.__tideCanvasNotes = info.slice();
   const infoFs = portrait ? 12.5 : 12.5, lh = 18 * s;
-  // wrap info lines to width
-  c.font = F(600, infoFs); const wrapped = [];
-  for (const l of info) { const words = l.split(" "); let cur = ""; for (const w of words) { const t = cur ? cur + " " + w : w; if (c.measureText(t).width > W - 2 * pad && cur) { wrapped.push(cur); cur = w; } else cur = t; } if (cur) wrapped.push(cur); }
   // verification stats box (bottom right in landscape, above the info lines in portrait)
   const SB = D.stats ? { w: Math.min(W - 2 * pad, 400 * s), h: (99 + (D.stats.peak ? 17 : 0) + (D.stats.raw ? 19 : 0) + (D.calib ? 32 : 0)) * s } : null;
-  if (SB && !portrait) {   // re-wrap the info lines beside the box
-    wrapped.length = 0; const maxW = W - 2 * pad - SB.w - 16 * s;
-    for (const l of info) { const words = l.split(" "); let cur = ""; for (const w of words) { const t = cur ? cur + " " + w : w; if (c.measureText(t).width > maxW && cur) { wrapped.push(cur); cur = w; } else cur = t; } if (cur) wrapped.push(cur); } }
-  const bottomInfo = SB ? (portrait ? wrapped.length * lh + SB.h + 18 * s : Math.max(wrapped.length * lh, SB.h) + 10 * s) : wrapped.length * lh + 8 * s;
+  const noteMaxW = (SB && !portrait) ? (W - 2 * pad - SB.w - 16 * s) : (W - 2 * pad);
+  c.font = F(600, infoFs);
+  const wrapInfo = (lines, maxW) => { const out = []; for (const l of lines) { const words = l.split(" "); let cur = ""; for (const w of words) { const t = cur ? cur + " " + w : w; if (c.measureText(t).width > maxW && cur) { out.push(cur); cur = w; } else cur = t; } if (cur) out.push(cur); } return out; };
+  const wrapped = wrapInfo(info, noteMaxW);
+  // 11-18 (Benjamin t3236u): Wind surge only changes the Conditional line. Reserve the taller of the
+  // wind-off / wind-on credit wraps so the plot box does not shrink when the products line gains a clause.
+  const wrapN = Math.max(wrapped.length,
+    wrapInfo(infoBase.concat([productsLine(false, D.sst, D.aifs, D.obsP, D.sid)]), noteMaxW).length,
+    wrapInfo(infoBase.concat([productsLine(true, D.sst, D.aifs, D.obsP, D.sid)]), noteMaxW).length);
+  const bottomInfo = SB ? (portrait ? wrapN * lh + SB.h + 18 * s : Math.max(wrapN * lh, SB.h) + 10 * s) : wrapN * lh + 8 * s;
   const axisH = 40 * s, yL = 46 * s, xR = pad + 8 * s;
   // t3061u: phone page only — a reserved 3-line readout slot between the legend and the plot, always present so hover does not shift the chart. Studio and desktop stay as they are.
   const phoneSlotH = (!STUDIO && portrait) ? 84 : 0;
@@ -1018,9 +1021,9 @@ function drawChart(c, W, H, opt) {
   const deskHoverH = (!STUDIO && !portrait) ? 56 : 0;
   const X0 = pad + yL, X1 = W - xR, Y0 = top + (phoneSlotH ? 6 + phoneSlotH + phoneBanH : 10 * s), Y1 = H - bottomInfo - axisH - deskHoverH;
   // 11-15 (Benjamin site sweep, item 8): no outline for the empty readout slot on the phone page; the slot space stays reserved so a tap readout still does not shift the chart.
-  // y range
-  let lo = Infinity, hi = -Infinity; const scan = (a) => { for (const [, v] of a) { if (v < lo) lo = v; if (v > hi) hi = v; } };
-  scan(D.pred); scan(D.obs); scan(D.cond); scan(D.ver); if (T.flood) { const hd = hi; for (const f of D.floods) if (f.v < hd + 3) hi = Math.max(hi, f.v); }   // same rule as minor, per level; skipped when Flood levels is off
+  // y range. 11-18 (Benjamin t3236u): union of both Conditional variants so Wind surge does not rescale the axes.
+  let lo = Infinity, hi = -Infinity; const scan = (a) => { if (!a) return; for (const [, v] of a) { if (v < lo) lo = v; if (v > hi) hi = v; } };
+  scan(D.pred); scan(D.obs); scan(D.cond); scan(D.condOff); scan(D.condOn); scan(D.ver); if (T.flood) { const hd = hi; for (const f of D.floods) if (f.v < hd + 3) hi = Math.max(hi, f.v); }   // same rule as minor, per level; skipped when Flood levels is off
   const padY = (hi - lo) * 0.08 + 0.3; lo -= padY; hi += padY;
   const ys0 = niceStep(hi - lo, portrait ? 10 : 7); lo = Math.floor(lo / ys0) * ys0; hi = Math.ceil(hi / ys0) * ys0;
   const phonePage = !STUDIO && portrait, baseLo = lo, baseHi = hi;
