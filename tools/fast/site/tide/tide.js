@@ -1022,8 +1022,14 @@ function drawChart(c, W, H, opt) {
   const X0 = pad + yL, X1 = W - xR, Y0 = top + (phoneSlotH ? 6 + phoneSlotH + phoneBanH : 10 * s), Y1 = H - bottomInfo - axisH - deskHoverH;
   // 11-15 (Benjamin site sweep, item 8): no outline for the empty readout slot on the phone page; the slot space stays reserved so a tap readout still does not shift the chart.
   // y range. 11-18 (Benjamin t3236u): union of both Conditional variants so Wind surge does not rescale the axes.
+  // Flood lines still use pred / obs / the wind-off Conditional / verified + 3 ft (same rule as the
+  // tide guard). A higher wind-on Conditional must not pull in an extra flood line, and turning Wind
+  // on must change only the Conditional (not which flood lines are drawn).
   let lo = Infinity, hi = -Infinity; const scan = (a) => { if (!a) return; for (const [, v] of a) { if (v < lo) lo = v; if (v > hi) hi = v; } };
-  scan(D.pred); scan(D.obs); scan(D.cond); scan(D.condOff); scan(D.condOn); scan(D.ver); if (T.flood) { const hd = hi; for (const f of D.floods) if (f.v < hd + 3) hi = Math.max(hi, f.v); }   // same rule as minor, per level; skipped when Flood levels is off
+  scan(D.pred); scan(D.obs); scan(D.condOff && D.condOff.length ? D.condOff : D.cond); scan(D.ver);
+  const floodHd = hi;
+  scan(D.cond); scan(D.condOn);
+  if (T.flood) { for (const f of D.floods) if (f.v < floodHd + 3) hi = Math.max(hi, f.v); }   // same rule as minor, per level; skipped when Flood levels is off
   const padY = (hi - lo) * 0.08 + 0.3; lo -= padY; hi += padY;
   const ys0 = niceStep(hi - lo, portrait ? 10 : 7); lo = Math.floor(lo / ys0) * ys0; hi = Math.ceil(hi / ys0) * ys0;
   const phonePage = !STUDIO && portrait, baseLo = lo, baseHi = hi;
@@ -1082,7 +1088,7 @@ function drawChart(c, W, H, opt) {
   // clip plot
   c.save(); c.beginPath(); c.rect(X0, Y0, X1 - X0, Y1 - Y0); c.clip();
   window.__tideFloodDrawn = []; window.__tideFloodLabels = []; window.__tideFloodLabelNote = null; window.__tideFloodBanner = null; const fTag = [];
-  const fOn = T.flood ? D.floods.filter((f) => f.v >= lo && f.v <= hi) : [];
+  const fOn = T.flood ? D.floods.filter((f) => f.v < floodHd + 3 && f.v >= lo && f.v <= hi) : [];
   const phoneFloodBar = phonePage && T.flood && (D.floods || []).length;
   // Phone page: flood names move to the compact line above the plot (they collided with peaks).
   // Dashed stage lines stay. Desktop / Studio keep the on-line names unchanged.
