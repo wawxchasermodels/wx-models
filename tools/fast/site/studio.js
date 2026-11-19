@@ -2239,8 +2239,24 @@ function fitFrames() {
     SHD.forEach((e, i) => { e.style.minHeight = shdH[i] + "px"; });   // a mode that hides header buttons keeps the header height
     let d = topMap - (cvh.getBoundingClientRect().top + scrollY);
     if (d > 0.25) st.style.marginTop = d + "px";
-    else if (d < -0.25 && pnl) { pnl.style.maxHeight = Math.max(24, pnl.getBoundingClientRect().height + d) + "px"; pnl.style.overflowY = "auto";
-      d = topMap - (cvh.getBoundingClientRect().top + scrollY); if (Math.abs(d) > 0.25) st.style.marginTop = d + "px"; }
+    else if (d < -0.25 && pnl) {
+      // 11-19 (t3247u / t3248s12961): never cap the mode panel below its needed height (Meteogram
+      // iframe ~118px plus Model / Town / Product pickers; Pass model row). If the Map bar is
+      // shorter than that panel, leave the panel full height and let the frames sit lower.
+      const natural = pnl.getBoundingClientRect().height;
+      const mgf = document.getElementById("mgf"), pfp = document.getElementById("pfp");
+      const vis = (e) => e && getComputedStyle(e).display !== "none";
+      const pad = (() => { const s = getComputedStyle(pnl); return (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0) + (parseFloat(s.borderTopWidth) || 0) + (parseFloat(s.borderBottomWidth) || 0); })();
+      let inner = 0;
+      if (vis(mgf)) inner = Math.max(inner, parseFloat(getComputedStyle(mgf).height) || 118, mgf.scrollHeight || 0);
+      if (vis(pfp)) inner = Math.max(inner, pfp.scrollHeight || pfp.getBoundingClientRect().height || 40);
+      const need = Math.max(24, natural, pnl.scrollHeight || 0, inner ? inner + pad : 0);
+      const proposed = natural + d;
+      if (proposed >= need - 0.5) {
+        pnl.style.maxHeight = proposed + "px"; pnl.style.overflowY = "auto";
+        d = topMap - (cvh.getBoundingClientRect().top + scrollY); if (Math.abs(d) > 0.25) st.style.marginTop = d + "px";
+      }
+    }
   }
   window.__fitTop = MODES.length ? topMap : null;
   window.__studioFit = { v: [wv, wv * 16 / 9], h: [wh, wh * 9 / 16] };
@@ -2551,6 +2567,11 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
   sel.addEventListener("change", () => { localStorage.removeItem("studio:mgfrom"); backSync(); });
   window.__pfOpen = pfOpen;
   sel.onchange = () => setMode(sel.value);
+  // 11-19 (t3248s12961): Map-mode action buttons open Studio modes, not the map-page overlay.
+  window.studioSetMode = (mode) => { sel.value = mode; setMode(mode); };
+  const mgb = document.getElementById("mgbtn"), pfb = document.getElementById("pfbtn");
+  if (mgb) mgb.onclick = () => window.studioSetMode("mg");
+  if (pfb) pfb.onclick = () => window.studioSetMode("pass");
   if (MG.on) setMode(MG.kind);
   backSync();
 }

@@ -506,7 +506,7 @@ async function boot() {
   placeSteps(); addEventListener("resize", fitPhone); window.visualViewport && visualViewport.addEventListener("resize", fitPhone); (mq.addEventListener ? mq.addEventListener("change", placeSteps) : mq.addListener(placeSteps));
   setupPointer(); $("share") && ($("share").onclick = share); $("save") && ($("save").onclick = saveImage);
   $("obsbtn") && ($("obsbtn").onclick = obsOpen);
-  $("mgbtn") && ($("mgbtn").onclick = () => mgOpen("town")); $("pfbtn") && ($("pfbtn").onclick = () => mgOpen("pass"));
+  $("mgbtn") && ($("mgbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("mg") : mgOpen("town"))); $("pfbtn") && ($("pfbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("pass") : mgOpen("pass")));
   $("prod").onchange = e => { S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; draw(); };
   $("view").onchange = async e => { S.view = e.target.value; resetZoom();
     try { if (await ensureRrfsGrid(S.view)) setLists(); } catch (err) { showErr(err); return; }
