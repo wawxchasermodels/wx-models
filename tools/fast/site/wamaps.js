@@ -484,7 +484,10 @@ async function renderTotals(cv, m, c, kind, view, w) {
   });
   if (DEC_TOTALS.has(kind) && K._nameBoxes) resolveDecimalTotals(drawn, K._nameBoxes, labelGap(K));
   for (const it of drawn) pilText(ctx, it.txt, it.L.x, it.vy, it.L.anchor, it.L.font, it.L.sw, pal.valColor(+it.txt));
-  const fitPx = (txt, px) => { while (px > 20) { ctx.font = `800 ${px}px Montserrat`; if (ctx.measureText(txt).width <= K.sum_maxw) break; px -= 2; } return px; };
+  // 11-20-26: the area summary line stops short of the faint credit (long ECMWF credit + long East summary used to overlap on the 9 km / 0.25 East gusts)
+  ctx.font = "600 22px Montserrat"; const cw = Math.max(ctx.measureText("Places: GeoNames (geonames.org), CC BY 4.0").width, SRC[m] && SRC[m].ec ? ctx.measureText(`Data: \u00a9 ${new Date().getFullYear()} ECMWF (www.ecmwf.int), CC BY 4.0. Modified.`).width : 0);
+  const smax = Math.min(K.sum_maxw, K.summary[1].x - (K.date[0].x + cw + 28));
+  const fitPx = (txt, px) => { while (px > 20) { ctx.font = `800 ${px}px Montserrat`; if (ctx.measureText(txt).width <= smax) break; px -= 2; } return px; };
   const mx = Math.max(...Object.values(tv));
   const l2 = (P.none && !(mx > 0)) ? P.none : extremeLine(Object.fromEntries(Object.entries(tv).map(([k, v]) => [k, v])), K.pops, P.word, !!P.cold,
     s => { ctx.font = `800 ${K.sum_px[1]}px Montserrat`; return ctx.measureText(s).width <= K.sum_maxw; }).replace(/ ([\d.-]+)$/, (q, v) => ` ${pal.fmt(+v)}${pal.unit}`);
