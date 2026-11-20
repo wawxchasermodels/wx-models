@@ -2,7 +2,7 @@
 and titles/ are per view (identical for both kinds, checked); <kind>.json + <kind>_overlay.png per product."""
 import sys, os, json, shutil, filecmp
 src, dst = sys.argv[1], sys.argv[2]
-for view in ("full", "west", "east"):
+for view in os.environ.get("KIT_VIEWS", "full,west,east").split(","):
     o = os.path.join(dst, view); os.makedirs(o + "/titles", exist_ok=True)
     for f in ("base.png", "mask.png", "lut.bin"):
         a, b = f"{src}/low_{view}/{f}", f"{src}/high_{view}/{f}"

@@ -3,7 +3,8 @@ same size / position as build_totals_kit.py titles (sized to the Phase 1 low tit
 import sys, json, numpy as np
 from PIL import Image, ImageDraw, ImageFont
 KIT = sys.argv[1]; IMPACT = "/workspace/usa_alerts/impact.ttf"
-for view in ("full", "west", "east"):
+import os
+for view in os.environ.get("KIT_VIEWS", "full,west,east").split(","):
     d = f"{KIT}/{view}"; size = json.load(open(f"{d}/totals.json"))["title_px"]
     t = np.asarray(Image.open(f"{d}/titles/low_Saturday.png"))[..., 3]; tys, _ = np.nonzero(t > 128); top = tys.min(); W = t.shape[1]
     for day in ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"):

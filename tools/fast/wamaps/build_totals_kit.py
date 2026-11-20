@@ -35,7 +35,7 @@ MODELS = {   # model -> (lon, lat) -> (image row, column) on the fast crop (IFS/
     "ifs":  _ll(_crop(_man, "ifs", [8, 356, 557, 1421]), 0.25),
 }
 IMPACT = "/workspace/usa_alerts/impact.ttf"
-for view in ("full", "west", "east"):
+for view in os.environ.get("KIT_VIEWS", "full,west,east,passes").split(","):
     d = f"{KIT}/{view}"; K = json.load(open(f"{d}/low.json")); nx, ny = K["nx"], K["ny"]
     L = np.fromfile(f"{d}/lut.bin", "<f4").reshape(ny, nx, 2); lon, lat = nbm_ll(L[..., 0], L[..., 1])
     lab = np.array([[q["fi"], q["fj"]] for q in K["labels"]]); llo, lla = nbm_ll(lab[:, 0], lab[:, 1])

@@ -7,7 +7,11 @@
 "use strict";
 const DATA = window.WX_DATA || "data/", KIT = "wamaps/kit/", $ = id => document.getElementById(id), Q = new URLSearchParams(location.search);
 const WA = { man: null, runs: {}, fields: new Map(), kits: {}, imgs: {} };
-const VIEWS = [["full", "Washington"], ["west", "Western WA"], ["east", "Eastern WA"]];
+const VIEWS = [["full", "Washington"], ["west", "Western WA"], ["east", "Eastern WA"], ["passes", "Cascade passes"]];
+// 11-20-26 (Benjamin "add a pass view forecast map"): Cascade passes view = portrait frame on the crest (Snoqualmie, Stevens, White, Chinook, Blewett,
+// Washington, Loup Loup; same pass list / labels as the West / East maps). Kit from wamaps/build_passes_kit.py. Products it carries (kit titles):
+const PASS_KINDS = ["low", "high", "gust", "precip", "snow"];
+const kindsFor = v => v === "passes" ? KINDS.filter(k => PASS_KINDS.includes(k[0])) : KINDS;
 const KINDS = [["low", "Lows"], ["high", "Highs"], ["gust", "Max gust"], ["precip", "Precip total"], ["snow", "Snow total"], ["wind", "12 h max wind"], ["tmin24", "24 h min temp"], ["tmax24", "24 h max temp"], ["snod", "Snow depth from 0\""], ["kuchera", "Kuchera snow"]];
 // WA Maps quick slice (10-31-26 12:35 PM, Benjamin: "add most recent European data, and hrrr", "precipitation totals, let me choose the time
 // frame in little boxes with dates and time in UT", snow, "go out like 7 days"): totals from NBM / ECMWF 9 km / ECMWF 0.25 / HRRR, window
@@ -15,16 +19,17 @@ const KINDS = [["low", "Lows"], ["high", "Highs"], ["gust", "Max gust"], ["preci
 // overlay without the temp scale and tag, Impact titles rasterized there).
 // 11-04 (t2310u/t2311u): model sources are one table so more (European) sources plug in later: lut = which kit grid (LUT + label points)
 // the model's fast crop shares (EPS uses the IFS 0.25 grid), ec = ECMWF data (licence credit), kinds = the window products it can make.
-const SRC = { nbm: { tag: "[NBM 2.5 km]", name: "NBM", res: "NBM 2.5 km", kinds: ["precip", "snow", "gust"] }, ifs9: { tag: "[ECMWF 9 km]", name: "ECMWF 9 km", ec: 1, kinds: ["precip", "snow"] },
+const SRC = { nbm: { tag: "[NBM 2.5 km]", name: "NBM", res: "NBM 2.5 km", kinds: ["precip", "snow", "gust"] }, ifs9: { tag: "[ECMWF 9 km]", name: "ECMWF 9 km", res: "ECMWF IFS 9 km (0.1°)", ec: 1, kinds: ["precip", "snow", "gust"] },
               ifs: { tag: "[ECMWF 0.25°]", name: "ECMWF 0.25°", res: "ECMWF IFS 0.25°", ec: 1, kinds: ["precip", "snow", "gust"] },
               eps: { tag: "[ECMWF ENS]", name: "ECMWF ENS mean", res: "ECMWF ENS mean 0.25°", ec: 1, lut: "ifs", kinds: ["precip", "snow", "gust", "tmin24", "tmax24"] },   // 11-09 queue B: EPS mean precip/snow/temps; gusts were already here
               hrrr: { tag: "[HRRR 3 km]", name: "HRRR", res: "HRRR 3 km", kinds: ["precip", "snow", "gust", "wind", "tmin24", "tmax24", "snod", "kuchera"] } };
 // Western WA gusts: HRRR and the standard NBM 10 m gust only (both instantaneous at the valid hour, maxed over the
-// window below). No ensemble (EPS) and no IFS in that menu. Full state and Eastern WA keep their gust sources.
+// window below), plus the Euro (see gustModels). No ensemble (EPS). Full state and Eastern WA keep their gust sources.
 const lutOf = m => (SRC[m] && SRC[m].lut) || m;
 const TOTALS = new Set(["precip", "snow", "gust", "wind", "tmin24", "tmax24", "snod", "kuchera"]), MAXH = 168;
 const PT = "America/Los_Angeles", DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const INK = "rgb(14,16,22)";
+const LOW_H0 = 0, LOW_H1 = 9, LOW_N = LOW_H1 - LOW_H0 + 1;   // 11-20-26 (Benjamin): low = coldest hourly NBM 2 m temp midnight..9 AM PT inclusive (10 hourly files); was 4..8 (5 files)
 // ---------------------------------------------------------------- products (Phase 2+ adds gusts / rain / snow / observed here)
 // v8 temperature palette, identical to nbm_map.py (0-110 F stepped: 4 F below 32, 2 F from 32 to 70, 5 F above; alternate bands x0.9)
 const TEMP = (() => {
@@ -88,7 +93,7 @@ const GUST = (() => {
   P.valColor = t => t >= 58 ? "rgb(255,72,60)" : t >= 40 ? "rgb(255,196,64)" : "#fff"; return P;
 })();
 const PRODUCTS = {
-  low: { title: d => `${d.day} Predicted Low Temps`, sub: d => `Coldest Temps 4 AM to 8 AM ${d.day} ${d.md}`, pal: TEMP, extreme: ["Coldest", true] },
+  low: { title: d => `${d.day} Predicted Low Temps`, sub: d => `Coldest Temps Midnight to 9 AM ${d.day} ${d.md}`, pal: TEMP, extreme: ["Coldest", true] },
   high: { title: d => `${d.day} Predicted High Temps`, sub: d => `Afternoon highs ${d.day} ${d.md}`, pal: TEMP, extreme: ["Warmest", false] },
   precip: { title: () => "Total Precipitation", pal: RAIN, key: "Precip (in)", field: { nbm: "nq6", def: "apcp" }, word: "Wettest", none: "Little or no precipitation at labeled towns" },
   gust: { title: w => `${w.day} Predicted Max Wind Gusts`, timg: w => `gust_${w.day}`, pal: GUST, key: "Gust (mph)", field: { def: "gust" }, word: "Windiest", none: "Calm at labeled towns", max: 1 },
@@ -126,12 +131,12 @@ async function getField(c, name, f) {
   return { v: o, w: I.w, h: I.h };
 }
 const ptParts = ms => { const p = {}; for (const x of new Intl.DateTimeFormat("en-US", { timeZone: PT, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", hourCycle: "h23", weekday: "long" }).formatToParts(new Date(ms))) p[x.type] = x.value; return p; };
-// days each product can be made for from this run: lows = hourly / 3-hourly t2m valid 4-8 AM PT; highs = NBM 12 h max ending 00Z next day
+// days each product can be made for from this run: lows = hourly / 3-hourly t2m valid midnight-9 AM PT (11-20-26, was 4-8 AM); highs = NBM 12 h max ending 00Z next day
 function daysFor(R_, kind) {
   const out = new Map();
   for (const s of R_.steps) {
     const ms = Date.parse(s.valid), p = ptParts(ms);
-    if (kind === "low" && s.ranges.t2m && +p.hour >= 4 && +p.hour <= 8) {
+    if (kind === "low" && s.ranges.t2m && +p.hour >= LOW_H0 && +p.hour <= LOW_H1) {
       const k = `${p.year}-${p.month}-${p.day}`; if (!out.has(k)) out.set(k, { key: k, day: p.weekday, md: `${p.month}-${p.day}`, steps: [] }); out.get(k).steps.push(s.f);
     }
     if (kind === "high" && s.ranges.maxt && new Date(ms).getUTCHours() === 0) {
@@ -139,8 +144,8 @@ function daysFor(R_, kind) {
       out.set(k, { key: k, day: p2.weekday, md: `${p2.month}-${p2.day}`, steps: [s.f] });
     }
   }
-  // a low needs the whole 4-8 AM window inside the run: 5 hourly steps (to F36), or the 3-hourly steps after that (2: 4 AM and 7 AM)
-  return [...out.values()].filter(d => kind === "high" || (Math.max(...d.steps) <= 36 ? d.steps.length >= 5 : d.steps.length >= 2));
+  // a low needs the whole midnight-9 AM window inside the run: 10 hourly steps (to F36), or the 3-hourly steps after that (3: e.g. 1, 4, 7 AM PST)
+  return [...out.values()].filter(d => kind === "high" || (Math.max(...d.steps) <= 36 ? d.steps.length >= LOW_N : d.steps.length >= 3));
 }
 // totals: the hours a window can start / end at (NBM: 6-hourly amounts, so 6 h boundaries; others: every step with the run total)
 function totalTimes(R_, m, kind) {
@@ -149,8 +154,9 @@ function totalTimes(R_, m, kind) {
   return out.map(f => ({ f, ms: t0 + f * 3600e3 }));
 }
 const ptHr = ms => { const h = +ptParts(ms).hour; return `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`; };
-// West view gust menu: only models in this list (HRRR, standard NBM). Other views keep every id passed in.
-function gustModels(view, ids) { return view === "west" ? ids.filter(m => m === "hrrr" || m === "nbm") : ids.slice(); }
+// Gust menu: Western WA offers HRRR, standard NBM and the Euro (ECMWF IFS 9 km and 0.25°, 11-20-26 Benjamin "add euro gusts to western
+// Washington and eastern Washington"); still no ensemble (EPS) there. Full state and Eastern WA keep every id passed in.
+function gustModels(view, ids) { return view === "west" || view === "passes" ? ids.filter(m => m === "hrrr" || m === "nbm" || m === "ifs9" || m === "ifs") : ids.slice(); }
 // Hours that enter a window max. instantaneous (HRRR GUST, NBM GUST:10 m): each encoded step whose valid hour is inside
 // [f0, f1]; a missing hour is skipped, never filled. Period max (IFS / EPS 10fg): keep a step when its interval starts at
 // or after f0 and ends by f1. No step inside the window (run still arriving): the next step at or after f1, else the last step.
@@ -228,7 +234,7 @@ const loadImg = u => WA.imgs[u] || (WA.imgs[u] = new Promise((ok, no) => { const
 async function viewKit(view, mdl = "nbm") {
   const kk = view + "@" + mdl; if (WA.kits[kk]) return WA.kits[kk];
   return (WA.kits[kk] = (async () => {
-    const [lut, mask] = await Promise.all([fetch(KIT + view + (mdl === "nbm" ? "/lut.bin" : `/lut_${mdl}.bin`) + "?v=20261109close", { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error("lut " + r.status); return r.arrayBuffer(); }).then(b => new Float32Array(b)),
+    const [lut, mask] = await Promise.all([fetch(KIT + view + (mdl === "nbm" ? "/lut.bin" : `/lut_${mdl}.bin`) + "?v=20261120euro9", { cache: "no-cache" }).then(r => { if (!r.ok) throw new Error("lut " + r.status); return r.arrayBuffer(); }).then(b => new Float32Array(b)),
                                            loadImg(KIT + view + "/mask.png")]);
     const oc = new OffscreenCanvas(mask.width, mask.height), cx = oc.getContext("2d", { willReadFrequently: true }); cx.drawImage(mask, 0, 0);
     const md = cx.getImageData(0, 0, mask.width, mask.height).data, m = new Uint8Array(mask.width * mask.height); for (let k = 0; k < m.length; k++) m[k] = md[k * 4];
@@ -401,7 +407,8 @@ function summaryLine1(K, vals, fmt = String, unit = "") {
   if (!K.region) { const lw = rng(["Seattle", "Tacoma", "Olympia", "Vancouver", "Bellingham", "Aberdeen"]),
     ea = rng(["Spokane", "Yakima", "Wenatchee", "Ellensburg", "Moses Lake", "Kennewick", "Walla Walla", "Pullman", "Omak", "Colville", "Goldendale"]);
     return unit ? `West side ${f_(lw)}, east side ${f_(ea)}` : `West side ${Math.min(...lw)} to ${Math.max(...lw)}, east side ${Math.min(...ea)} to ${Math.max(...ea)}`; }
-  const G = K.region === "west" ? [["Puget Sound", ["Seattle", "Tacoma", "Everett", "Bellevue", "Olympia", "Bellingham", "Federal Way", "Mount Vernon"]],
+  const G = K.region === "passes" ? [["Cascade passes", ["Snoqualmie Pass", "Stevens Pass", "White Pass", "Chinook Pass", "Blewett Pass", "Washington Pass", "Loup Loup Pass"]]]
+          : K.region === "west" ? [["Puget Sound", ["Seattle", "Tacoma", "Everett", "Bellevue", "Olympia", "Bellingham", "Federal Way", "Mount Vernon"]],
                                    ["coast", ["Aberdeen", "Ocean Shores", "Westport", "Long Beach", "Forks", "Neah Bay", "Raymond", "Ilwaco", "La Push"]]]
                                 : [["Spokane area", ["Spokane", "Spokane Valley", "Cheney", "Deer Park", "Medical Lake", "Airway Heights", "Liberty Lake"]],
                                    ["Columbia Basin", ["Moses Lake", "Ephrata", "Othello", "Quincy", "Kennewick", "Pasco", "Richland", "Ritzville"]]];
@@ -445,7 +452,7 @@ async function render(cv, c, kind, view, d) {
 async function renderTotals(cv, m, c, kind, view, w) {
   const P = PRODUCTS[kind], pal = P.pal;
   const [K, VK, F, T, LB] = await Promise.all([kindKit("low", view), viewKit(view, lutOf(m)), totalField(m, c, kind, w.f0, w.f1),
-    readJSON(KIT + view + "/totals.json"), m === "nbm" ? null : readJSON(KIT + view + `/lab_${lutOf(m)}.json?v=20261109close`)]);
+    readJSON(KIT + view + "/totals.json"), m === "nbm" ? null : readJSON(KIT + view + `/lab_${lutOf(m)}.json?v=20261120euro9`)]);
   const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${P.timg ? P.timg(w) : kind}.png`)]);
   const SC = 2;   // same 2x backing as the daily maps
   cv.width = K.W * SC; cv.height = K.H * SC; const ctx = cv.getContext("2d"); ctx.setTransform(SC, 0, 0, SC, 0, 0);
@@ -607,7 +614,8 @@ async function boot() {
   WA.man = man; if (!(man.runs.nbm || []).length) { $("msg").textContent = "No NBM run available."; return; }
   const ms = MODELS_T.filter(m => (man.runs[m] || []).length); if (!ms.includes(S.m)) S.m = "nbm";
   fillSel($("model"), ms.map(m => [m, SRC[m].name]), S.m);
-  fillSel($("kind"), KINDS, S.kind); fillSel($("view"), VIEWS, S.view);
+  if (!kindsFor(S.view).some(k => k[0] === S.kind)) S.kind = "low";
+  fillSel($("kind"), kindsFor(S.view), S.kind); fillSel($("view"), VIEWS, S.view);
   await setRun();
   $("run").onchange = async e => { S.c = e.target.value; await loadRunM(isTot() ? S.m : "nbm", S.c); if (isTot()) setTimes(); else setDays(); draw(); };
   $("kind").onchange = async e => { const nk = e.target.value, hrrrPref = ["gust", "wind", "tmin24", "tmax24", "snod", "kuchera"];
@@ -618,7 +626,8 @@ async function boot() {
   $("from").onchange = e => { S.f0 = e.target.value; S.want = null; setTimes(); draw(); };
   $("to").onchange = e => { S.f1 = e.target.value; S.want = null; draw(); };
   $("day").onchange = e => { S.day = e.target.value; draw(); };
-  $("view").onchange = async e => { S.view = e.target.value; if (S.kind === "gust") await setRun(); draw(); };
+  $("view").onchange = async e => { S.view = e.target.value; const ks = kindsFor(S.view); if (!ks.some(k => k[0] === S.kind)) { S.kind = "low"; S.want = null; }
+    fillSel($("kind"), ks, S.kind); await setRun(); draw(); };
   $("save").onclick = save;
   const mq = matchMedia("(max-width: 700px)"), ph = () => { document.body.classList.toggle("phone", mq.matches); fit(); };
   ph(); (mq.addEventListener ? mq.addEventListener("change", ph) : mq.addListener(ph)); addEventListener("resize", fit);

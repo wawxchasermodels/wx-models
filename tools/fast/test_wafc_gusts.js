@@ -37,11 +37,18 @@ global.ptHr = (ms) => ({ 0: "2 PM", 1: "11 PM" })[ms];
 vm.runInThisContext([extractFn(wamaps, "gustModels"), extractFn(wamaps, "gustSteps"), extractFn(wamaps, "gustWindowLabel")].join("\n"));
 const gust = global;
 
-// West gust menu: HRRR and standard NBM only. Full / east keep EPS and IFS.
-assert.deepStrictEqual(gust.gustModels("west", ["nbm", "ifs9", "ifs", "eps", "hrrr"]), ["nbm", "hrrr"]);
+// West gust menu (11-20-26, Benjamin: add Euro gusts to Western and Eastern WA): HRRR, standard NBM and the Euro (IFS 9 km, 0.25 deg); still no EPS. Full / east keep EPS and IFS.
+assert.deepStrictEqual(gust.gustModels("west", ["nbm", "ifs9", "ifs", "eps", "hrrr"]), ["nbm", "ifs9", "ifs", "hrrr"]);
+assert.deepStrictEqual(gust.gustModels("passes", ["nbm", "ifs9", "ifs", "eps", "hrrr"]), ["nbm", "ifs9", "ifs", "hrrr"]);
+assert.deepStrictEqual(gust.gustModels("east", ["nbm", "ifs9", "ifs", "eps", "hrrr"]), ["nbm", "ifs9", "ifs", "eps", "hrrr"]);
 assert.deepStrictEqual(gust.gustModels("full", ["nbm", "ifs", "eps", "hrrr"]), ["nbm", "ifs", "eps", "hrrr"]);
 assert.deepStrictEqual(gust.gustModels("east", ["eps", "hrrr"]), ["eps", "hrrr"]);
 assert.ok(!gust.gustModels("west", ["nbm", "ifs", "eps", "hrrr"]).includes("eps"));
+// 11-20-26 lows: coldest hourly t2m midnight..9 AM PT (10 hourly files), subtitle says so; passes view carries low/high/gust/precip/snow
+assert.ok(wamaps.includes("const LOW_H0 = 0, LOW_H1 = 9"));
+assert.ok(wamaps.includes("Coldest Temps Midnight to 9 AM"));
+assert.ok(wamaps.includes('["passes", "Cascade passes"]'));
+assert.ok(!/Cayuse|Satus/.test(wamaps));
 assert.ok(wamaps.includes("jd > 1.6 * 3600e3"));
 assert.ok(wamaps.includes('["gust", "Max gust"]'));
 assert.strictEqual(gust.gustWindowLabel({ ms0: 0, ms1: 1, day: "Friday", md: "11-7" }), "Max gust over 2 PM to 11 PM Friday 11-7");
@@ -206,6 +213,11 @@ assert.ok(wamaps.includes('field: { def: "t2m", eps: "mint" }'));
 assert.ok(wamaps.includes('field: { def: "t2m", eps: "maxt" }'));
 assert.ok(wamaps.includes('ifs: { tag: "[ECMWF 0.25°]", name: "ECMWF 0.25°", res: "ECMWF IFS 0.25°", ec: 1, kinds: ["precip", "snow", "gust"] }'));
 assert.ok(!gust.gustModels("west", ["nbm", "ifs", "eps", "hrrr"]).includes("eps"));
+// 11-20-26 lows: coldest hourly t2m midnight..9 AM PT (10 hourly files), subtitle says so; passes view carries low/high/gust/precip/snow
+assert.ok(wamaps.includes("const LOW_H0 = 0, LOW_H1 = 9"));
+assert.ok(wamaps.includes("Coldest Temps Midnight to 9 AM"));
+assert.ok(wamaps.includes('["passes", "Cascade passes"]'));
+assert.ok(!/Cayuse|Satus/.test(wamaps));
 
 
 // IFS/EPS crop j0 is 557 (NA west1200). lab_ifs must not use the old j0=600 (Seattle fj 350.74).
