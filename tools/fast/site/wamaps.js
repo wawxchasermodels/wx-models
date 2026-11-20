@@ -19,7 +19,7 @@ const KINDS = [["low", "Lows"], ["high", "Highs"], ["gust", "Max gust"], ["preci
 // overlay without the temp scale and tag, Impact titles rasterized there).
 // 11-04 (t2310u/t2311u): model sources are one table so more (European) sources plug in later: lut = which kit grid (LUT + label points)
 // the model's fast crop shares (EPS uses the IFS 0.25 grid), ec = ECMWF data (licence credit), kinds = the window products it can make.
-const SRC = { nbm: { tag: "[NBM 2.5 km]", name: "NBM", res: "NBM 2.5 km", kinds: ["precip", "snow", "gust"] }, ifs9: { tag: "[ECMWF 9 km]", name: "ECMWF 9 km", res: "ECMWF IFS 9 km (0.1°)", ec: 1, kinds: ["precip", "snow", "gust"] },
+const SRC = { nbm: { tag: "[NBM 2.5 km]", name: "NBM", res: "NBM 2.5 km", kinds: ["precip", "snow", "gust"] }, ifs9: { tag: "[ECMWF 9 km]", name: "ECMWF 9 km", res: "ECMWF IFS 9 km (0.1°)", ec: 1, kinds: ["precip", "snow", "gust", "kuchera"] },   // kuchera: 11-20 Benjamin 3:43 PM; listed only once a run carries kinc
               ifs: { tag: "[ECMWF 0.25°]", name: "ECMWF 0.25°", res: "ECMWF IFS 0.25°", ec: 1, kinds: ["precip", "snow", "gust"] },
               eps: { tag: "[ECMWF ENS]", name: "ECMWF ENS mean", res: "ECMWF ENS mean 0.25°", ec: 1, lut: "ifs", kinds: ["precip", "snow", "gust", "tmin24", "tmax24"] },   // 11-09 queue B: EPS mean precip/snow/temps; gusts were already here
               hrrr: { tag: "[HRRR 3 km]", name: "HRRR", res: "HRRR 3 km", kinds: ["precip", "snow", "gust", "wind", "tmin24", "tmax24", "snod", "kuchera"] } };
@@ -556,20 +556,42 @@ function setTimes() {
   fillSel($("to"), T.slice(a + 1).map(t => [ymdh(t.ms), lb(t.ms)]), S.f1);
 }
 function runsOf(m) { return [...(WA.man.runs[m] || [])].reverse(); }
-function modelIds() {
-  let xs = MODELS_T.filter(x => (WA.man.runs[x] || []).length && (!isTot() || SRC[x].kinds.includes(S.kind)));
-  if (S.kind === "gust") xs = gustModels(S.view, xs);   // west: HRRR + standard NBM only (no EPS, no IFS)
-  return xs;
+// 11-20-26 (Benjamin t3269u "only show parameter options that are available to the specific model I am on"; 3:42 PM "I don't want you
+// to make up a product that doesn't exist"): the model picks the Map list. A product is listed for a model only when (a) this page can
+// draw it for that model (lows / highs: NBM; the rest: SRC[m].kinds, the products each model really has or a standard derivation of
+// its own fields, never another model's data) and (b) the run on screen actually carries the field(s) behind it (run.json ranges:
+// already loaded to draw, so no extra fetch). NBM never gets Kuchera (NBM has no Kuchera; kinc is not in its runs).
+const DAY_FLD = { low: "t2m", high: "maxt" };
+const prodFlds = (k, m) => DAY_FLD[k] ? [DAY_FLD[k]] : PRODUCTS[k].wind ? ["u10", "v10"] : [PRODUCTS[k].field[m] || PRODUCTS[k].field.def];
+const canDraw = (m, k, view) => DAY_FLD[k] ? m === "nbm" : !!(SRC[m] && SRC[m].kinds.includes(k)) && (k !== "gust" || gustModels(view, [m]).length > 0);
+const runHas = (R_, fl) => fl.every(f => R_.steps.some(s => s.ranges && s.ranges[f]));
+function kindsOf(m, view) {
+  const ks = kindsFor(view).filter(k => canDraw(m, k[0], view)), R_ = WA.runs[rkey(m, S.c)];
+  if (!R_ || !R_.steps) return ks;
+  const have = ks.filter(k => runHas(R_, prodFlds(k[0], m)));
+  return have.length ? have : ks;
 }
-async function setRun() {   // model / kind changed: run list for the model (lows / highs: NBM only)
+// model changed and its list lacks the product on screen: nearest product of the same family, else Lows / Precip
+const FAMILY = { low: ["tmin24"], tmin24: ["low"], high: ["tmax24"], tmax24: ["high"], snow: ["kuchera", "snod"], kuchera: ["snow", "snod"], snod: ["snow", "kuchera"], gust: ["wind"], wind: ["gust"] };
+function pickKind(old, ks) { const ids = ks.map(k => k[0]); for (const k of (FAMILY[old] || []).concat(["low", "precip"])) if (ids.includes(k)) return k; return ids[0] || "low"; }
+function fillKinds() {
+  const ks = kindsOf(S.m, S.view);
+  if (!ks.some(k => k[0] === S.kind)) { S.kind = pickKind(S.kind, ks); S.want = null; }
+  fillSel($("kind"), ks, S.kind);
+}
+function modelIds() {   // models with a run and at least one product this view can draw for them
+  return MODELS_T.filter(x => (WA.man.runs[x] || []).length && kindsFor(S.view).some(k => canDraw(x, k[0], S.view)));
+}
+async function setRun() {   // model / kind / view changed: run list for the model, then the Map list for that run
   const ids = modelIds();
-  if (isTot() && !ids.includes(S.m)) { S.m = ((S.kind === "gust" || (SRC.hrrr && SRC.hrrr.kinds.includes(S.kind) && S.kind !== "precip" && S.kind !== "snow")) && ids.includes("hrrr") ? "hrrr" : ids[0]) || "nbm"; S.c = null; }
+  if (!ids.includes(S.m)) { S.m = ids.includes("nbm") ? "nbm" : ids[0] || "nbm"; S.c = null; }
   fillSel($("model"), ids.map(x => [x, SRC[x].name]), S.m);
-  const m = isTot() ? S.m : "nbm", rs = runsOf(m);
+  const m = S.m, rs = runsOf(m);
   if (!rs.includes(S.c)) S.c = rs.includes(Q.get("run")) ? Q.get("run") : rs[0];
   fillSel($("run"), rs.map(c => [c, `${SRC[m].name} ${c.slice(8)}Z ${c.slice(4, 6)}-${c.slice(6, 8)}`]), S.c);
   await loadRunM(m, S.c);
-  $("model").disabled = !isTot(); if (!isTot()) $("model").value = "nbm"; else $("model").value = S.m;
+  fillKinds();
+  $("model").disabled = false; $("model").value = S.m;
   $("day").style.display = isTot() ? "none" : ""; $("win").style.display = isTot() ? "" : "none";
   if (isTot()) setTimes(); else setDays();
 }
@@ -581,7 +603,7 @@ async function draw() {
   const cv = document.createElement("canvas");
   try { const info = tot ? await renderTotals(cv, S.m, S.c, S.kind, S.view, w) : await render(cv, S.c, S.kind, S.view, d); if (my !== S.busy) return;
     const old = $("map"); cv.id = "map"; old.replaceWith(cv); S.info = info; fit();
-    const R_ = WA.runs[rkey(tot ? S.m : "nbm", S.c)];
+    const R_ = WA.runs[rkey(S.m, S.c)];
     if (!R_) { $("msg").textContent = "Loading run\u2026"; return; }
     const how = !tot ? (S.kind === "low" ? "min of " + info.steps.length + " t2m steps" : "NBM 12 h max")
       : S.kind === "gust" || S.kind === "wind" || S.kind === "tmin24" || S.kind === "tmax24" ? `${S.kind === "tmin24" ? "min" : "max"} over ${info.n} step${info.n === 1 ? "" : "s"}`
@@ -590,7 +612,8 @@ async function draw() {
     $("msg").textContent = `${R_.runline} · ${how} · ${Math.round(performance.now() - t0)} ms`;
     const u = new URL(location); u.searchParams.set("kind", S.kind); u.searchParams.set("view", S.view); u.searchParams.set("run", S.c);
     for (const k of ["day", "model", "from", "to"]) u.searchParams.delete(k);
-    if (tot) { u.searchParams.set("model", S.m); u.searchParams.set("from", S.f0); u.searchParams.set("to", S.f1); } else u.searchParams.set("day", S.day);
+    u.searchParams.set("model", S.m);
+    if (tot) { u.searchParams.set("from", S.f0); u.searchParams.set("to", S.f1); } else u.searchParams.set("day", S.day);
     try { history.replaceState(null, "", u); } catch (e) {}
     window.__drawn = (window.__drawn || 0) + 1;
   } catch (e) { if (my === S.busy && $("msg")) $("msg").textContent = "Could not draw: " + (e && e.message || e); }
@@ -616,21 +639,18 @@ async function boot() {
   const [man] = await Promise.all([readJSON(DATA + "manifest.json"), document.fonts.load("800 40px Montserrat")]);
   WA.man = man; if (!(man.runs.nbm || []).length) { $("msg").textContent = "No NBM run available."; return; }
   const ms = MODELS_T.filter(m => (man.runs[m] || []).length); if (!ms.includes(S.m)) S.m = "nbm";
-  fillSel($("model"), ms.map(m => [m, SRC[m].name]), S.m);
   if (!kindsFor(S.view).some(k => k[0] === S.kind)) S.kind = "low";
-  fillSel($("kind"), kindsFor(S.view), S.kind); fillSel($("view"), VIEWS, S.view);
+  if (!Q.get("model") && !canDraw(S.m, S.kind, S.view)) { const m2 = ms.find(m => canDraw(m, S.kind, S.view)); if (m2) S.m = m2; }   // e.g. ?kind=kuchera with no model: HRRR
+  fillSel($("view"), VIEWS, S.view);
   await setRun();
-  $("run").onchange = async e => { S.c = e.target.value; await loadRunM(isTot() ? S.m : "nbm", S.c); if (isTot()) setTimes(); else setDays(); draw(); };
-  $("kind").onchange = async e => { const nk = e.target.value, hrrrPref = ["gust", "wind", "tmin24", "tmax24", "snod", "kuchera"];
-    const keep = SRC[S.m] && SRC[S.m].kinds.includes(nk) && (S.m === "eps" || hrrrPref.includes(S.kind));
-    if (hrrrPref.includes(nk) && !keep && (WA.man.runs.hrrr || []).length) { S.m = "hrrr"; S.c = null; }
-    S.kind = nk; S.want = null; await setRun(); draw(); };
+  $("run").onchange = async e => { S.c = e.target.value; await loadRunM(S.m, S.c); fillKinds(); $("day").style.display = isTot() ? "none" : ""; $("win").style.display = isTot() ? "" : "none";
+    if (isTot()) setTimes(); else setDays(); draw(); };
+  $("kind").onchange = async e => { S.kind = e.target.value; S.want = null; await setRun(); draw(); };   // the list only holds this model's products: no model switch
   $("model").onchange = async e => { S.m = e.target.value; S.c = null; await setRun(); draw(); };
   $("from").onchange = e => { S.f0 = e.target.value; S.want = null; setTimes(); draw(); };
   $("to").onchange = e => { S.f1 = e.target.value; S.want = null; draw(); };
   $("day").onchange = e => { S.day = e.target.value; draw(); };
-  $("view").onchange = async e => { S.view = e.target.value; const ks = kindsFor(S.view); if (!ks.some(k => k[0] === S.kind)) { S.kind = "low"; S.want = null; }
-    fillSel($("kind"), ks, S.kind); await setRun(); draw(); };
+  $("view").onchange = async e => { S.view = e.target.value; await setRun(); draw(); };   // setRun refills the model and Map lists for the view
   $("save").onclick = save;
   const mq = matchMedia("(max-width: 700px)"), ph = () => { document.body.classList.toggle("phone", mq.matches); fit(); };
   ph(); (mq.addEventListener ? mq.addEventListener("change", ph) : mq.addListener(ph)); addEventListener("resize", fit);
