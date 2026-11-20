@@ -2249,6 +2249,7 @@ function fitFrames() {
     if (c && c.wv > 0 && c.wh > 0) { wv = c.wv; wh = c.wh; topMap = c.topMap; shdH = c.shdH;
       fv.style.width = wv + "px"; fh.style.width = wh + "px"; cvv.style.width = wv + "px"; cvv.style.height = wv * 16 / 9 + "px"; cvh.style.width = wh + "px"; cvh.style.height = wh * 9 / 16 + "px"; } }
   for (const c of MODES) bd.classList.add(c);
+  if (cmpFrame && !CMPM() && cmpFrame.style.display) cmpFrame.style.display = "";   // 11-20 t3264u: Compare menus no longer stay up after leaving Compare (cmpFitPanel sets display:block)
   // 11-20 (Benjamin t3264u "Fix the alignment issues in studio"): desktop modes put the Studio switch on the panel's first row
   // (studio.html body.sinline) so the panel uses the same top band as Map's two-row bar, and the panel's picker iframes take their
   // content's height instead of a fixed one (nothing is cut off). The frames then start at Map's y whenever the controls fit there.
