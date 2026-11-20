@@ -190,7 +190,7 @@ body.phone.alertmode{padding-bottom:0}
 /* 11-07: Studio > Compare (compare.html in the panel; both maps drawn into the frames) and Studio > Web (a page in each frame) */
 body.cmpmode #mgp,body.webmode #mgp{display:block;flex:0 0 auto;background:#1d2027;border-bottom:1px solid #2c3039}
 body.cmpmode #mgp{padding:0}body.webmode #mgp{padding:6px 10px}
-#cmpf,#webp{display:none}body.cmpmode #cmpf{display:block;width:100%;height:320px;border:0;background:#1d2027}
+#cmpf,#webp{display:none}body:not(.cmpmode) #cmpf{display:none!important}body.cmpmode #cmpf{display:block;width:100%;height:320px;border:0;background:#1d2027}
 body.webmode #webp{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap}
 body.cmpmode #mgf,body.cmpmode #obsp,body.cmpmode #pfp,body.cmpmode #wff,body.cmpmode #alertp,body.cmpmode #webp,
 body.webmode #mgf,body.webmode #obsp,body.webmode #pfp,body.webmode #wff,body.webmode #alertp,body.webmode #cmpf{display:none!important}
@@ -245,6 +245,9 @@ body.sinline.obsmode #mgp{padding-top:4px;padding-bottom:4px}body.sinline #obsp 
 body.sinline.obsunder #obsp .obs-cap,body.sinline.obsunder #obsp .obs-foot{position:fixed;left:var(--oux,0);z-index:4;margin:0;max-width:var(--ouw,60vw)}
 body.sinline.obsunder #obsp .obs-cap{top:var(--ouy,0)}
 body.sinline.obsunder #obsp .obs-foot{top:calc(var(--ouy,0px) + 22px)}
+body.sinline #bar{pointer-events:none}body.sinline #bar *{pointer-events:auto}
+body.sinline.obsunder #obsp #oi-t{position:fixed;left:auto;right:var(--our,0);top:var(--ouy,0);z-index:4;margin:0;white-space:nowrap;text-align:right}
+body.sinline.obsunder.obsunder1 #obsp #oi-t{top:calc(var(--ouy,0px) + 7px)}
 body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}body.sinline.obsunder.obsunder1 #obsp .obs-foot{top:var(--ouy,0);left:var(--oux2,0)}
 }
 </style></head>
@@ -310,9 +313,9 @@ body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}bo
   if (q.get("from") && !q.get("f")) q.set("f", q.get("from"));
   history.replaceState(null, "", location.pathname + "?" + q.toString()); })();
 </script>
-<script src="viewer.js?v=20261120aln1"></script>
+<script src="viewer.js?v=20261120aln2"></script>
 <script src="stormfind.js?v=20261109crop"></script>
-<script src="studio.js?v=20261120aln1"></script>
+<script src="studio.js?v=20261120aln2"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>

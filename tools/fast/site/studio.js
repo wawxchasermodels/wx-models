@@ -1067,7 +1067,15 @@ function cmpFitPanel() {
     const sbw = desk && document.body.classList.contains("sinline") ? Math.round(parseFloat(getComputedStyle(document.body).getPropertyValue("--sbarw")) || 0) : 0;
     cmpFrame.style.marginLeft = sbw ? -sbw + "px" : ""; cmpFrame.style.width = sbw ? "calc(100% + " + sbw + "px)" : "100%";
     st.textContent = "html,body{height:auto!important;min-height:0!important;overflow:visible!important;touch-action:pan-y!important}#panes,#cbar,#L,#R{touch-action:pan-y!important}" +
-      (sbw ? "#cbar{padding-left:" + sbw + "px!important;flex-wrap:nowrap!important}#cbar .studiohint{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" : "");
+      (sbw && cmpFrame.getBoundingClientRect().width - sbw >= 1080 ? "html.studiohost body{display:grid!important;grid-template-columns:" + sbw + "px minmax(0,1fr);align-items:center}html.studiohost #panes{display:contents!important}" +
+        "html.studiohost #panes #L{grid-column:2;grid-row:1;width:100%!important}html.studiohost #panes #R{grid-column:2;grid-row:2;width:100%!important}" +
+        "#cbar{grid-column:1;grid-row:2;min-width:0;box-sizing:border-box;flex-wrap:wrap!important;align-content:center;gap:2px 8px!important;padding:2px 8px 2px 12px!important;border-bottom:0!important;font-size:12px;background:transparent!important}" +
+        "#cbar #syncs{display:contents!important}#cbar button{padding:1px 7px!important;font-size:12px!important}#cbar input{width:13px!important;height:13px!important}#cbar label{gap:3px!important}#cbar .studiohint{display:none!important}" :
+       // narrower windows (1280): a map's menus need ~1000 px for one row, so Sync keeps its own row (Map's bar is 3 rows there too)
+       sbw ? "#cbar{padding-left:" + sbw + "px!important;flex-wrap:nowrap!important}#cbar .studiohint{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" : "");
+    // two rows on desktop: [Studio switch][left map's menus] / [Compare + Sync, Swap, Hide menus][right map's menus]; the old
+    // "Scroll for each map's menus" hint is moved to the Sync box tooltip (nothing scrolls now; the hour slider still moves both maps)
+    const cb = doc.getElementById("cbar"); if (cb && sbw) cb.title = "The hour slider moves both maps.";
     for (const id of ["L", "R"]) {
       const fr = doc.getElementById(id); if (!fr || !fr.contentDocument || !fr.contentDocument.head || !fr.contentDocument.body) continue;
       const idoc = fr.contentDocument;
@@ -2284,10 +2292,13 @@ function fitFrames() {
     const hb = hint && getComputedStyle(hint).display !== "none" ? hint.getBoundingClientRect().bottom : cvh.getBoundingClientRect().bottom;
     const ft = document.querySelector("footer.lic"), lim = innerHeight - (ft ? ft.getBoundingClientRect().height : 0) - 4;
     const cap = pnl.querySelector(".obs-cap"), foot = pnl.querySelector(".obs-foot"), fx = Math.round(fh.getBoundingClientRect().left);
+    // the satellite loop's time / loading text sits at the right end of the status line (it made the radar / satellite row wrap at 1280)
+    const ot = pnl.querySelector("#oi-t"), otw = ot && getComputedStyle(ot).display !== "none" ? Math.max(ot.getBoundingClientRect().width, 300) : 0;
+    bd.style.setProperty("--our", Math.max(0, Math.round(document.documentElement.clientWidth - (fx + wh))) + "px");
     const cw = cap ? cap.getBoundingClientRect().width : 0, fw = foot ? foot.getBoundingClientRect().width : 0, fhh = foot ? foot.getBoundingClientRect().height : 31;
     bd.style.setProperty("--oux", fx + "px"); bd.style.setProperty("--ouw", Math.round(wh) + "px");
     if (hb + 8 + 56 <= lim) { bd.style.setProperty("--ouy", Math.round(hb + 8) + "px"); bd.classList.remove("obsunder1"); }
-    else if (cw + 12 + fw <= wh && hb + 6 + fhh <= lim) {   // short window: status line and Refresh side by side on one row under the frame
+    else if (cw + 12 + fw + (otw ? otw + 12 : 0) <= wh && hb + 6 + fhh <= lim) {   // short window: status line and Refresh side by side on one row under the frame
       bd.style.setProperty("--ouy", Math.round(hb + 6) + "px"); bd.style.setProperty("--oux2", Math.round(fx + cw + 12) + "px"); bd.classList.add("obsunder1"); }
     else { bd.classList.remove("obsunder1"); bd.classList.remove("obsunder"); st.style.marginTop = ""; const d2 = topMap - (cvh.getBoundingClientRect().top + scrollY); if (d2 > 0.25) st.style.marginTop = d2 + "px"; }
   }
@@ -2301,7 +2312,8 @@ function fitFrames() {
 function contentH(f) {   // in-flow content height of a same-origin iframe's body (never the frame's own height)
   const w = f.contentWindow, b = f.contentDocument && f.contentDocument.body; if (!w || !b) return 0;
   const bt = b.getBoundingClientRect().top, bs = w.getComputedStyle(b); let bot = 0;
-  for (const c of b.children) { const cs_ = w.getComputedStyle(c); if (cs_.display === "none" || cs_.position === "absolute" || cs_.position === "fixed" || c.tagName === "SCRIPT" || c.tagName === "STYLE") continue; const r_ = c.getBoundingClientRect(); if (r_.height > 0) bot = Math.max(bot, r_.bottom + (parseFloat(cs_.marginBottom) || 0)); }
+  const walk = (p_) => { for (const c of p_.children) { const cs_ = w.getComputedStyle(c); if (cs_.display === "none" || cs_.position === "absolute" || cs_.position === "fixed" || c.tagName === "SCRIPT" || c.tagName === "STYLE") continue; if (cs_.display === "contents") { walk(c); continue; } const r_ = c.getBoundingClientRect(); if (r_.height > 0) bot = Math.max(bot, r_.bottom + (parseFloat(cs_.marginBottom) || 0)); } };
+  walk(b);
   return bot > bt ? Math.ceil(bot - bt + (parseFloat(bs.paddingBottom) || 0) + (parseFloat(bs.borderBottomWidth) || 0)) : 0;
 }
 function panelFrames(on) {
@@ -2440,7 +2452,7 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
     if (src && im.complete && im.naturalWidth && (src !== MG.src || MG.img !== im)) { MG.img = im; MG.src = src + h; MG.msg = ""; renderAll(); }
     else if (!src && em && !em.hidden && MG.msg !== em.textContent) { MG.img = null; MG.src = ""; MG.msg = (em.querySelector(".empty-title") || em).textContent; renderAll(); }
   } catch (e) { /* iframe loading */ } };
-  const css = `.mast,.menubar,.skip,.meteo-grid,.colophon{display:none!important}body{margin:0;padding:6px 10px!important;background:#1d2027!important;min-height:0!important}.controls{margin:0!important;padding:0!important;gap:10px 18px!important}@media (min-width:821px){body{padding-top:4px!important;padding-bottom:4px!important}#meteo-pane{margin-top:0!important}.controls{column-gap:10px!important}}@media (min-width:821px) and (max-width:1260px){.chips{gap:4px!important}.chips button{padding-left:9px!important;padding-right:9px!important}.chips .chip-sep{padding-left:4px!important}}`;   // 11-20 t3264u: on desktop the pickers fit Map top band
+  const css = `.mast,.menubar,.skip,.meteo-grid,.colophon{display:none!important}body{margin:0;padding:6px 10px!important;background:#1d2027!important;min-height:0!important}.controls{margin:0!important;padding:0!important;gap:10px 18px!important}@media (min-width:821px){body{padding-top:4px!important;padding-bottom:4px!important}#meteo-pane{margin-top:0!important}.controls{column-gap:10px!important}}@media (min-width:821px) and (max-width:1260px){.chips{gap:4px!important}.chips button{padding-left:9px!important;padding-right:9px!important}.chips .chip-sep{padding-left:4px!important}}@media (min-width:821px) and (max-width:1100px){.controls{column-gap:8px!important}.chips{gap:3px!important}.chips button{font-size:13px!important;padding-left:7px!important;padding-right:7px!important}.chips .chip-sep{letter-spacing:0!important;padding:0 2px!important}#town,#mproduct{font-size:13px!important;padding-left:6px!important;padding-right:6px!important}}`;   // 11-20 t3264u: on desktop the pickers fit Map top band
   // Observations (11-03, t2192u): the live obs module (obs/, same as the viewer's Observations window) runs in the panel with its
   // region / layer chips and Refresh; its map canvas is drawn off-screen at a fixed 1600 x 1600 CSS px and both frames crop it
   let ob_ = null, obsLoad = null, osig = "";
