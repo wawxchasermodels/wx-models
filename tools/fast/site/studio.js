@@ -1035,7 +1035,6 @@ function cmpFitPanel() {
   pnl.style.setProperty("-webkit-overflow-scrolling", "touch");
   pnl.style.setProperty("overscroll-behavior", "contain");
   cmpFrame.style.display = "block";
-  cmpFrame.style.width = "100%";
   cmpFrame.style.border = "0";
   cmpFrame.style.touchAction = "pan-y";
   cmpFrame.style.overflow = "visible";
@@ -1057,12 +1056,18 @@ function cmpFitPanel() {
       const y = e.touches[0].clientY; if (nudge(y0 - y)) e.preventDefault(); y0 = y;
     }, { passive: false, capture: true });
   };
+  const desk = !CLEAN && innerWidth > 820;
   try {
     const doc = cmpFrame.contentDocument; if (!doc || !doc.head || !doc.body) return;
     bind(doc);
     let st = doc.getElementById("cmp-scroll-fix");
     if (!st) { st = doc.createElement("style"); st.id = "cmp-scroll-fix"; doc.head.appendChild(st); }
-    st.textContent = "html,body{height:auto!important;min-height:0!important;overflow:visible!important;touch-action:pan-y!important}#panes,#cbar,#L,#R{touch-action:pan-y!important}";
+    // 11-20 (t3264u): on desktop the Compare frame spans the panel's full width; only its Sync row is indented past the Studio switch,
+    // so each map's menus get the whole width (one row each) and the hint shortens instead of wrapping onto its own row.
+    const sbw = desk && document.body.classList.contains("sinline") ? Math.round(parseFloat(getComputedStyle(document.body).getPropertyValue("--sbarw")) || 0) : 0;
+    cmpFrame.style.marginLeft = sbw ? -sbw + "px" : ""; cmpFrame.style.width = sbw ? "calc(100% + " + sbw + "px)" : "100%";
+    st.textContent = "html,body{height:auto!important;min-height:0!important;overflow:visible!important;touch-action:pan-y!important}#panes,#cbar,#L,#R{touch-action:pan-y!important}" +
+      (sbw ? "#cbar{padding-left:" + sbw + "px!important;flex-wrap:nowrap!important}#cbar .studiohint{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" : "");
     for (const id of ["L", "R"]) {
       const fr = doc.getElementById(id); if (!fr || !fr.contentDocument || !fr.contentDocument.head || !fr.contentDocument.body) continue;
       const idoc = fr.contentDocument;
@@ -1072,10 +1077,12 @@ function cmpFitPanel() {
       s2.textContent = "html,body{height:auto!important;overflow:visible!important;touch-action:pan-y!important}#bar,#bar *{touch-action:pan-y!important}";
       const bar = idoc.getElementById("bar");
       const bh = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0;
-      if (bh > 40) fr.style.height = (bh + 12) + "px";
+      // 11-20 (t3264u): on desktop each map's menu frame is as tall as its bar (it was 132 px with ~90 px empty under one row of menus)
+      if (desk && bh > 0) { const want = bh; if (Math.abs(fr.getBoundingClientRect().height - want) > 0.5) fr.style.height = want + "px"; }
+      else if (bh > 40) fr.style.height = (bh + 12) + "px";
     }
-    const h = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight);
-    if (h > 80) cmpFrame.style.height = h + "px";
+    const h = desk ? contentH(cmpFrame) : Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight);
+    if (h > (desk ? 24 : 80) && Math.abs(cmpFrame.getBoundingClientRect().height - h) > 0.5) { cmpFrame.style.height = h + "px"; if (desk) requestAnimationFrame(fitFrames); }
   } catch (e) { /* iframe not same-origin yet */ }
 }
 function cmpSrc() {
@@ -2198,7 +2205,7 @@ const PLAY = { on: SQ.get("play") === "1", t: 0, next() {
 function fitFrames() {
   const st = document.getElementById("studio"), fv = document.getElementById("fv"), fh = document.getElementById("fh"), cvv = F.v.cv, cvh = F.h.cv;
   const clear = () => { for (const e of [cvv, cvh, fv, fh]) { e.style.width = ""; e.style.height = ""; e.style.flex = ""; } };
-  if (CLEAN || innerWidth <= 820) { clear(); if (typeof cmpFitPanel === "function") cmpFitPanel(); return; }
+  if (CLEAN || innerWidth <= 820) { clear(); document.body.classList.remove("sinline", "obsunder", "obsunder1"); panelFrames(false); if (typeof cmpFitPanel === "function") cmpFitPanel(); return; }
   const cs = getComputedStyle(st), padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), padB = parseFloat(cs.paddingBottom) + 2;
   const gap = parseFloat(cs.columnGap) || 18, hint = fh.querySelector(".shint"), MINV = 300;   // below ~300 px tall the page scrolls instead
   // STUDIO_NEW_MODE.md: every Studio mode draws into the same two canvases (#cv 9:16, #ch 16:9) and is sized ONLY here. A mode is a
@@ -2210,7 +2217,7 @@ function fitFrames() {
   const bd = document.body, MODES = [...bd.classList].filter((c) => /^[a-z0-9]+mode$/.test(c)), pnl = document.getElementById("mgp");
   if (pnl) { pnl.style.maxHeight = ""; pnl.style.overflowY = ""; pnl.style.touchAction = ""; } st.style.marginTop = "";
   const SHD = [fv, fh].map((f) => f.querySelector(".shd")); for (const e of SHD) e.style.minHeight = "";
-  for (const c of MODES) bd.classList.remove(c);
+  for (const c of MODES) bd.classList.remove(c); bd.classList.remove("sinline");   // 11-20 t3264u: Map is measured with the Studio switch in its own bar
   let wv = 0, wh = 0;
   for (let it = 0; it < 5; it++) {
     const availW = st.clientWidth - padX - gap, sy = scrollY;
@@ -2234,6 +2241,21 @@ function fitFrames() {
     if (c && c.wv > 0 && c.wh > 0) { wv = c.wv; wh = c.wh; topMap = c.topMap; shdH = c.shdH;
       fv.style.width = wv + "px"; fh.style.width = wh + "px"; cvv.style.width = wv + "px"; cvv.style.height = wv * 16 / 9 + "px"; cvh.style.width = wh + "px"; cvh.style.height = wh * 9 / 16 + "px"; } }
   for (const c of MODES) bd.classList.add(c);
+  // 11-20 (Benjamin t3264u "Fix the alignment issues in studio"): desktop modes put the Studio switch on the panel's first row
+  // (studio.html body.sinline) so the panel uses the same top band as Map's two-row bar, and the panel's picker iframes take their
+  // content's height instead of a fixed one (nothing is cut off). The frames then start at Map's y whenever the controls fit there.
+  if (MODES.length && pnl) {
+    bd.classList.add("sinline");
+    let r = 0; const edge = (p_) => { for (const e of p_.children) { const cs_ = getComputedStyle(e); if (cs_.display === "none" || cs_.position === "absolute") continue; if (cs_.display === "contents") { edge(e); continue; } const b = e.getBoundingClientRect(); if (b.width > 0) r = Math.max(r, b.right); } };
+    edge(document.getElementById("bar"));   // Compare keeps ‹ Play › (#stepctl is display:contents)
+    bd.style.setProperty("--sbarw", Math.ceil(r + 14) + "px");
+    panelFrames(true);
+    // Observations status + Refresh under the 16:9 frame when Map's layout leaves room there (below the drag hint, above the footer)
+    const ft = document.querySelector("footer.lic"), ftH = ft ? ft.getBoundingClientRect().height : 0;
+    const uy = topMap + wh * 9 / 16 + (hint && getComputedStyle(hint).display !== "none" ? hint.getBoundingClientRect().height + 10 : 8);
+    const roomU = bd.classList.contains("obsmode") && uy + 56 <= innerHeight - ftH - 4;
+    bd.classList.toggle("obsunder", roomU);   // placed (or dropped again) below, once the frames' real y is known
+  } else { panelFrames(false); bd.classList.remove("obsunder", "obsunder1"); }
   if (pnl && window.__fitRO) for (const e of pnl.children) if (!e.__fitObs) { e.__fitObs = 1; window.__fitRO.observe(e); }   // panel content (obs chips) settles later
   if (MODES.length) {
     SHD.forEach((e, i) => { e.style.minHeight = shdH[i] + "px"; });   // a mode that hides header buttons keeps the header height
@@ -2258,10 +2280,42 @@ function fitFrames() {
       }
     }
   }
+  if (bd.classList.contains("obsunder")) {   // 11-20 t3264u: Observations status line under the drawn 16:9 frame, else back in the panel
+    const hb = hint && getComputedStyle(hint).display !== "none" ? hint.getBoundingClientRect().bottom : cvh.getBoundingClientRect().bottom;
+    const ft = document.querySelector("footer.lic"), lim = innerHeight - (ft ? ft.getBoundingClientRect().height : 0) - 4;
+    const cap = pnl.querySelector(".obs-cap"), foot = pnl.querySelector(".obs-foot"), fx = Math.round(fh.getBoundingClientRect().left);
+    const cw = cap ? cap.getBoundingClientRect().width : 0, fw = foot ? foot.getBoundingClientRect().width : 0, fhh = foot ? foot.getBoundingClientRect().height : 31;
+    bd.style.setProperty("--oux", fx + "px"); bd.style.setProperty("--ouw", Math.round(wh) + "px");
+    if (hb + 8 + 56 <= lim) { bd.style.setProperty("--ouy", Math.round(hb + 8) + "px"); bd.classList.remove("obsunder1"); }
+    else if (cw + 12 + fw <= wh && hb + 6 + fhh <= lim) {   // short window: status line and Refresh side by side on one row under the frame
+      bd.style.setProperty("--ouy", Math.round(hb + 6) + "px"); bd.style.setProperty("--oux2", Math.round(fx + cw + 12) + "px"); bd.classList.add("obsunder1"); }
+    else { bd.classList.remove("obsunder1"); bd.classList.remove("obsunder"); st.style.marginTop = ""; const d2 = topMap - (cvh.getBoundingClientRect().top + scrollY); if (d2 > 0.25) st.style.marginTop = d2 + "px"; }
+  }
   window.__fitTop = MODES.length ? topMap : null;
   window.__studioFit = { v: [wv, wv * 16 / 9], h: [wh, wh * 9 / 16] };
   if (WEBM()) { try { placeWeb("v"); placeWeb("h"); } catch (e) { /* frames not ready */ } }
   if (typeof cmpFitPanel === "function") cmpFitPanel();
+}
+// 11-20 (t3264u): Meteogram / Tides / WA forecast picker iframes in the mode panel are as tall as their content on desktop (they were
+// fixed 118 / 50 / 56 px, which left empty space or cut off a wrapped row). Phones and clean mode keep the CSS heights.
+function contentH(f) {   // in-flow content height of a same-origin iframe's body (never the frame's own height)
+  const w = f.contentWindow, b = f.contentDocument && f.contentDocument.body; if (!w || !b) return 0;
+  const bt = b.getBoundingClientRect().top, bs = w.getComputedStyle(b); let bot = 0;
+  for (const c of b.children) { const cs_ = w.getComputedStyle(c); if (cs_.display === "none" || cs_.position === "absolute" || cs_.position === "fixed" || c.tagName === "SCRIPT" || c.tagName === "STYLE") continue; const r_ = c.getBoundingClientRect(); if (r_.height > 0) bot = Math.max(bot, r_.bottom + (parseFloat(cs_.marginBottom) || 0)); }
+  return bot > bt ? Math.ceil(bot - bt + (parseFloat(bs.paddingBottom) || 0) + (parseFloat(bs.borderBottomWidth) || 0)) : 0;
+}
+function panelFrames(on) {
+  for (const id of ["mgf", "tdf", "wff"]) {
+    const f = document.getElementById(id); if (!f) continue;
+    if (!f.__fitLoad) { f.__fitLoad = 1; f.addEventListener("load", () => requestAnimationFrame(fitFrames)); }
+    if (!on || getComputedStyle(f).display === "none") { if (!on) f.style.height = ""; continue; }
+    try {
+      const d = f.contentDocument, b = d && d.body; if (!b || !b.firstElementChild) continue;
+      if (!b.__fitObs && f.contentWindow && f.contentWindow.ResizeObserver) { b.__fitObs = 1; new f.contentWindow.ResizeObserver(() => requestAnimationFrame(fitFrames)).observe(b); }
+      const h = contentH(f);   // lowest in-flow child (wamaps keeps a hidden full-height map wrap in the body)
+      if (h >= 24 && Math.abs(h - f.getBoundingClientRect().height) > 0.5) f.style.height = h + "px";
+    } catch (e) { /* frame not loaded yet: its load / resize refits */ }
+  }
 }
 // ---- 11-01 2 PM (Benjamin t2041u/t2042u): hour scrubber under the 16:9 frame (every forecast hour the model data has: the viewer's
 // own steps, same as the top slider, which it drives), a hover value readout on both frames (the viewer's readout(): same numbers
@@ -2386,7 +2440,7 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
     if (src && im.complete && im.naturalWidth && (src !== MG.src || MG.img !== im)) { MG.img = im; MG.src = src + h; MG.msg = ""; renderAll(); }
     else if (!src && em && !em.hidden && MG.msg !== em.textContent) { MG.img = null; MG.src = ""; MG.msg = (em.querySelector(".empty-title") || em).textContent; renderAll(); }
   } catch (e) { /* iframe loading */ } };
-  const css = `.mast,.menubar,.skip,.meteo-grid,.colophon{display:none!important}body{margin:0;padding:6px 10px!important;background:#1d2027!important;min-height:0!important}.controls{margin:0!important;padding:0!important;gap:10px 18px!important}`;
+  const css = `.mast,.menubar,.skip,.meteo-grid,.colophon{display:none!important}body{margin:0;padding:6px 10px!important;background:#1d2027!important;min-height:0!important}.controls{margin:0!important;padding:0!important;gap:10px 18px!important}@media (min-width:821px){body{padding-top:4px!important;padding-bottom:4px!important}#meteo-pane{margin-top:0!important}.controls{column-gap:10px!important}}@media (min-width:821px) and (max-width:1260px){.chips{gap:4px!important}.chips button{padding-left:9px!important;padding-right:9px!important}.chips .chip-sep{padding-left:4px!important}}`;   // 11-20 t3264u: on desktop the pickers fit Map top band
   // Observations (11-03, t2192u): the live obs module (obs/, same as the viewer's Observations window) runs in the panel with its
   // region / layer chips and Refresh; its map canvas is drawn off-screen at a fixed 1600 x 1600 CSS px and both frames crop it
   let ob_ = null, obsLoad = null, osig = "";

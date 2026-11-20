@@ -229,6 +229,24 @@ body.actrow #stepctl #step{display:none}
 #actrow #stat{min-width:0;flex:0 0 290px;width:290px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-variant-numeric:tabular-nums}/* t2775u: the timing readout next to the scrubber changed width every frame and resized the scrub bar */
 /* 11-05 (t2449u): exactly two rows on desktop: compact first-row controls so Studio..Play fits on one line at 1512 */
 @media (min-width:1300px){body.actrow #bar{gap:6px;column-gap:6px}body.actrow #bar>label select,body.actrow #smodel select{max-width:150px;padding:4px 4px}body.actrow #run{max-width:150px}body.actrow #view{max-width:170px}body.actrow #prod{max-width:170px}body.actrow #tabs button{padding:3px 8px}body.actrow #tabs{gap:4px}body.actrow #bar>#stat{display:none}}
+/* 11-20 (Benjamin t3264u "Fix the alignment issues in studio"): on desktop every non-Map mode shows the Studio switch on the
+   mode panel's first row (the bar floats over the panel's left padding), so the panel gets the same top band Map's two-row bar
+   uses and the frames start at Map's y (fitFrames pads the rest). Nothing is capped or clipped: a mode whose controls need more
+   rows than Map's bar (Compare's two map menus, Observations with the satellite row) still pushes its frames down by that row. */
+@media (min-width:821px){
+body.sinline #bar{position:absolute;top:0;left:0;z-index:6;width:auto;max-width:60vw;background:transparent;border-bottom:0;flex-wrap:nowrap}
+body.sinline #mgp{padding-left:var(--sbarw,240px)!important;min-height:47px;box-sizing:border-box}
+/* Active Alerts: the type chips stay full size (44 px); the opacity slider row is one button tall so two rows fit Map's band */
+body.sinline.alertmode #mgp{padding-top:3px;padding-bottom:3px}
+body.sinline #alertp .al-opacity{padding-top:0;padding-bottom:0;height:30px;box-sizing:border-box}
+/* Observations: the status line and its Refresh button sit just under the 16:9 frame (next to the drag hint) when there is room
+   there, so the panel keeps its three control rows (views, layers, radar / satellite). fitFrames sets body.obsunder + --oux/--ouy. */
+body.sinline.obsmode #mgp{padding-top:4px;padding-bottom:4px}body.sinline #obsp .obs-root{row-gap:5px}body.sinline #obsp .obs-root>.obs-bar{margin-top:0;margin-bottom:0}
+body.sinline.obsunder #obsp .obs-cap,body.sinline.obsunder #obsp .obs-foot{position:fixed;left:var(--oux,0);z-index:4;margin:0;max-width:var(--ouw,60vw)}
+body.sinline.obsunder #obsp .obs-cap{top:var(--ouy,0)}
+body.sinline.obsunder #obsp .obs-foot{top:calc(var(--ouy,0px) + 22px)}
+body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}body.sinline.obsunder.obsunder1 #obsp .obs-foot{top:var(--ouy,0);left:var(--oux2,0)}
+}
 </style></head>
 <body>
 <div id="bar">
@@ -292,9 +310,9 @@ body.actrow #stepctl #step{display:none}
   if (q.get("from") && !q.get("f")) q.set("f", q.get("from"));
   history.replaceState(null, "", location.pathname + "?" + q.toString()); })();
 </script>
-<script src="viewer.js?v=20261119pick1"></script>
+<script src="viewer.js?v=20261120aln1"></script>
 <script src="stormfind.js?v=20261109crop"></script>
-<script src="studio.js?v=20261119pick1"></script>
+<script src="studio.js?v=20261120aln1"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>
