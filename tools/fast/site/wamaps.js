@@ -82,14 +82,23 @@ const SNOD = (() => {
   const labs = ["0"].concat(E.slice(1, -1).map(e => e < 1 ? "" : String(e)), ["72+"]);
   return mkTotPal(E, cols, labs, v => v < 0.05 ? "0" : v < 9.95 ? v.toFixed(1) : String(Math.round(v)), " in");
 })();
-// gust palette (mph), identical to gust_map.py: 5 mph bands to 60, then 60-70-80+; values white < 40, gold 40-57, red 58+
+// gust palette (mph). Anchors identical to gust_map.py: 5 mph bands to 60, then 60-70-80+; values white < 40, gold 40-57, red 58+.
+// 11-20-26 (Benjamin 5:05 PM "more transitional shades"): every anchor band is split in two, the new upper half drawn in the colour halfway
+// between the anchor and the next anchor (RGB mix) -> 2.5 mph shades below 60, 65 and 75 above, 80+ unchanged (29 bands, was 15).
+// Anchor colours / break values and the band-edge lines at the anchors are unchanged (no edge line between an anchor and its half step).
 const GUST = (() => {
-  const E = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80];
-  const cols = [[70, 95, 160], [55, 125, 190], [40, 160, 205], [40, 180, 160], [60, 185, 95], [130, 200, 60], [200, 215, 60], [245, 220, 55], [250, 180, 45],
-                [245, 135, 40], [230, 80, 40], [205, 35, 45], [200, 40, 150], [175, 60, 210], [225, 150, 245]];
-  const labs = E.map(e => e === 80 ? "80+" : e % 10 === 0 ? String(e) : "");
-  const P = mkTotPal(E, cols, labs, v => String(Math.round(v)), " mph"); P.edgeF = 0.55;
-  P.band = v => { const r = Math.floor(v + 0.5); if (!(r >= 0)) return r < 0 ? 0 : -1; let i = 0; while (i < cols.length - 1 && r >= E[i + 1]) i++; return i; };
+  const A = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80];
+  const AC = [[70, 95, 160], [55, 125, 190], [40, 160, 205], [40, 180, 160], [60, 185, 95], [130, 200, 60], [200, 215, 60], [245, 220, 55], [250, 180, 45],
+              [245, 135, 40], [230, 80, 40], [205, 35, 45], [200, 40, 150], [175, 60, 210], [225, 150, 245]];
+  const E = [], cols = [], grp = [], labs = [];
+  for (let i = 0; i < A.length; i++) {
+    E.push(A[i]); cols.push(AC[i]); grp.push(i); labs.push(A[i] === 80 ? "80+" : A[i] % 10 === 0 ? String(A[i]) : "");
+    if (i < A.length - 1) { E.push((A[i] + A[i + 1]) / 2); cols.push(AC[i].map((c, j) => Math.round((c + AC[i + 1][j]) / 2))); grp.push(i); labs.push(""); }
+  }
+  const P = mkTotPal(E, cols, labs, v => String(Math.round(v)), " mph"); P.edgeF = 0.55; P.grp = grp;
+  // anchor band from the rounded mph (as before), then its upper half step when the raw value reaches the midpoint
+  P.band = v => { const r = Math.floor(v + 0.5); if (!(r >= 0)) return r < 0 ? 0 : -1; let i = 0; while (i < A.length - 1 && r >= A[i + 1]) i++;
+    return i === A.length - 1 ? E.length - 1 : 2 * i + (v >= (A[i] + A[i + 1]) / 2 ? 1 : 0); };
   P.valColor = t => t >= 58 ? "rgb(255,72,60)" : t >= 40 ? "rgb(255,196,64)" : "#fff"; return P;
 })();
 const PRODUCTS = {
@@ -265,7 +274,7 @@ function fillData(ctx, K, VK, F, pal) {
     const col = C[bi]; let f = 1, white = false;
     // band edges (x0.55) and the white 32 F line (2 px, like the server's 5 px at 3x), at 1x: neighbours left/right/up/down (server: 3x supersampled, dilated, LANCZOS)
     const hi = V[k] >= T;
-    for (const q of [k - 1, k + 1, k - W, k + W]) { if (q < 0 || q >= n || B[q] < 0) continue; if ((V[q] >= T) !== hi) white = true; else if (B[q] !== bi) f = pal.edgeF || 0.55; }
+    for (const q of [k - 1, k + 1, k - W, k + W]) { if (q < 0 || q >= n || B[q] < 0) continue; if ((V[q] >= T) !== hi) white = true; else if (B[q] !== bi && (!pal.grp || pal.grp[B[q]] !== pal.grp[bi])) f = pal.edgeF || 0.55; }   // gust half steps: edge lines only at anchors
     const a = M[k];
     if (white) { o[k * 4] = o[k * 4 + 1] = o[k * 4 + 2] = 255; o[k * 4 + 3] = Math.round(a * 235 / 255); continue; }
     o[k * 4] = col[0] * f; o[k * 4 + 1] = col[1] * f; o[k * 4 + 2] = col[2] * f; o[k * 4 + 3] = a;
