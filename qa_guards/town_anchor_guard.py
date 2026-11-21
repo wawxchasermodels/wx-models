@@ -6,6 +6,15 @@ B = sys.argv[1].rstrip("/"); models = sys.argv[2].split(",") if len(sys.argv) > 
 OUT = sys.argv[3] if len(sys.argv) > 3 else "/tmp/town_anchor_guard.json"; LOCAL = os.environ.get("OVERRIDE_SITE")
 JS = open(os.path.join(os.path.dirname(__file__), "town_anchor_check.js")).read()
 OPTS = {"dy": 3, "gapLo": -10, "gapHi": 22, "dotPx": 18, "dotDy": 18, "skip": ["coast"]}
+STUDIO_CASES = "ifs:pnwt:gust6,gfs:pnwt:gust6,ifs:wa:gust6,ifs:wawide:gust6,ifs:wc:gust6,ifs:lm:gust6,hrrr:pnwhr:t2m,nbm:pnwt:gust6"
+STUDIO_JS = """() => { const K = window.__studioTownKept || {}, src = window.__studioTownSrc || {}, out = {};
+  const slots = new Set(((window.__townFit && window.__townFit.towns) || []).map(t => t.name)), nums = new Set((src.nums || []).map(n => n.name));
+  const italic = new Set((src.items || []).filter(i => i.k === "t" && i.style === "italic").map(i => i.t));
+  for (const k of Object.keys(K)) { const r = K[k]; if (!r) continue; const ns = r.names || [], probs = [];
+    for (const x of ns) { if (x.dx || x.dy) probs.push(`${x.t}: name nudged ${x.dx},${x.dy} px off its dot`);
+      if (!nums.has(x.t) && slots.has(x.t) && !italic.has(x.t)) probs.push(`${x.t}: name drawn without its number`); }
+    out[k] = { kept: ns.length, nums: nums.size, probs }; }
+  return out; }"""
 async def route(r, req=None):
     p = urlparse(r.request.url).path.lstrip("/")
     if LOCAL and p and not p.startswith("d/") and os.path.isfile(os.path.join(LOCAL, p)) and (p.endswith(".js") or p.startswith("slayers/")):
@@ -34,6 +43,24 @@ async def main():
                 print(f"{m:7s} {r.get('vid'):7s} {r.get('path')} file={(r.get('file') or '').split('/')[-1]} nums={r.get('nNums')} drawn={r.get('drawnNums')} PROBS={len(pr)} REPAIRED={len(rp)} {r.get('err','')}")
                 for x in pr[:30]: print("        x", x)
                 for x in rp[:30]: print("        repaired:", x)
+        # Studio frames (v + h): names are painted with collision dropping on top of the map layout. A name must stay on its own
+        # dot (no nudge), and a name with a number slot must not be drawn without its number (or the number without its name).
+        st = {}
+        for c in (os.environ.get("STUDIO_CASES") or STUDIO_CASES).split(","):
+            m, v, prod = c.split(":")
+            if models and m not in models: continue
+            run = await pg.evaluate("(m)=>S.man.runs[m]&&S.man.runs[m].length?m+'/'+S.man.runs[m][S.man.runs[m].length-1]:null", m)
+            if not run: continue
+            await pg.goto(f"{B}/studio.html?run={run}&prod={prod}&view={v}", wait_until="load", timeout=90000)
+            try: await pg.wait_for_function("() => window.__studio && window.__studioTownKept && Object.keys(window.__studioTownKept).length", timeout=120000)
+            except Exception: st[c] = "nodraw"; nfail += 1; print("studio", c, "NODRAW"); continue
+            await pg.wait_for_timeout(6000)
+            r = await pg.evaluate(STUDIO_JS); st[c] = r
+            for k, x in r.items():
+                if x["probs"]: nfail += 1
+                print(f"studio {c:22s} {k} kept={x['kept']} nums={x['nums']} PROBS={len(x['probs'])}")
+                for y in x["probs"][:30]: print("        x", y)
+        res["_studio"] = st
         json.dump({"res": res, "pageerrors": errs}, open(OUT, "w"), indent=1)
         print("pageerrors", errs[:5]); print("RESULT", "FAIL" if nfail or errs else "PASS", nfail)
         await br.close()
