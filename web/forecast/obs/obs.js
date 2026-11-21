@@ -65,6 +65,29 @@ const Obs = (() => {
     const f = (lon, lat) => { const rho = R * F / Math.pow(t(lat * D), n), a = n * (lon * D - L0); return [rho * Math.sin(a), -(rho0 - rho * Math.cos(a))]; };  // y grows down
     return { f, n, L0, key: [lon0, p1, p2, lat0].join(",") };
   }
+  // 11-21 (Benjamin "satellite observations in studio is still not perfectly lined up with the model maps"): Studio's "Same as map"
+  // view draws this map in the model view's own projection (cartopy / PROJ WGS84 Lambert conformal or Mercator, the exact frames the
+  // model PNGs were drawn in), so coastlines, borders and the GOES-West imagery land on the same output pixels as the model map.
+  // spec ["E", lon0, p1, p2, lat0] = WGS84 Lambert conformal conic; ["M", lon0] = WGS84 Mercator. Projected km, y grows down.
+  // P.c carries the constants obsimg.js's WebGL pass needs for the inverse (t: 1 = Lambert, 2 = Mercator).
+  const WGS_A = 6378.137, WGS_E = 0.0818191908426215;
+  function makeProjE(spec) {
+    const [ty, lon0, p1, p2, lat0] = spec, e = WGS_E, a = WGS_A, L0 = lon0 * D, key = spec.join(",");
+    const wrap = (lon) => { const d = lon * D - L0; return d - 2 * Math.PI * Math.round(d / (2 * Math.PI)); };
+    const tf = (p) => { const s = Math.sin(p); return Math.tan(Math.PI / 4 - p / 2) / Math.pow((1 - e * s) / (1 + e * s), e / 2); };
+    if (ty === "M") {
+      const f = (lon, lat) => { const p = Math.max(-85, Math.min(85, lat)) * D; return [a * wrap(lon), a * Math.log(tf(p))]; };   // y down = -northing = a ln t
+      return { f, n: 1, L0, key, c: { t: 2, n: 1, F: 1, rho0: 0, L0 } };
+    }
+    const mf = (p) => { const s = Math.sin(p); return Math.cos(p) / Math.sqrt(1 - e * e * s * s); };
+    const P1 = p1 * D, P2 = p2 * D;
+    const n = Math.abs(p1 - p2) < 1e-9 ? Math.sin(P1) : (Math.log(mf(P1)) - Math.log(mf(P2))) / (Math.log(tf(P1)) - Math.log(tf(P2)));
+    const F = mf(P1) / (n * Math.pow(tf(P1), n)), rho0 = a * F * Math.pow(tf(lat0 * D), n);
+    const f = (lon, lat) => { const th = n * wrap(lon), rho = a * F * Math.pow(tf(lat * D), n); return [rho * Math.sin(th), -(rho0 - rho * Math.cos(th))]; };
+    return { f, n, L0, key, c: { t: 1, n, F, rho0, L0 } };
+  }
+  let CUSTOM = null;   // Studio "Same as map": { id: "map", label, proj: spec, cx, cy (projected km), span (km across the shorter side) }
+  const findView = (id) => (CUSTOM && id === CUSTOM.id ? CUSTOM : VIEWS.find((x) => x.id === id));
   const S = { base: null, P: null, pathCache: {}, st: [], placed: [], cities: [], regionsShown: [], view: "pnw", cx: 0, cy: 0, k: 1, w: 0, h: 0, dpr: 1,
     loaded: 0, loading: null, timer: 0, counts: null, inited: false, shown: false, raf: 0,
     raw: [], on: new Set(["plot"]), dayCA: new Map(), dayCAfeat: new Map(), dayCAloaded: 0, dayCAloading: null, dayCAstate: "", iso: null, hooks: { under: [], credit: [], mount: [] } };
@@ -77,7 +100,7 @@ const Obs = (() => {
     S.base = await r.json();
   }
   function setProj(spec) {
-    const P = makeProj(...spec);
+    const P = typeof spec[0] === "string" ? makeProjE(spec) : makeProj(...spec);
     if (S.P && S.P.key === P.key) return;
     S.P = P;
     for (const s of S.st) [s.x, s.y] = P.f(s.lon, s.lat);
@@ -326,7 +349,7 @@ const Obs = (() => {
 
   /* ---- view ---- */
   const FULL_VIEW_ID = "full";   // t2901u: widest framing (full northeast Pacific satellite view)
-  function setView(id) { const v = VIEWS.find((x) => x.id === id) || VIEWS[0]; S.view = v.id; S.pending = v; if (S.w) applyView(); if (S.inited) renderViews(); }
+  function setView(id) { const v = findView(id) || VIEWS[0]; S.view = v.id; S.pending = v; if (S.w) applyView(); if (S.inited) renderViews(); }
   function persistView() {
     try {
       const o = JSON.parse(sessionStorage.getItem("oiState") || "{}");
@@ -337,8 +360,9 @@ const Obs = (() => {
   function goFullView() { setView(FULL_VIEW_ID); hideTip(); if (S.inited) { draw(); renderViews(); writeHashSafe(); } }
   function resetView() { goFullView(); }
   function applyView() {
-    const v = S.pending || VIEWS.find((x) => x.id === S.view) || VIEWS[0]; S.pending = null;
+    const v = S.pending || findView(S.view) || VIEWS[0]; S.pending = null;
     setProj(v.proj);
+    if (v === CUSTOM) { S.cx = v.cx; S.cy = v.cy; S.k = Math.min(S.w, S.h) / v.span; return; }   // 11-21: Studio "Same as map" camera
     [S.cx, S.cy] = S.P.f(v.lon, v.lat);
     // span = km across the shorter screen side. A square canvas (Studio's 1600x1600 stage) is later
     // cover-cropped to 16:9, which would otherwise keep only 9/16 of the designed latitude; for
@@ -921,6 +945,8 @@ const Obs = (() => {
   }
   // 11-03 hooks for add-on layers: hook("under", fn(g, state)) draws in map km space; hook("credit", fn() -> text) adds to the
   // downloaded image's credit strip; hook("mount", fn(rootEl)) runs once the markup exists (at once if already mounted)
+  // 11-21: Studio "Same as map" (v = null clears it; the next region / Full view click leaves it as before)
+  function setCustomView(v) { CUSTOM = v ? Object.assign({ id: "map", label: "Same as map" }, v) : null; if (CUSTOM) setView(CUSTOM.id); else if (S.view === "map") setView("pnw"); }
   function hook(kind, fn) { S.hooks[kind].push(fn); if (kind === "mount" && S.inited && S.root) fn(S.root); }
-  return { mount, show, hide, setView, resetView, viewId, load, setLayers, layers, hook, redraw: req, drawNow: draw, _state: S, _testBarb };
+  return { mount, show, hide, setView, resetView, viewId, load, setLayers, layers, hook, redraw: req, drawNow: draw, setCustomView, setProj, _state: S, _testBarb, _makeProjE: makeProjE };
 })();

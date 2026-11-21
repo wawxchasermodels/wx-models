@@ -140,7 +140,10 @@ function webBase(k) { const f = F[k]; return { cx: f.W / 2, cy: f.H / 2, k0: 1 }
 function base(k) {   // camera at dx = dy = 0, zoom 1: centre (figure px) and scale (output px per figure px)
   if (WEBM()) return webBase(k);
   if (MG.on && MG.img) return mgBase(k);
-  const f = F[k], V = last.cur.V, [px, py, pw, ph] = V.panel, t = V.studioWide ? stateRect(V, last.cur.run.split("/")[0]) : null;
+  return mapBase(k, last.cur.V, last.cur.run);
+}
+function mapBase(k, V, run) {   // 11-21: Map mode's camera for any view V (also used by Observations "Same as map")
+  const f = F[k], [px, py, pw, ph] = V.panel, t = V.studioWide ? stateRect(V, (run || "").split("/")[0]) : null;
   if (!t) return { cx: px + pw / 2, cy: py + ph / 2, k0: Math.max(f.W / pw, f.H / ph) };   // normal views: the map panel covers the frame
   // 11-04 Coast view (t2289u): its own camera box per frame shape (studio_views.py COAST_H / COAST_V) covers the frame: ocean in the left
   // two thirds, Washington's coast ~2/3 across
@@ -186,6 +189,62 @@ function withObsCam(fr, fn) {
   try { if (Obs.drawNow) Obs.drawNow(); else Obs.redraw(); return fn(); }
   finally { applyObsCam(prev); }
 }
+// 11-21 (Benjamin 9:22 AM "satellite observations in studio is still not perfectly lined up with the model maps"): Observations
+// "Same as map" (default on): the obs map / GOES-West imagery is drawn in the selected model view's own projection (OBS_VIEW_GEO, fitted
+// to the published look-up tables: every view below matches its LUT to < 0.01 px) and each frame gets the camera that puts every
+// lat/lon on the same output pixel as Map mode's frame for that view (including that frame's saved Map drag / zoom). Region and Full
+// view buttons work as before (they turn it off; "Same as map" turns it back on). Keyed by the view's LUT id; the panel must match.
+const OBS_VIEW_GEO = {"puget":{"p":["E",-122.45,45,49,47.3],"e":[-91.2933,91.2933,-38.1878,106.2555],"pn":[40.9251,231.5,1518.1497,1201.0]},"wa":{"p":["E",-120.5,45,49,47.3],"e":[-352.7013,305.7164,-214.5948,226.1737],"pn":[218.9138,224.75,1162.1724,778.0]},"wwa":{"p":["E",-122.6,45,49,47.3],"e":[-265.584,265.584,-194.2192,211.0237],"pn":[38.4,250.9542,1523.2,1162.0917]},"ewa":{"p":["E",-118.6,45,49,47.3],"e":[-265.8251,265.8251,-199.7696,211.0237],"pn":[38.4,243.5301,1523.2,1176.9399]},"passes":{"p":["E",-121.2,45,49,47.3],"e":[-208.249,208.249,-118.6218,197.9202],"pn":[38.4,253.1776,1523.2,1157.6448]},"newa":{"p":["E",-118.55,46.3,50.3,48.3],"e":[-120.2481,120.2481,-76.5334,79.0167],"pn":[125.9,226.25,1348.2,872.0]},"lm":{"p":["E",-122.35,47.2,51.2,49.2],"e":[-80.664,80.664,-37.2025,45.0379],"pn":[129.1112,223.25,1341.7777,684.0]},"bc":{"p":["E",-123.4,47.7,51.7,49.7],"e":[-212.8066,216.5383,-190.4856,198.4725],"pn":[137.148,231.5,1325.7041,1201.0]},"pnwt":{"p":["M",-126],"e":[-1335.8337,1391.4934,4911.1131,7230.6125],"pn":[342.6037,224.75,914.7926,778.0]},"pnw":{"p":["M",-130],"e":[-3339.5847,3005.6262,4413.3899,8588.415],"pn":[208.7971,224.75,1182.4058,778.0]},"wc":{"p":["M",-134],"e":[-2003.7507,2003.7507,3714.5723,6379.0563],"pn":[214.9268,224.75,1170.1464,778.0]},"nal4":{"p":["E",-121,35,60,48],"e":[-6870.639,2505.9116,-3462.586,3517.735],"pn":[182.7612,227.0,1234.4776,919.0]},"wawide":{"p":["E",-120.6,45,49,47.3],"e":[-666.6662,616.1861,-672.0575,728.5588],"pn":[31.2,253.3951,1237.6,1351.2098]},"coast":{"p":["E",-126,44,49,46.3],"e":[-931.955,847.7081,-580.0657,797.7186],"pn":[76.1162,227.75,1247.7676,966.0]},"coast_t":{"p":["E",-126,44,49,46.3],"e":[-648.4207,849.9998,-300.3769,904.2068],"pn":[99.1807,227.75,1201.6386,966.0]},"coast_s":{"p":["E",-126,44,49,46.3],"e":[-648.4207,849.9998,-300.3769,904.2068],"pn":[99.1807,227.75,1201.6386,966.0]},"pnwhr":{"p":["E",-121.4732152357,42,49,46.523381295],"e":[-566.2514,748.7766,-519.7848,469.4186],"pn":[239.1342,225.8,1121.7316,843.8]}};
+const OBS_MATCH_KEY = "studio:obsmatch";
+const obsMatchOn = () => { try { return localStorage.getItem(OBS_MATCH_KEY) !== "0"; } catch (e) { return true; } };
+function obsViewGeo(V) {
+  const id = V && V.lut && (String(V.lut).match(/lut_[a-z0-9]+_([a-z0-9_]+)\.bin$/) || [])[1], g = id && OBS_VIEW_GEO[id];
+  if (!g || !V.panel || g.pn.some((x, i) => Math.abs(x - V.panel[i]) > 0.01)) return null;
+  return g;
+}
+function obsMatchTarget() {   // the Studio model view the Observations frames line up with (null: unknown geography -> regions only)
+  const cur = last && last.cur; if (!cur || !cur.V || typeof Obs === "undefined") return null;
+  const g = obsViewGeo(cur.V); return g ? { V: cur.V, run: cur.run, g, vid: S.view, label: cur.V.label || S.view } : null;
+}
+function mapFrOf(k, vid) { try { return Object.assign({ dx: 0, dy: 0, zoom: 1 }, JSON.parse(localStorage.getItem(`studio:${k}:${vid}`) || "{}")); } catch (e) { return { dx: 0, dy: 0, zoom: 1 }; } }
+function obsMatchCam(k, M) {   // this frame's obs camera (css px per km, centre in projected km, y down) = Map's frame for M's view
+  const f = F[k], frM = mapFrOf(k, M.vid), r = mapCrop(k, frM, M.V, mapBase(k, M.V, M.run), 1);
+  const [px, py, pw, ph] = M.V.panel, [x0, x1, y0, y1] = M.g.e;
+  const X = x0 + (r.cx - px) / pw * (x1 - x0), Y = y1 - (r.cy - py) / ph * (y1 - y0);   // frame centre, projected km (north up)
+  const S_ = Obs._state, img = document.getElementById("obs-canvas"); if (!S_ || !S_.w || !img || !img.width) return null;
+  const oc = Math.max(f.W / img.width, f.H / img.height) * (img.width / S_.w);   // output px per obs css px (cover crop, zoom 1)
+  return { k: r.kk * pw / (x1 - x0) / oc, cx: X, cy: -Y, sig: `map:${M.vid}:${M.g.p.join(",")}:${frM.dx},${frM.dy},${frM.zoom}:${img.width}x${img.height}:${S_.w}` };
+}
+function obsMatchSync() {   // shared obs view = "Same as map" (projection + the 16:9 camera); adds the button once
+  if (typeof Obs === "undefined" || !Obs.setCustomView) return null;
+  const box = document.getElementById("oviews"), M = obsMatchTarget();
+  let b = box && box.querySelector('button[data-v="map"]');
+  if (box && !b) { b = document.createElement("button"); b.type = "button"; b.dataset.v = "map"; b.textContent = "Same as map";
+    b.onclick = () => { try { localStorage.setItem(OBS_MATCH_KEY, "1"); } catch (e) { /* private */ } obsMatchSync(); if (typeof renderAll === "function") renderAll(); };
+    box.insertBefore(b, box.firstChild); }
+  if (b) { b.hidden = !M; b.title = M ? `Line the satellite / observations up exactly with the model map (${M.label})` : ""; }
+  if (!M || !obsMatchOn()) { if (Obs._state.view === "map") Obs.setCustomView(null); return null; }
+  const S_ = Obs._state, cam = obsMatchCam("h", M); if (!cam) return null;
+  const key = M.g.p.join(",");
+  if (S_.view !== "map" || !S_.P || S_.P.key !== key || Math.abs(S_.cx - cam.cx) > 1e-6 || Math.abs(S_.k - cam.k) > 1e-9 * cam.k) {
+    Obs.setCustomView({ label: "Same as map", proj: M.g.p, cx: cam.cx, cy: cam.cy, span: Math.min(S_.w, S_.h) / cam.k }); if (Obs.redraw) Obs.redraw(); }
+  return M;
+}
+function obsMatchFr(k, fr, save) {   // put (or refresh) this frame's "Same as map" camera; drops stale ones when it is off
+  const stale = fr && String(fr.oview || "").startsWith("map:");
+  const M = OBSM() && obsMatchOn() ? obsMatchTarget() : null, cam = M && obsMatchCam(k, M);
+  if (!cam) { if (stale) { for (const q of ["ok", "ocx", "ocy", "oview", "oref", "osub"]) delete fr[q]; fr.dx = fr.dy = 0; fr.zoom = 1; if (save) setFr(k, fr); } return fr; }
+  if (fr.ok != null && !(stale && fr.oview !== cam.sig)) return fr;   // own camera (dragged past the edge / zoomed out) or already current
+  if (fr.ok != null || stale) { fr.dx = fr.dy = 0; fr.zoom = 1; }
+  Object.assign(fr, { ok: cam.k, ocx: cam.cx, ocy: cam.cy, oview: cam.sig, oref: cam.k, osub: 1 });
+  if (save) setFr(k, fr);
+  return fr;
+}
+window.__obsMatchQA = () => {   // QA: what "Same as map" lines up with, and each frame's obs camera
+  const M = obsMatchTarget(), S_ = typeof Obs !== "undefined" && Obs._state;
+  return { on: obsMatchOn(), view: S.view, lut: last && last.cur && last.cur.V && last.cur.V.lut, target: M && { vid: M.vid, geo: M.g, h: obsMatchCam("h", M), v: obsMatchCam("v", M) },
+    obs: S_ && { view: S_.view, key: S_.P && S_.P.key, k: S_.k, cx: S_.cx, cy: S_.cy, w: S_.w, h: S_.h, dpr: S_.dpr }, fr: { h: getFr("h"), v: getFr("v") } };
+};
 function obsZoom(k, fr, z) {   // z = wanted total zoom (frame zoom x this frame's obs map zoom-out)
   z = Math.min(2.5, Math.max(0.01, +z || 1));
   if (typeof Obs === "undefined" || !MG.img) { fr.zoom = Math.max(OBS_ZMIN, z); return fr; }
@@ -239,7 +298,11 @@ function crop(k, fr) {   // source rect (map bitmap px) for frame k: base camera
     const cx = cl(B.cx - (fr.dx || 0) / kk, -F[k].W / kk / 2 + 40 / kk, iw + F[k].W / kk / 2 - 40 / kk), cy = cl(B.cy - (fr.dy || 0) / kk, -F[k].H / kk / 2 + 40 / kk, ih + F[k].H / kk / 2 - 40 / kk);
     return { kk, cx, cy, bx: B.cx, by: B.cy, sx: 0, sy: 0, sw: F[k].W / kk, sh: F[k].H / kk, px: 0, py: 0, pw: iw, ph: ih, rs: 1 };
   }
-  const f = F[k], { cv, cur } = last, rs = cv._rs || 1, [px, py, pw, ph] = cur.V.panel, B = base(k);
+  const { cv, cur } = last;
+  return mapCrop(k, fr, cur.V, base(k), cv._rs || 1);
+}
+function mapCrop(k, fr, V, B, rs) {   // 11-21: Map mode's source rect for view V and camera B (also used by Observations "Same as map")
+  const f = F[k], [px, py, pw, ph] = V.panel;
   const kk = B.k0 * Math.max(1, fr.zoom || 1), sw = f.W / kk, sh = f.H / kk;
   const cl = (v, a, b) => Math.min(Math.max(a, b), Math.max(Math.min(a, b), v));
   const cx = cl(B.cx - (fr.dx || 0) / kk, px + sw / 2, px + pw - sw / 2), cy = cl(B.cy - (fr.dy || 0) / kk, py + sh / 2, py + ph - sh / 2);
@@ -571,7 +634,7 @@ function obsInfo() {
   return { on: [...on, ...imPills], t, title, when, view: S_.view, img: IM };
 }
 function renderObs(k, frO) {
-  const f = F[k], c0 = f.cv.getContext("2d"), fr = frO || getFr(k); if (!frO) { f.zoom.min = "5"; f.zoom.max = "250"; f.zoom.value = obsZv(fr); }
+  const f = F[k], c0 = f.cv.getContext("2d"), fr = obsMatchFr(k, frO || getFr(k), !frO); if (!frO) { f.zoom.min = "5"; f.zoom.max = "250"; f.zoom.value = obsZv(fr); }
   frameTx(c0, f); c0.clearRect(0, 0, f.W, f.H); c0.fillStyle = BG === "transparent" ? "#111316" : BG; c0.fillRect(0, 0, f.W, f.H);
   const I = obsInfo();
   if (fr && fr.ok != null) withObsCam(fr, () => {});   // paint this frame's own obs camera into the shared bitmap, then restore state
@@ -2492,6 +2555,7 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
   // region / layer chips and Refresh; its map canvas is drawn off-screen at a fixed 1600 x 1600 CSS px and both frames crop it
   let ob_ = null, obsLoad = null, osig = "";
   const ograb = () => { const S_ = typeof Obs !== "undefined" && Obs._state, cv_ = document.getElementById("obs-canvas"); if (!S_ || !cv_ || !cv_.width) return;
+    if (S_.w && S_.P) obsMatchSync();   // 11-21: keep "Same as map" (projection + camera) after a session restore / view change
     const sig = [S_.loaded, S_.view, S_.cx, S_.cy, S_.k, [...S_.on].join(), cv_.width, cv_.height, S_.dayCAloaded, S_.st.length, S_.raf ? 1 : 0, S_.imgSig || ""].join("|");
     if (sig !== osig || MG.img !== cv_) { osig = sig; MG.img = S_.loaded ? cv_ : null; MG.msg = S_.loaded ? "" : "Loading observations\u2026"; if (!REC.on && !PV.on) renderAll(); } };
   let pp_ = null; const pfLoad = async () => {   // Pass Forecaster: model picker in the panel, table rebuilt from viewer.js passTable
@@ -2613,14 +2677,15 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
       if (!ob_) { ob_ = document.createElement("div"); ob_.id = "obsp"; ob_.innerHTML = `<div id="obs-root"></div>`; pnl.appendChild(ob_); }
       obsLoad = obsLoad || new Promise((ok, bad) => {
         const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "obs/obs.css"; document.head.appendChild(l);
-        const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20261112wa2"; sc.onerror = bad; document.body.appendChild(sc);
+        const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20261121sat2"; sc.onerror = bad; document.body.appendChild(sc);
         // 11-03: radar + GOES-West layers (obs/obsimg.js, off by default); the obs map still opens if it fails to load
-        sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261117sync5"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); }; });
+        sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261121sat2"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); }; });
       MG.msg = "Loading observations\u2026"; osig = "";
-      obsLoad.then(() => { if (OBSM()) { Obs.show(); fitFrames(); } }, () => { obsLoad = null; MG.msg = "Observations could not load."; renderAll(); });
+      obsLoad.then(() => { if (OBSM()) { Obs.show(); obsMatchSync(); fitFrames(); setTimeout(() => { if (OBSM()) { obsMatchSync(); renderAll(); } }, 250); } }, () => { obsLoad = null; MG.msg = "Observations could not load."; renderAll(); });
       poll = setInterval(ograb, 400);
       // t2894u: picking a region (or Full view) re-frames both frames on it (each frame's own pan / zoom back to the default)
       if (!window.__obsViewReset) { window.__obsViewReset = 1; document.addEventListener("click", (e) => { if (!OBSM() || !e.target.closest("#oviews button")) return;
+        if (e.target.closest("#oviews button").dataset.v !== "map") try { localStorage.setItem(OBS_MATCH_KEY, "0"); } catch (e_) { /* private */ }   // 11-21: a region / Full view turns "Same as map" off
         for (const k of ["v", "h"]) { setFr(k, { dx: 0, dy: 0, zoom: 1 }); if (F[k].zoom) F[k].zoom.value = "100"; } renderAll(); }); }
       renderAll(); fitFrames(); return;
     }

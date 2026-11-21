@@ -180,6 +180,8 @@ body.wafcmode #bar>:not(#smodel){display:none!important}body.wafcmode #scrub,bod
 body.passmode #bar>:not(#smodel){display:none!important}body.passmode #scrub,body.passmode #pinhint,body.passmode #dock,body.passmode .shd button[data-a="mp4"],body.passmode .shd button[data-a="obs"],body.passmode .shd input,body.passmode .shint{display:none!important}
 #obsp .obs-root{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;min-height:0;height:auto;background:none;position:static}
 #obsp #ostage{position:fixed!important;left:-20000px!important;top:0!important;width:1600px!important;height:1600px!important;flex:none!important;visibility:visible}
+#obsp #ostage canvas{display:block;width:100%!important;height:100%!important}   /* 11-21: the stage's 1600 px square never depends on obs.css arriving first (a 300x150 canvas zoomed / blurred the frames) */
+@media (min-width:821px) and (max-width:1400px){#obsp #oviews button{padding-left:8px;padding-right:8px}}   /* 11-21: room for "Same as map" on the region row */
 #obsp .obs-zoom,#obsp #dl-obs,#obsp .obs-hint,#obsp #obs-tip,#obsp .obs-credit{display:none!important}
 
 /* 11-05: Studio > Active Alerts (WA preview) */
@@ -315,7 +317,7 @@ body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}bo
 </script>
 <script src="viewer.js?v=20261121town2"></script>
 <script src="stormfind.js?v=20261109crop"></script>
-<script src="studio.js?v=20261121town2"></script>
+<script src="studio.js?v=20261121sat2"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>

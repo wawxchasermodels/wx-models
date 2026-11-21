@@ -443,11 +443,18 @@ const ObsImg = (() => {
 
   /* ---- WebGL reprojection (lat/lon image -> obs map Lambert conformal at the current zoom / pan) ---- */
   const VS = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
-  const FS = `precision highp float;uniform sampler2D tex;uniform vec2 sz;uniform float dpr,k,cx,cy,n,F,rho0,L0,alpha,geo,lim;uniform vec4 box,gg;uniform vec3 cut;
-    const float R=6371.,D=0.017453292519943295;
+  const FS = `precision highp float;uniform sampler2D tex;uniform vec2 sz;uniform float dpr,k,cx,cy,n,F,rho0,L0,alpha,geo,lim,pt;uniform vec4 box,gg;uniform vec3 cut;
+    const float R=6371.,D=0.017453292519943295,A=6378.137,E=0.0818191908426215,H=1.5707963267948966;
     void main(){vec2 css=vec2(gl_FragCoord.x,sz.y-gl_FragCoord.y)/dpr;vec2 vp=sz/dpr;
-      float x=(css.x-vp.x*.5)/k+cx, y=(css.y-vp.y*.5)/k+cy, yr=rho0+y, s=sign(n);
-      float rho=s*sqrt(x*x+yr*yr), th=atan(s*x,s*yr), lon=(L0+th/n)/D, lat=(2.*atan(pow(R*F/rho,1./n))-1.5707963267948966)/D;
+      float x=(css.x-vp.x*.5)/k+cx, y=(css.y-vp.y*.5)/k+cy, yr=rho0+y, s=sign(n), lon, lat;
+      if(pt<.5){float rho=s*sqrt(x*x+yr*yr), th=atan(s*x,s*yr); lon=(L0+th/n)/D; lat=(2.*atan(pow(R*F/rho,1./n))-H)/D;}
+      else{   // 11-21 Studio "Same as map": WGS84 Lambert conformal (pt 1) / Mercator (pt 2), Snyder's inverse (same as PROJ / cartopy)
+        float tt, lam;
+        if(pt<1.5){float rho=s*sqrt(x*x+yr*yr), th=atan(s*x,s*yr); tt=pow(rho/(A*F),1./n); lam=L0+th/n;}
+        else{tt=exp(y/A); lam=L0+x/A;}
+        float ph=H-2.*atan(tt);
+        for(int i=0;i<6;i++){float es=E*sin(ph); ph=H-2.*atan(tt*pow((1.-es)/(1.+es),E*.5));}
+        lon=mod(lam/D+540.,360.)-180.; lat=ph/D;}
       vec2 uv=vec2((lon-box.x)/(box.z-box.x),(box.w-lat)/(box.w-box.y));
       if(geo>.5){   // GOES-18 ABI fixed grid (GOES-R PUG navigation; GRS80, sub-point 137.0 W, H = 42164.16 km)
         float la=lat*D,lo=(lon+137.)*D,lc=atan(.993305616*tan(la)),cl=cos(lc),rc=6356.75231414/sqrt(1.-.00669438*cl*cl);
@@ -473,7 +480,7 @@ const ObsImg = (() => {
         for (const [a, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, v);
         return t; });   // unit 0 = satellite, unit 1 = radar, unit 2 / 3 = water vapor West US / full disk under the main frame (each keeps its last frame)
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      const U = {}; for (const u of ["tex", "sz", "dpr", "k", "cx", "cy", "n", "F", "rho0", "L0", "alpha", "box", "geo", "gg", "cut", "lim"]) U[u] = gl.getUniformLocation(pr, u);
+      const U = {}; for (const u of ["tex", "sz", "dpr", "k", "cx", "cy", "n", "F", "rho0", "L0", "alpha", "box", "geo", "gg", "cut", "lim", "pt"]) U[u] = gl.getUniformLocation(pr, u);
       ST.gl = { cv, gl, U, tex, cur: [null, null, null, null] };
     } catch (e) { ST.glFail = "Radar / satellite could not start (" + (e.message || e) + ")"; return null; }
     return ST.gl;
@@ -481,11 +488,19 @@ const ObsImg = (() => {
   let PJ = null;   // projection constants for the obs map's current Lambert (same formulas as obs.js makeProj)
   function projOf(S) {
     const key = S.P && S.P.key; if (!key) return null; if (PJ && PJ.key === key) return PJ;
+    if (S.P.c) return (PJ = Object.assign({ key }, S.P.c));   // 11-21: WGS84 Lambert / Mercator from obs.js makeProjE (Studio "Same as map")
     const [lon0, p1, p2, lat0] = key.split(",").map(Number), D = Math.PI / 180, R = 6371, t = (p) => Math.tan(Math.PI / 4 + p / 2);
     const P1 = p1 * D, P2 = p2 * D, n = Math.log(Math.cos(P1) / Math.cos(P2)) / Math.log(t(P2) / t(P1)), F = Math.cos(P1) * Math.pow(t(P1), n) / n;
     return (PJ = { key, n, F, rho0: R * F / Math.pow(t(lat0 * D), n), L0: lon0 * D });
   }
-  function inv(x, y) { const S = ST.obs, J = S && projOf(S); if (!J) return null; const yr = J.rho0 + y, s = Math.sign(J.n), rho = s * Math.hypot(x, yr), th = Math.atan2(s * x, s * yr);
+  function inv(x, y) { const S = ST.obs, J = S && projOf(S); if (!J) return null;
+    if (J.t) {   // 11-21: WGS84 Lambert (t 1) / Mercator (t 2) inverse, same as the shader
+      const e = 0.0818191908426215, A = 6378.137; let tt, lam;
+      if (J.t === 1) { const yr = J.rho0 + y, s = Math.sign(J.n), rho = s * Math.hypot(x, yr), th = Math.atan2(s * x, s * yr); tt = Math.pow(rho / (A * J.F), 1 / J.n); lam = J.L0 + th / J.n; }
+      else { tt = Math.exp(y / A); lam = J.L0 + x / A; }
+      let ph = Math.PI / 2 - 2 * Math.atan(tt); for (let i = 0; i < 8; i++) { const es = e * Math.sin(ph); ph = Math.PI / 2 - 2 * Math.atan(tt * Math.pow((1 - es) / (1 + es), e / 2)); }
+      return [((lam * 180 / Math.PI + 540) % 360) - 180, ph * 180 / Math.PI]; }
+    const yr = J.rho0 + y, s = Math.sign(J.n), rho = s * Math.hypot(x, yr), th = Math.atan2(s * x, s * yr);
     return [(J.L0 + th / J.n) * 180 / Math.PI, (2 * Math.atan(Math.pow(6371 * J.F / rho, 1 / J.n)) - Math.PI / 2) * 180 / Math.PI]; }
   // the newest loaded frame at or before loop index i (so a frame still loading never blanks the layer)
   function frameImg(id, i) {
@@ -519,7 +534,7 @@ const ObsImg = (() => {
     if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
     gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(U.sz, W, H); gl.uniform1f(U.dpr, S.dpr); gl.uniform1f(U.k, S.k); gl.uniform1f(U.cx, S.cx); gl.uniform1f(U.cy, S.cy);
-    gl.uniform1f(U.n, J.n); gl.uniform1f(U.F, J.F); gl.uniform1f(U.rho0, J.rho0); gl.uniform1f(U.L0, J.L0);     let drew = 0; ST.shown = {};
+    gl.uniform1f(U.n, J.n); gl.uniform1f(U.F, J.F); gl.uniform1f(U.rho0, J.rho0); gl.uniform1f(U.L0, J.L0); gl.uniform1f(U.pt, J.t || 0);     let drew = 0; ST.shown = {};
     const draw1 = (u, im, setBox) => { try { const src = gpuSrc(im), token = (src && src._im) || src; gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, G.tex[u]); gl.uniform1i(U.tex, u);
       if (G.cur[u] !== token) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         // 11-17: every loop step now swaps all three sector textures; same-size frames reuse the texture's storage (texSubImage2D)
