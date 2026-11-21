@@ -2296,6 +2296,8 @@ function fitFrames() {
     // the satellite loop's time / loading text sits at the right end of the status line (it made the radar / satellite row wrap at 1280)
     const ot = pnl.querySelector("#oi-t"), otw = ot && getComputedStyle(ot).display !== "none" ? Math.max(ot.getBoundingClientRect().width, 300) : 0;
     bd.style.setProperty("--our", Math.max(0, Math.round(document.documentElement.clientWidth - (fx + wh))) + "px");
+    // never over the status line: a long loop message (e.g. "Radar / satellite need WebGL ...") shortens with an ellipsis, full text on hover
+    if (ot) { const room = Math.max(120, Math.round(wh - (cap ? cap.getBoundingClientRect().width : 0) - 16)); bd.style.setProperty("--otw", room + "px"); ot.title = ot.textContent; }
     const cw = cap ? cap.getBoundingClientRect().width : 0, fw = foot ? foot.getBoundingClientRect().width : 0, fhh = foot ? foot.getBoundingClientRect().height : 31;
     bd.style.setProperty("--oux", fx + "px"); bd.style.setProperty("--ouw", Math.round(wh) + "px");
     if (hb + 8 + 56 <= lim) { bd.style.setProperty("--ouy", Math.round(hb + 8) + "px"); bd.classList.remove("obsunder1"); }
