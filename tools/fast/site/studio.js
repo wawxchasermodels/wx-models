@@ -233,10 +233,13 @@ function obsMatchSync() {   // shared obs view = "Same as map" (projection + the
 function obsMatchFr(k, fr, save) {   // put (or refresh) this frame's "Same as map" camera; drops stale ones when it is off
   const stale = fr && String(fr.oview || "").startsWith("map:");
   const M = OBSM() && obsMatchOn() ? obsMatchTarget() : null, cam = M && obsMatchCam(k, M);
-  if (!cam) { if (stale) { for (const q of ["ok", "ocx", "ocy", "oview", "oref", "osub"]) delete fr[q]; fr.dx = fr.dy = 0; fr.zoom = 1; if (save) setFr(k, fr); } return fr; }
-  if (fr.ok != null && !(stale && fr.oview !== cam.sig)) return fr;   // own camera (dragged past the edge / zoomed out) or already current
-  if (fr.ok != null || stale) { fr.dx = fr.dy = 0; fr.zoom = 1; }
-  Object.assign(fr, { ok: cam.k, ocx: cam.cx, ocy: cam.cy, oview: cam.sig, oref: cam.k, osub: 1 });
+  if (!cam) { if (stale || fr.om) { for (const q of ["ok", "ocx", "ocy", "oview", "oref", "osub", "om"]) delete fr[q]; fr.dx = fr.dy = 0; fr.zoom = 1; if (save) setFr(k, fr); } return fr; }
+  // 11-21 sat2: a frame saved before "Same as map" (no fr.om: an old region camera, or an old obs drag / zoom) starts again from the
+  // Map frame, so a browser with saved Studio state lines up too (those old cameras were in the region's own projection)
+  const legacy = !fr.om;
+  if (!legacy && fr.ok != null && !(stale && fr.oview !== cam.sig)) return fr;   // own camera (dragged past the edge / zoomed out) or already current
+  if (legacy || fr.ok != null || stale) { fr.dx = fr.dy = 0; fr.zoom = 1; }
+  Object.assign(fr, { ok: cam.k, ocx: cam.cx, ocy: cam.cy, oview: cam.sig, oref: cam.k, osub: 1, om: 1 });
   if (save) setFr(k, fr);
   return fr;
 }
@@ -2677,9 +2680,9 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
       if (!ob_) { ob_ = document.createElement("div"); ob_.id = "obsp"; ob_.innerHTML = `<div id="obs-root"></div>`; pnl.appendChild(ob_); }
       obsLoad = obsLoad || new Promise((ok, bad) => {
         const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "obs/obs.css"; document.head.appendChild(l);
-        const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20261121sat2"; sc.onerror = bad; document.body.appendChild(sc);
+        const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20261121sat3"; sc.onerror = bad; document.body.appendChild(sc);
         // 11-03: radar + GOES-West layers (obs/obsimg.js, off by default); the obs map still opens if it fails to load
-        sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261121sat2"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); }; });
+        sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261121sat3"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); }; });
       MG.msg = "Loading observations\u2026"; osig = "";
       obsLoad.then(() => { if (OBSM()) { Obs.show(); obsMatchSync(); fitFrames(); setTimeout(() => { if (OBSM()) { obsMatchSync(); renderAll(); } }, 250); } }, () => { obsLoad = null; MG.msg = "Observations could not load."; renderAll(); });
       poll = setInterval(ograb, 400);
