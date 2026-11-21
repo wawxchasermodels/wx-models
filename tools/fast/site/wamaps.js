@@ -32,19 +32,22 @@ const INK = "rgb(14,16,22)";
 const LOW_H0 = 0, LOW_H1 = 9, LOW_N = LOW_H1 - LOW_H0 + 1;   // 11-20-26 (Benjamin): low = coldest hourly NBM 2 m temp midnight..9 AM PT inclusive (10 hourly files); was 4..8 (5 files)
 // ---------------------------------------------------------------- products (Phase 2+ adds gusts / rain / snow / observed here)
 // v8 temperature palette, identical to nbm_map.py (0-110 F stepped: 4 F below 32, 2 F from 32 to 70, 5 F above; alternate bands x0.9)
+// 11-20-26 (Benjamin 6:29 PM): scale extended down to -20 F: 4 F cold steps -20..0 shading from bright pink (-20 and below) through magenta into
+// the existing 0 F purple; every colour from 0 F up is unchanged (same anchors, same alternate-band x0.9 parity counted from 32 F).
+const TEMP_PINK = [255, 90, 200];
 const TEMP = (() => {
-  const E = []; for (let v = 0; v < 32; v += 4) E.push(v); for (let v = 32; v < 70; v += 2) E.push(v); for (let v = 70; v <= 110; v += 5) E.push(v);
-  const A = [[0, [95, 20, 125]], [8, [135, 60, 195]], [16, [85, 75, 220]], [24, [40, 95, 215]], [31.9, [30, 115, 220]], [32, [220, 245, 255]], [34, [150, 225, 250]],
+  const E = [-24]; for (let v = -20; v < 32; v += 4) E.push(v); for (let v = 32; v < 70; v += 2) E.push(v); for (let v = 70; v <= 110; v += 5) E.push(v);
+  const A = [[-20, TEMP_PINK], [-10, [205, 55, 185]], [0, [95, 20, 125]], [8, [135, 60, 195]], [16, [85, 75, 220]], [24, [40, 95, 215]], [31.9, [30, 115, 220]], [32, [220, 245, 255]], [34, [150, 225, 250]],
              [36, [90, 205, 225]], [39, [55, 185, 170]], [42, [40, 165, 100]], [46, [90, 190, 60]], [50, [150, 210, 60]], [54, [200, 225, 70]], [58, [235, 235, 85]],
              [63, [250, 222, 75]], [67.9, [250, 205, 65]], [68, [250, 160, 50]], [72, [245, 130, 45]], [78, [235, 95, 40]], [85, [215, 45, 35]], [95, [170, 15, 30]], [110, [110, 0, 20]]];
   const pyr = x => { const f = Math.floor(x), r = x - f; return r > 0.5 || (r === 0.5 && f % 2) ? f + 1 : f; };   // Python round (half to even)
   const pal = t => { for (let k = 0; k < A.length - 1; k++) { const [a, ca] = A[k], [b, cb] = A[k + 1];
     if (t <= b) { const f = (t - a) / (b - a); return ca.map((c, i) => pyr(c + (cb[i] - c) * f)); } } return A[A.length - 1][1]; };
   const I32 = E.indexOf(32), cols = [];
-  for (let i = 0; i < E.length - 1; i++) cols.push(pal((E[i] + E[i + 1]) / 2).map(c => Math.min(255, Math.trunc(c * ((i - I32) % 2 === 0 ? 1 : 0.9)))));
+  for (let i = 0; i < E.length - 1; i++) cols.push(i === 0 ? TEMP_PINK.slice() : pal((E[i] + E[i + 1]) / 2).map(c => Math.min(255, Math.trunc(c * ((i - I32) % 2 === 0 ? 1 : 0.9)))));   // band 0 = -20 and below
   // band index of the ROUNDED value (floor(v + 0.5)), as a lookup over whole degrees
-  const band = v => { const r = Math.floor(v + 0.5); let i = 0; while (i < E.length - 1 && E[i + 1] <= r) i++; return Math.min(i, cols.length - 1); };
-  const labs = E.slice(0, -1).map(e => (e === 0 || e === 32 || e === 50 || e === 70 || e === 90) ? String(e) : "");
+  const band = v => { const r = Math.floor(v + 0.5); if (r <= -20) return 0; let i = 0; while (i < E.length - 1 && E[i + 1] <= r) i++; return Math.min(i, cols.length - 1); };
+  const labs = E.slice(0, -1).map(e => (e === -20 || e === 0 || e === 32 || e === 50 || e === 70 || e === 90) ? String(e) : "");
   labs[labs.length - 1] = "110";
   return { edges: E, cols, band, line32: 31.5,
            valColor: t => t <= 32 ? "rgb(150,220,255)" : t > 85 ? "rgb(255,72,60)" : "#fff", pyr,
@@ -457,12 +460,25 @@ function bottomRow(ctx, K, sub, mkL2, maxw) {
     dpx -= 2;
   }
 }
+// Temperature key drawn here (was baked into the kit's low/high overlay PNGs at 0..110 F; it now runs -20..110 F). Same look as the baked one:
+// value-proportional bands, "Temp °F" title, "32" above the bar, labels every 5 F below it (a label that would touch its neighbour is skipped).
+function drawTempKey(ctx, sc, pal, port, title) {
+  const E = pal.edges, v0 = E[0], v1 = E[E.length - 1], X = v => sc.x0 + (v - v0) / (v1 - v0) * (sc.x1 - sc.x0), tp = port ? 24 : 22;
+  for (let i = 0; i < pal.cols.length; i++) { const c_ = pal.cols[i]; ctx.fillStyle = `rgb(${c_[0]},${c_[1]},${c_[2]})`; ctx.fillRect(Math.floor(X(E[i])), sc.y0, Math.ceil(X(E[i + 1]) - X(E[i])) + 1, sc.y1 - sc.y0 + 1); }
+  pilText(ctx, "32", X(32), sc.y0 - 6, "ms", ["", tp, 800], 3, "#fff");
+  let lastR = -1e9;
+  for (let v = -20; v <= v1; v += 5) { ctx.font = `700 ${tp}px Montserrat`; const t = String(v), tw = ctx.measureText(t).width, x = X(v);
+    if (x - tw / 2 < lastR + 6) continue; lastR = x + tw / 2; pilText(ctx, t, x, sc.y1 + 6, "mt", ["", tp, 700], 3, "#fff"); }
+  if (port) pilText(ctx, title, sc.x0, sc.y0 - 10, "ls", ["", 28, 800], 4, "#fff"); else pilText(ctx, title, sc.x0 - 14, sc.y1 + 1, "rs", ["", 26, 800], 4, "#fff");
+}
 async function render(cv, c, kind, view, d) {
   const P = PRODUCTS[kind], [K, VK, F] = await Promise.all([kindKit(kind, view), viewKit(view), fieldFor(c, kind, d)]);
-  const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/" + kind + "_overlay.png"), loadImg(KIT + view + `/titles/${kind}_${d.day}.png`)]);
+  const [base, over, title, T] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${kind}_${d.day}.png`),
+    readJSON(KIT + view + "/totals.json")]);   // plain overlay + key drawn here (the -20 F key); totals.json = the key box
   const SC = 2;   // backing pixels: titles, town values and credits rasterize at 2x (Studio frames sample this 1:1)
   cv.width = K.W * SC; cv.height = K.H * SC; const ctx = cv.getContext("2d"); ctx.setTransform(SC, 0, 0, SC, 0, 0);
   ctx.drawImage(base, 0, 0); fillData(ctx, K, VK, F, P.pal); ctx.drawImage(over, 0, 0); ctx.drawImage(title, 0, 0);
+  drawTempKey(ctx, T.scale, P.pal, K.H > K.W, "Temp \u00b0F"); pilText(ctx, SRC.nbm.tag, K.W - 34, 30, "rt", ["", 32, 700], 4, "#fff");
   const vals = {}, pyr = P.pal.pyr;
   for (const L of K.labels) {
     const v = bil(F, L.fi, L.fj); if (v !== v) continue;
@@ -491,12 +507,13 @@ async function renderTotals(cv, m, c, kind, view, w) {
   const sc = T.scale, n = pal.cols.length, bw = (sc.x1 - sc.x0) / n, port = K.H > K.W, tp = port ? 24 : 22;
   // swatch i spans kx[i]..kx[i+1]: equal widths, or pal.keyW (relative widths, gust key) when the palette has them
   const kw = pal.keyW || pal.cols.map(() => 1), kt = kw.reduce((a, b) => a + b, 0), kx = [sc.x0]; kw.forEach(v => kx.push(kx[kx.length - 1] + v / kt * (sc.x1 - sc.x0)));
+  if (pal === TEMP) drawTempKey(ctx, sc, pal, port, P.key); else {
   for (let i = 0; i < n; i++) { const c_ = pal.cols[i]; ctx.fillStyle = `rgb(${c_[0]},${c_[1]},${c_[2]})`; ctx.fillRect(Math.floor(kx[i]), sc.y0, Math.ceil(kx[i + 1] - kx[i]) + 1, sc.y1 - sc.y0 + 1); }
   ctx.strokeStyle = "rgba(255,255,255,0.6)"; ctx.lineWidth = 1.5; ctx.strokeRect(sc.x0, sc.y0, sc.x1 - sc.x0, sc.y1 - sc.y0 + 1);
   let lastR = -1e9;
   for (let i = 0; i < n; i++) { const t = pal.labs[i]; if (!t) continue; ctx.font = `700 ${tp}px Montserrat`; const tw = ctx.measureText(t).width, x = i === n - 1 ? (kx[i] + kx[i + 1]) / 2 : kx[i];
     if (x - tw / 2 < lastR + 6) continue; lastR = x + tw / 2; pilText(ctx, t, x, sc.y1 + 6, "mt", ["", tp, 700], 3, "#fff"); }
-  if (port) pilText(ctx, P.key, sc.x0, sc.y0 - 10, "ls", ["", 28, 800], 4, "#fff"); else pilText(ctx, P.key, sc.x0 - 14, sc.y1 + 1, "rs", ["", 26, 800], 4, "#fff");
+  if (port) pilText(ctx, P.key, sc.x0, sc.y0 - 10, "ls", ["", 28, 800], 4, "#fff"); else pilText(ctx, P.key, sc.x0 - 14, sc.y1 + 1, "rs", ["", 26, 800], 4, "#fff"); }
   pilText(ctx, SRC[m].tag, K.W - 34, 30, "rt", ["", 32, 700], 4, "#fff");
   // town values
   const vals = {}, tv = {}, drawn = [];
