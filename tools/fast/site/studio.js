@@ -1225,7 +1225,10 @@ function paintStudioTowns(c, k, r, top, bot) {
   const toF = (figX, figY) => [(figX * rs - r.sx) * sc, (figY * rs - r.sy) * (f.H / r.sh)];
   const margin = 8, hits = (b) => b[0] < margin || b[1] < top || b[2] > f.W - margin || b[3] > bot;
   const offFrame = (b) => b[2] < 0 || b[3] < 0 || b[0] > f.W || b[1] > f.H;
-  const shifts = [[0, 0], [0, -18], [0, -36], [20, 0], [-20, 0], [0, 16], [32, -14], [-32, -14], [0, -54]];
+  // 11-21 (Benjamin, town labels "all messed up"): a nudged name left its dot and number behind (Boise / Caldwell 54 px up, Cannon Beach
+  // 36 px up, a value with no name). Names are never moved off their dot now: name + its number are placed together where the map put
+  // them, or the whole town (name, number, dot) is left out of the frame when it collides.
+  const shifts = [[0, 0]];
   c.save();
   const placed = [], overlap = (b) => placed.some((a) => b[0] < a[2] + 2 && b[2] > a[0] - 2 && b[1] < a[3] + 2 && b[3] > a[1] - 2);
   const kept = new Map();
@@ -1233,6 +1236,8 @@ function paintStudioTowns(c, k, r, top, bot) {
   const store = window.__studioTownKept || (window.__studioTownKept = {});
   const prev = (store[k] && store[k].key === srcKey) ? store[k] : null;
   const moving = !!(window.__studioCamMoving && window.__studioCamMoving[k]);
+  const nameSet = new Set(src.items.filter((t) => t.k === "t").map((t) => t.t));
+  const dotGone = (it) => it.town && nameSet.has(it.town) && !kept.has(it.town);   // dot of a town whose name was left out
 
   const paintName = (it, x0, y0, fs, dx, dy) => {
     const font = `${it.style === "italic" ? "italic " : ""}${it.w || 600} ${fs}px Montserrat`;
@@ -1274,7 +1279,7 @@ function paintStudioTowns(c, k, r, top, bot) {
       kept.set(it.t, [rec.dx, rec.dy, b]); placed.push(b);
       paintName(it, x0, y0, fs, rec.dx, rec.dy);
     }
-    for (const it of src.items) if (it.k === "m") {
+    for (const it of src.items) if (it.k === "m" && !dotGone(it)) {
       const [x, y] = toF(it.x * src.LW, it.y * src.LH);
       if (x < -24 || y < -24 || x > f.W + 24 || y > f.H + 24) continue;
       paintDot(it, x, y);
@@ -1295,17 +1300,21 @@ function paintStudioTowns(c, k, r, top, bot) {
   // Settled: keep previous names at their previous nudges when they still fit (t2557u-style
   // hysteresis), then fill newly visible gaps. A kept label is not moved if its old nudge is clear.
   const prevMap = new Map((prev && prev.names || []).map((rec) => [rec.t, rec]));
+  const numBox = (n) => {
+    const [x0, y0] = toF(n.x * src.LW, n.y * src.LH), fs = n.size * dpi / 72 * kk * typ; c.font = `800 ${fs}px Montserrat`;
+    const tw = c.measureText(n.text).width, hh = fs * 0.55; return [x0, y0 - hh, x0 + tw, y0 + hh * 0.75];
+  };
+  const numOf = new Map((src.nums || []).map((n) => [n.name, n])), reserved = new Set();
   const placeOne = (it, prefer) => {
     const [x0, y0] = toF(it.x * src.LW, it.y * src.LH), fs = it.size * dpi / 72 * kk * typ;
-    const { base } = nameBox(it, x0, y0, fs);
-    const order = prefer ? [prefer, ...shifts.filter((s) => s[0] !== prefer[0] || s[1] !== prefer[1])] : shifts;
+    const { base } = nameBox(it, x0, y0, fs), n = numOf.get(it.t), nb = n ? numBox(n) : null;
     let shift = null;
-    for (const [dx, dy] of order) {
+    for (const [dx, dy] of shifts) {
       const b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
-      if (hits(b) || overlap(b)) continue; shift = [dx, dy, b]; break;
+      if (hits(b) || overlap(b) || (nb && (hits(nb) || overlap(nb)))) continue; shift = [dx, dy, b]; break;
     }
     if (!shift) return false;
-    kept.set(it.t, shift); placed.push(shift[2]);
+    kept.set(it.t, shift); placed.push(shift[2]); if (nb) { placed.push(nb); reserved.add(it.t); }
     paintName(it, x0, y0, fs, shift[0], shift[1]);
     return true;
   };
@@ -1313,7 +1322,7 @@ function paintStudioTowns(c, k, r, top, bot) {
     const rec = prevMap.get(it.t); placeOne(it, [rec.dx, rec.dy]);
   }
   for (const it of src.items) if (it.k === "t" && !kept.has(it.t)) placeOne(it, null);
-  for (const it of src.items) if (it.k === "m") {
+  for (const it of src.items) if (it.k === "m" && !dotGone(it)) {
     const [x, y] = toF(it.x * src.LW, it.y * src.LH);
     if (x < margin || y < top || x > f.W - margin || y > bot) continue;
     paintDot(it, x, y);
@@ -1323,6 +1332,7 @@ function paintStudioTowns(c, k, r, top, bot) {
     const sh = kept.get(n.name), [x0, y0] = toF(n.x * src.LW, n.y * src.LH), dx = sh ? sh[0] : 0, dy = sh ? sh[1] : 0;
     const fs = n.size * dpi / 72 * kk * typ; c.font = `800 ${fs}px Montserrat`;
     const tw = c.measureText(n.text).width, hh = fs * 0.55, b = [x0 + dx, y0 + dy - hh, x0 + dx + tw, y0 + dy + hh * 0.75];
+    if (reserved.has(n.name)) { paintNum(n, x0, y0, dx, dy); continue; }   // box already reserved with its name
     if (hits(b) || overlap(b)) continue;
     placed.push(b); paintNum(n, x0, y0, dx, dy);
   }

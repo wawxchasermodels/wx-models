@@ -173,7 +173,7 @@ function townFitOne(items, towns, LW, LH, dpi, inData) {
 // a smaller name left a gap: a name left of its dot drifted away from it (Port Angeles / Long Beach out over the water) and every number
 // floated past its name. Keep the end of the cluster that touches the dot fixed and put the number right after the drawn name.
 function townLayout(fit, towns, LW, LH, vid) {
-  const sc = townFs(vid); if (Math.abs(sc - 1) < 1e-3) return { items: fit.items, towns };
+  const sc = townFs(vid); if (Math.abs(sc - 1) < 1e-3) return townLayoutRx(fit, { items: fit.items, towns }, LW, sc);
   const c = _tfCtx || (_tfCtx = document.createElement("canvas").getContext("2d")), dpi = (S.man && S.man.dpi) || 100;
   const W = (n, k) => { c.font = `${n.style === "italic" ? "italic " : ""}${n.w || 600} ${n.size * k * dpi / 72}px Montserrat`; return c.measureText(n.t).width; };
   const moved = new Map(), out = [];
@@ -187,8 +187,22 @@ function townLayout(fit, towns, LW, LH, vid) {
     moved.set(n, nameX / LW); out.push(Object.assign({}, t, { x: (nameX + w + gap1 * sc) / LW }));
   }
   const items = fit.items.map(i => moved.has(i) ? Object.assign({}, i, { x: moved.get(i) }) : i);
-  return { items, towns: out };
+  return townLayoutRx(fit, { items, towns: out }, LW, sc);
 }
+// Left-of-dot clusters (Spokane 7 •): the number is drawn right-aligned to where an "88" would end, so a one-digit value still touches
+// the dot side instead of leaving a gap before the dot (rx; a wider value grows left, never past its own start). Each dot also records
+// its town (it.town) so Studio drops the dot together with a name it has no room for.
+function townLayoutRx(fit, L, LW, sc) {
+  const c = _tfCtx || (_tfCtx = document.createElement("canvas").getContext("2d")), dpi = (S.man && S.man.dpi) || 100;
+  const dotTown = new Map(); if (fit.dot) for (const [name, d] of fit.dot) if (name[0] !== "\u0000") dotTown.set(d, name);
+  const towns = L.towns.map(t => { const d = fit.dot && fit.dot.get(t.name), md = fit.mode && fit.mode.get(t.name);
+    if (!d || md !== "inline" || !(d.x > t.x)) return t;
+    c.font = `800 ${t.size * sc * dpi / 72}px Montserrat`; return Object.assign({}, t, { rx: t.x + c.measureText("88").width / LW }); });
+  const items = L.items.map(i => i.k === "m" && dotTown.has(i) ? Object.assign({}, i, { town: dotTown.get(i) }) : i);
+  return { items, towns };
+}
+// x of a number's left edge (figure px): right-aligned to rx when the layout set one
+function townNumX(t, LW, tw) { return t.rx ? Math.max(t.x * LW, t.rx * LW - tw) : t.x * LW; }
 function townFit(st, V, vid, D) {
   const cands = st.labelCands; if (!cands || !cands.length || !V || !V.fig) return null;
   const m = (S.run || "").split("/")[0], key = `${m}|${vid}|${(V.towns || []).length}`;
@@ -1634,7 +1648,8 @@ async function render(lite) {
       if (!(fi >= 0 && fj >= 0 && fi < D.h - 1 && fj < D.w - 1)) continue;
       let v = sampleRC(D.fill, D.w, fi, fj); if (!isFinite(v)) continue;
       if (pid === "t2m" && t.t2m_corr !== undefined) v += t.t2m_corr;
-      nums.push({ name: t.name, x: t.x, y: t.y, text: fmtVal(P, v), size: t.size * townFs(), color: t.color });
+      const txt = fmtVal(P, v); ctx.font = `800 ${pt(t.size * townFs())}px Montserrat`;
+      nums.push({ name: t.name, x: townNumX(t, LW, ctx.measureText(txt).width) / LW, y: t.y, text: txt, size: t.size * townFs(), color: t.color });
     }
     window.__studioTownSrc = { items: (townFs() !== 1) ? (LAB || []).map(it => it.k === "t" ? Object.assign({}, it, { size: it.size * townFs() }) : it) : LAB, nums, LW, LH, dpi: S.man.dpi || 100 };
   } else if (Q.get("studio")) window.__studioTownSrc = null;
@@ -1648,8 +1663,9 @@ async function render(lite) {
     if (!(fi >= 0 && fj >= 0 && fi < D.h - 1 && fj < D.w - 1)) continue;
     let v = sampleRC(D.fill, D.w, fi, fj); if (!isFinite(v)) continue;   // HRRR: integer = nearest 3 km point; global: bilinear at the pin; airport pin when the town has one
     if (pid === "t2m" && t.t2m_corr !== undefined) v += t.t2m_corr;          // pass summit height correction (temp_maps)
-    haloText(ctx, fmtVal(P, v), t.x * LW, t.y * LH, `800 ${pt(t.size * townFs())}px Montserrat`, t.color, pt(3.0), "left", "middle");
-    { const fs = pt(t.size * townFs()), tw = ctx.measureText(fmtVal(P, v)).width, hh = fs * 0.55, x = t.x * LW, y = t.y * LH;
+    ctx.font = `800 ${pt(t.size * townFs())}px Montserrat`; const nx_ = townNumX(t, LW, ctx.measureText(fmtVal(P, v)).width);
+    haloText(ctx, fmtVal(P, v), nx_, t.y * LH, `800 ${pt(t.size * townFs())}px Montserrat`, t.color, pt(3.0), "left", "middle");
+    { const fs = pt(t.size * townFs()), tw = ctx.measureText(fmtVal(P, v)).width, hh = fs * 0.55, x = nx_, y = t.y * LH;
       (window.__townBoxes = window.__townBoxes || []).push([x, y - hh, x + tw, y + hh * 0.75]); }
   }
   // 11-01 8:32 AM (Benjamin t1987u: "Include known buoy locations off the coast, and have them show the wave height numbers, do the same for
