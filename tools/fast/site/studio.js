@@ -1072,7 +1072,7 @@ function cmpFitPanel() {
         "#cbar{grid-column:1;grid-row:2;min-width:0;box-sizing:border-box;flex-wrap:wrap!important;align-content:center;gap:2px 8px!important;padding:2px 8px 2px 12px!important;border-bottom:0!important;font-size:12px;background:transparent!important}" +
         "#cbar #syncs{display:contents!important}#cbar button{padding:1px 7px!important;font-size:12px!important}#cbar input{width:13px!important;height:13px!important}#cbar label{gap:3px!important}#cbar .studiohint{display:none!important}" :
        // narrower windows (1280): a map's menus need ~1000 px for one row, so Sync keeps its own row (Map's bar is 3 rows there too)
-       sbw ? "#cbar{padding-left:" + sbw + "px!important;flex-wrap:nowrap!important}#cbar .studiohint{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" : "");
+       sbw ? "#cbar{padding-left:" + sbw + "px!important;flex-wrap:nowrap!important}#cbar .studiohint{display:none!important}" : "");
     // two rows on desktop: [Studio switch][left map's menus] / [Compare + Sync, Swap, Hide menus][right map's menus]; the old
     // "Scroll for each map's menus" hint is moved to the Sync box tooltip (nothing scrolls now; the hour slider still moves both maps)
     const cb = doc.getElementById("cbar"); if (cb && sbw) cb.title = "The hour slider moves both maps.";
