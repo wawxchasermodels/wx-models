@@ -427,6 +427,24 @@ function wamCredit(ctx, K, m, up = 0) {
     ctx.lineWidth = 2; ctx.strokeStyle = "rgba(0,0,0,0.30)"; ctx.strokeText(l, dt.x, yb); ctx.fillStyle = "rgba(255,255,255,0.38)"; ctx.fillText(l, dt.x, yb); });
   ctx.restore();
 }
+// 11-20-26 (Benjamin "Fix then deploy", t3273u): the date / window line (left) and the "Coldest towns" line (right) share one baseline at
+// the bottom and could run into each other (West Lows "Coldest Temps Midnight to 9 AM Saturday 11-21" + "Coldest towns: ..."). Room for the
+// right line = from the end of the left line (+ gap) to its right edge: first fewer towns (+N more), then a smaller right line (to 26 px),
+// then a smaller left line (to 22 px). fits=false only if even that fails (caller then moves part of the left line up a row).
+const ROW_GAP = 36;
+function bottomRow(ctx, K, sub, mkL2, maxw) {
+  const dt = K.date[0], s2 = K.summary[0], same = Math.abs(s2.y - dt.y) < dt.font[1], cap = maxw || K.sum_maxw;
+  const w = (t, px, wg) => { ctx.font = `${wg || 800} ${px}px Montserrat`; return ctx.measureText(t).width; };
+  let dpx = dt.font[1];
+  for (;;) {
+    const lim = Math.min(cap, same ? s2.x - (dt.x + w(sub, dpx, dt.font[2]) + ROW_GAP) : cap);
+    const l2 = mkL2(t => w(t, K.sum_px[1]) <= lim);
+    let px = K.sum_px[1]; while (px > 26 && w(l2, px) > lim) px -= 2;
+    const fits = w(l2, px) <= lim;
+    if (fits || dpx <= 22) return { l2, px, dfont: ["", dpx, dt.font[2] || 800], fits };
+    dpx -= 2;
+  }
+}
 async function render(cv, c, kind, view, d) {
   const P = PRODUCTS[kind], [K, VK, F] = await Promise.all([kindKit(kind, view), viewKit(view), fieldFor(c, kind, d)]);
   const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/" + kind + "_overlay.png"), loadImg(KIT + view + `/titles/${kind}_${d.day}.png`)]);
@@ -441,11 +459,11 @@ async function render(cv, c, kind, view, d) {
   }
   const tv = {}; for (const L of K.labels) if (L.wa && !L.pass_ && L.name in vals) tv[L.name] = vals[L.name];
   const fitPx = (txt, px) => { while (px > 20) { ctx.font = `800 ${px}px Montserrat`; if (ctx.measureText(txt).width <= K.sum_maxw) break; px -= 2; } return px; };
-  const l2 = extremeLine(tv, K.pops, P.extreme[0], P.extreme[1], s => { ctx.font = `800 ${K.sum_px[1]}px Montserrat`; return ctx.measureText(s).width <= K.sum_maxw; });
+  const BR = bottomRow(ctx, K, P.sub(d), fits => extremeLine(tv, K.pops, P.extreme[0], P.extreme[1], fits)), l2 = BR.l2;
   const l1 = summaryLine1(K, vals), [s2, s1] = K.summary;   // kit order: l2 (bottom) then l1
-  pilText(ctx, l2, s2.x, s2.y, "rs", ["", fitPx(l2, K.sum_px[1]), 800], 4, "#fff");
+  pilText(ctx, l2, s2.x, s2.y, "rs", ["", BR.px, 800], 4, "#fff");
   pilText(ctx, l1, s1.x, s1.y, "rs", ["", fitPx(l1, K.sum_px[0]), 800], 4, "#fff");
-  const dt = K.date[0]; pilText(ctx, P.sub(d), dt.x, dt.y, "ls", dt.font, 4, "#fff");
+  const dt = K.date[0]; pilText(ctx, P.sub(d), dt.x, dt.y, "ls", BR.dfont, 4, "#fff");
   wamCredit(ctx, K, "nbm");
   return { title: P.title(d), sub: P.sub(d), l1, l2, vals, steps: d.steps };
 }
@@ -489,19 +507,22 @@ async function renderTotals(cv, m, c, kind, view, w) {
   const smax = Math.min(K.sum_maxw, K.summary[1].x - (K.date[0].x + cw + 28));
   const fitPx = (txt, px) => { while (px > 20) { ctx.font = `800 ${px}px Montserrat`; if (ctx.measureText(txt).width <= smax) break; px -= 2; } return px; };
   const mx = Math.max(...Object.values(tv));
-  const l2 = (P.none && !(mx > 0)) ? P.none : extremeLine(Object.fromEntries(Object.entries(tv).map(([k, v]) => [k, v])), K.pops, P.word, !!P.cold,
-    s => { ctx.font = `800 ${K.sum_px[1]}px Montserrat`; return ctx.measureText(s).width <= K.sum_maxw; }).replace(/ ([\d.-]+)$/, (q, v) => ` ${pal.fmt(+v)}${pal.unit}`);
-  const rv = {}; for (const k in vals) rv[k] = +pal.fmt(vals[k]);
-  const l1 = summaryLine1(K, rv, v => pal.fmt(v), pal.unit), [s2, s1] = K.summary;
-  pilText(ctx, l2, s2.x, s2.y, "rs", ["", fitPx(l2, K.sum_px[1]), 800], 4, "#fff");
-  pilText(ctx, l1, s1.x, s1.y, "rs", ["", fitPx(l1, K.sum_px[0]), 800], 4, "#fff");
+  const mkL2 = fits => (P.none && !(mx > 0)) ? P.none : extremeLine(Object.fromEntries(Object.entries(tv).map(([k, v]) => [k, v])), K.pops, P.word, !!P.cold, fits)
+    .replace(/ ([\d.-]+)$/, (q, v) => ` ${pal.fmt(+v)}${pal.unit}`);
   const R_ = WA.runs[rkey(m, c)], ri = Date.parse(R_.init), rp = ptParts(ri);
-  const sub = P.max ? gustWindowLabel(w)
+  let sub = P.max ? gustWindowLabel(w)
     : P.winPt ? `${P.tminmax === "min" ? "Min" : P.tminmax === "max" ? "Max" : "Max"} over ${ptHr(w.ms0)} to ${ptHr(w.ms1)} ${w.day} ${w.md}`
     : `${utcLbl(w.ms0)} to ${utcLbl(w.ms1)} UTC (${w.f1 - w.f0} h) · ${SRC[m].name} ${c.slice(8)}Z run`;
-  const dt = K.date[0]; pilText(ctx, sub, dt.x, dt.y, "ls", dt.font, 4, "#fff");
+  let ml = (P.max || P.winPt) ? `${SRC[m].res || SRC[m].name}, ${c.slice(8)}Z run ${rp.month}-${rp.day} (${ptHr(ri)} PT)` : null;
+  let BR = bottomRow(ctx, K, sub, mkL2, smax);
+  if (!BR.fits && !ml && sub.includes(" \u00b7 ")) { const i = sub.lastIndexOf(" \u00b7 "); ml = sub.slice(i + 3); sub = sub.slice(0, i); BR = bottomRow(ctx, K, sub, mkL2, smax); }   // run name moves up a row
+  const l2 = BR.l2, rv = {}; for (const k in vals) rv[k] = +pal.fmt(vals[k]);
+  const l1 = summaryLine1(K, rv, v => pal.fmt(v), pal.unit), [s2, s1] = K.summary;
+  pilText(ctx, l2, s2.x, s2.y, "rs", ["", BR.px, 800], 4, "#fff");
+  pilText(ctx, l1, s1.x, s1.y, "rs", ["", fitPx(l1, K.sum_px[0]), 800], 4, "#fff");
+  const dt = K.date[0]; pilText(ctx, sub, dt.x, dt.y, "ls", BR.dfont, 4, "#fff");
   let up = 0;
-  if (P.max || P.winPt) { const ml = `${SRC[m].res || SRC[m].name}, ${c.slice(8)}Z run ${rp.month}-${rp.day} (${ptHr(ri)} PT)`; up = dt.font[1] - 6 + 10;
+  if (ml) { up = dt.font[1] - 6 + 10;
     pilText(ctx, ml, dt.x, dt.y - dt.font[1] - 10, "ls", ["", dt.font[1] - 6, dt.font[2] || 800], 4, "#fff"); }
   wamCredit(ctx, K, m, up);
   return { title: P.title(w), sub, l1, l2, vals, steps: [w.f0, w.f1], n: F.n };
