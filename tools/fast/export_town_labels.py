@@ -75,11 +75,27 @@ def main():
     items = render(TM, SV.VID, scale=1.0, passes=True)
     FE.write_town_labels(os.path.join(slayers, "labels_wawide_s2.json"), items)
     print(f"wawide_s2: {sum(1 for i in items if i['k']=='t')} names")
-    # Pacific NW tight override (towns_pnwt_v2.png) uses the same placement as the unscaled pnwt pass above,
-    # before setup() extends the regional request list for the wide view.
-    if pnwt_items:
-        FE.write_town_labels(os.path.join(static, "labels_pnwt_v2.json"), pnwt_items)
-        print(f"pnwt_v2: {sum(1 for i in pnwt_items if i['k']=='t')} names")
+    # v2 is NOT the ordinary pnwt placement: studio_views.town_slots calls TM.towns directly (33 slots),
+    # while render() calls place_view_towns (36 slots). Never alias one label set to the other (t3298u).
+    # The published model crop determines data coverage and hence which names fit. Export the labels from
+    # the SAME figure used for the slots, not a synthetic all-data field. No R2 upload is performed here.
+    manifest = os.environ.get("WX_LABEL_MANIFEST")
+    if manifest:
+        import json
+        man = json.load(open(manifest)); M = man["models"]["ifs"]
+        # setup() changed requested towns for wawide; restore the normal regional requested list first.
+        import importlib
+        TM = importlib.reload(TM); HS.use_for_plots(); FE.extra_views(TM, ccrs)
+        def layer_fig():
+            fig, ax, ky = TM.frame("pnwt"); fig.set_dpi(FE.DPI); fig.patch.set_alpha(0); ax.patch.set_alpha(0)
+            return fig, ax, ky
+        fig, slots = SV.town_slots(TM, "pnwt", layer_fig, *M["crop"], 0.25)
+        FE.write_town_labels(os.path.join(static, "labels_pnwt_v2.json"), fig._wx_labels)
+        import matplotlib.pyplot as plt
+        plt.close(fig)
+    else:
+        print("pnwt_v2 NOT overwritten: set WX_LABEL_MANIFEST to the published manifest to export its matching placement")
+
 
 
 if __name__ == "__main__":

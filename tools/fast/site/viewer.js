@@ -105,19 +105,108 @@ function fieldRS(LW, LH) {
 // manifest names one (views[vid].labels, written by fast_encode next to the towns PNG), else the copy shipped with the site in
 // slayers/static/ (SITE_LABELS lists them), else none (the baked towns PNG is drawn as before).
 const SITE_LABELS = new Set(["bc", "ewa", "lm", "newa", "passes", "pnwhr", "pnwhr_s2", "pnwt", "pnwt_v2", "puget", "wa", "wawide_s2", "wc", "wwa"]);
+// 11-21-26 (Benjamin t3298u "the town labels are all messed up"): a label file only fits one placement of number slots. The encoder
+// writes one shared static/labels_<view>.json (the last model encoded wins: RRFS NA's West Coast placement was being drawn over the
+// global models' West Coast numbers), and export_town_labels.py had written Pacific NW tight v2 from the wrong placement (the plain
+// pnwt one, 36 towns, over the v2 layer's 33 number slots). Extra shipped files rebuilt from the encoder's own placement are tried
+// too (SITE_LABEL_ALTS), and townFit() picks, per model and view, the first file whose names sit beside that model's own numbers.
+const SITE_LABEL_ALTS = { wc: ["wc_g25"] };
 function labelURLs(townsU, man) {
   const path = String(townsU || "").split("?")[0], m = path.match(/towns_([^/?#]+)\.png$/), out = [];
   if (man && typeof DATA === "string") out.push(DATA + man);
   if (m && SITE_LABELS.has(m[1])) out.push("slayers/static/labels_" + m[1] + ".json");
+  if (m) for (const a of SITE_LABEL_ALTS[m[1]] || []) out.push("slayers/static/labels_" + a + ".json");
   return [...new Set(out)];
 }
-function loadTownLabels(townsU, man) {
-  const urls = labelURLs(townsU, man);
-  const step = (i) => { if (i >= urls.length) return Promise.resolve(null);
-    return fetch(urls[i], { cache: "no-cache" }).then(r => r.ok ? r.json() : Promise.reject()).then(j => {
-      const items = j && (j.items || (Array.isArray(j) ? j : null)); return items && items.length ? items : step(i + 1);
-    }, () => step(i + 1)); };
-  return step(0);
+function loadTownLabels(townsU, man) {   // every candidate file that exists, in order: [{ url, items }]
+  return Promise.all(labelURLs(townsU, man).map(u => fetch(u, { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null)
+    .then(j => { const items = j && (j.items || (Array.isArray(j) ? j : null)); return items && items.length ? { url: u, items } : null; }, () => null)))
+    .then(cs => cs.filter(Boolean));
+}
+// Town label fit (11-21-26 t3298u): every number slot (views[vid].towns) needs its own town's name just left of it (same line, the
+// value starting right after the name) and a dot beside that name + value; every town name needs its own number unless the model has
+// no data under it (NBM's Prince George) or it is a name-only (italic) label. Figure px (100 dpi figures). The viewer uses it to pick
+// the label file and to leave out anything that still does not line up; qa_guards/town_anchor_guard.py reads window.__townFit.
+const TF_TOL = { dy: 3, gapLo: -10, gapHi: 22, dotPx: 18, dotDy: 18 };   // a dot may sit beside the name, after the number, or just under the label (Neah Bay on Washington)
+let _tfCtx = null;
+// Each town's dot is matched one-to-one (Kuhn matching, nearest first), so two towns can never share a dot (San Jose / Salinas).
+function townDotMatch(want, dots, LW, LH) {   // want: [{ key, x0, x1, y }] -> Map key -> dot
+  const cand = want.map(w => dots.map(d => { const dx = d.x * LW, dy = Math.abs(d.y * LH - w.y), e = dx < w.x0 ? w.x0 - dx : dx > w.x1 ? dx - w.x1 : 0;
+    return dy <= TF_TOL.dotDy && e + dy <= TF_TOL.dotPx ? [e + dy, d] : null; }).filter(Boolean).sort((a, b) => a[0] - b[0]).map(c => c[1]));
+  const own = new Map(), mate = new Map();
+  const tryW = (i, seen) => { for (const d of cand[i]) { if (seen.has(d)) continue; seen.add(d);
+    if (!own.has(d) || tryW(own.get(d), seen)) { own.set(d, i); mate.set(i, d); return true; } } return false; };
+  want.forEach((w, i) => tryW(i, new Set()));
+  return new Map([...mate].map(([i, d]) => [want[i].key, d]));
+}
+// a number sits right after its name on the same line ("inline"), or on the next line under the name ("stacked": Pendleton on West Coast)
+function townNumMode(gap, dy, nx, n0, n1) {
+  if (dy <= TF_TOL.dy && gap >= TF_TOL.gapLo && gap <= TF_TOL.gapHi) return "inline";
+  if (dy >= 8 && dy <= 22 && nx >= n0 - 6 && nx <= n1 + 6) return "stacked";
+  return null;
+}
+function townFitOne(items, towns, LW, LH, dpi, inData) {
+  const c = _tfCtx || (_tfCtx = document.createElement("canvas").getContext("2d")), PT = x => x * dpi / 72;
+  const names = items.filter(i => i.k === "t"), dots = items.filter(i => i.k === "m"), byName = new Map(names.map(n => [n.t, n]));
+  const nameEnd = n => { c.font = `${n.style === "italic" ? "italic " : ""}${n.w || 600} ${PT(n.size)}px Montserrat`; return n.x * LW + c.measureText(n.t).width; };
+  const bad = [], skip = new Set(), dropNames = new Set(), mode = new Map(), T = towns || [], want = [];
+  for (const t of T) {
+    const n = byName.get(t.name), nx = t.x * LW, ny = t.y * LH;
+    if (!n) { bad.push(`${t.name}: value has no name label`); skip.add(t.name); continue; }
+    const n1 = nameEnd(n), gap = nx - n1, dy = Math.abs(n.y * LH - ny), md = townNumMode(gap, dy, nx, n.x * LW, n1);
+    if (!md) { bad.push(`${t.name}: value is ${gap.toFixed(0)} px after its name, ${dy.toFixed(0)} px off its line`); skip.add(t.name); dropNames.add(t.name); continue; }
+    mode.set(t.name, md);
+    want.push({ key: t.name, x0: n.x * LW, x1: Math.max(n1, nx + PT(t.size) * 1.5), y: n.y * LH });   // stacked: the dot is by the name line
+  }
+  const orphans = (T.length ? names.filter(n => !mode.has(n.t) && !dropNames.has(n.t) && !T.some(t => t.name === n.t)) : []);
+  for (const n of orphans) want.push({ key: "\u0000" + n.t, x0: n.x * LW, x1: nameEnd(n) + PT(n.size) * 3.2, y: n.y * LH });
+  const got = townDotMatch(want, dots, LW, LH), claimed = new Set();
+  for (const [name] of mode) { const d = got.get(name); if (d) { claimed.add(d); continue; }
+    bad.push(`${name}: no dot of its own beside its label`); skip.add(name); dropNames.add(name); mode.delete(name); }
+  for (const n of orphans) { const d = got.get("\u0000" + n.t);
+    if (d && inData && !inData(d.x * LW, d.y * LH)) { claimed.add(d); continue; }   // no model data there: the name stays, as it always has
+    if (n.style === "italic") { if (d) claimed.add(d); continue; }                   // name-only pass / water labels
+    bad.push(`${n.t}: name has no value of its own`); dropNames.add(n.t); }
+  return { bad, skip, dropNames, claimed, mode, dot: got };
+}
+// Names are drawn at townFs(view) (Pacific NW tight 0.83, high-res 0.78, Coast 0.83) but the number slots were measured at full size, so
+// a smaller name left a gap: a name left of its dot drifted away from it (Port Angeles / Long Beach out over the water) and every number
+// floated past its name. Keep the end of the cluster that touches the dot fixed and put the number right after the drawn name.
+function townLayout(fit, towns, LW, LH, vid) {
+  const sc = townFs(vid); if (Math.abs(sc - 1) < 1e-3) return { items: fit.items, towns };
+  const c = _tfCtx || (_tfCtx = document.createElement("canvas").getContext("2d")), dpi = (S.man && S.man.dpi) || 100;
+  const W = (n, k) => { c.font = `${n.style === "italic" ? "italic " : ""}${n.w || 600} ${n.size * k * dpi / 72}px Montserrat`; return c.measureText(n.t).width; };
+  const moved = new Map(), out = [];
+  for (const t of towns || []) {
+    const n = fit.items.find(i => i.k === "t" && i.t === t.name), md = fit.mode && fit.mode.get(t.name), d = fit.dot && fit.dot.get(t.name);
+    if (!n || !md) { out.push(t); continue; }
+    const w1 = W(n, 1), w = W(n, sc), nx0 = n.x * LW, gap1 = t.x * LW - (nx0 + w1);
+    if (md === "stacked") { const cx = nx0 + w1 / 2; moved.set(n, (cx - w / 2) / LW); out.push(Object.assign({}, t, { x: (t.x * LW - cx) * sc / LW + cx / LW })); continue; }
+    const leftOfDot = d && d.x * LW > nx0 + w1;   // name + number sit to the left of the dot: keep the number's start, pull the name right
+    const nameX = leftOfDot ? nx0 + (w1 - w) : nx0;
+    moved.set(n, nameX / LW); out.push(Object.assign({}, t, { x: (nameX + w + gap1 * sc) / LW }));
+  }
+  const items = fit.items.map(i => moved.has(i) ? Object.assign({}, i, { x: moved.get(i) }) : i);
+  return { items, towns: out };
+}
+function townFit(st, V, vid, D) {
+  const cands = st.labelCands; if (!cands || !cands.length || !V || !V.fig) return null;
+  const m = (S.run || "").split("/")[0], key = `${m}|${vid}|${(V.towns || []).length}`;
+  st._fit = st._fit || new Map(); if (st._fit.has(key)) return st._fit.get(key);
+  const [LW, LH] = V.fig, dpi = (S.man && S.man.dpi) || 100;
+  // name widths need the real Montserrat weights; until they are loaded, check but do not keep the result, and redraw once they land
+  const fontsOK = !document.fonts || ["600", "700"].every(w => document.fonts.check(`${w} 12px Montserrat`));
+  if (!fontsOK && !st._fitWait) st._fitWait = Promise.all(["600", "700", "italic 600"].map(w => document.fonts.load(`${w} 12px Montserrat`))).then(() => { st._fit = null; if (window.__drawn) draw(); }, () => null);
+  const inData = (x, y) => { const xi = Math.round(x) - st.x0, yi = Math.round(y) - st.y0; if (xi < 0 || yi < 0 || xi >= st.W || yi >= st.H) return false;
+    const id = st.idx[yi * st.W + xi]; return id >= 0 && !(D && D.fill && !isFinite(D.fill[id])); };
+  let pick = null;
+  for (const c of cands) { const f = townFitOne(c.items, V.towns, LW, LH, dpi, inData); f.url = c.url; f.items0 = c.items;
+    if (!pick || f.bad.length < pick.bad.length) pick = f; if (!f.bad.length) break; }
+  // a clean file is drawn exactly as baked; a repaired one keeps only the names that line up and the dots those towns claim
+  const items = pick.bad.length ? pick.items0.filter(i => i.k === "t" ? !pick.dropNames.has(i.t) : i.k !== "m" || pick.claimed.has(i)) : pick.items0;
+  const layout = townLayout({ items, mode: pick.mode, dot: pick.dot }, (V.towns || []).filter(t => !pick.skip.has(t.name)), LW, LH, vid);
+  const out = { items: layout.items, towns: layout.towns, skip: pick.skip, url: pick.url, bad: pick.bad, tried: cands.map(c => c.url) };
+  if (fontsOK) st._fit.set(key, out); return out;
 }
 // 10-30 7:30 PM (Benjamin: "images are still blurry on the phone view", "check the desktop versions too"): the soft parts were
 // the fixed layers (coast / borders / county lines, town names, color key + credit), 1600 px PNGs stretched to the RS bitmap
@@ -1008,7 +1097,7 @@ async function viewStatic(vid) {
     // towns layer is not needed for the first paint: draw without it, redraw when it lands (10-29 first-map speedup)
     const tP = (own ? V0.towns_png : V.towns_png) || `static/towns_${vid}.png`, tU = (tP[0] === "@" ? tP.slice(1) : DATA + tP) + SV();
     const townsP = img(tU).then(im => { obj.towns = im; if (VSRC(S.view) === vid && window.__drawn) draw(); return im; }, () => null);
-    const labelsP = loadTownLabels(tU, own ? V0.labels : V.labels).then(items => { obj.labels = items; if (items && window.__drawn) draw(); return items; });
+    const labelsP = loadTownLabels(tU, own ? V0.labels : V.labels).then(cs => { obj.labelCands = cs; obj._fit = null; obj.labels = cs.length ? cs[0].items : null; if (cs.length && window.__drawn) draw(); return obj.labels; });
     // per-pixel source index + weights, made once per view from the coarse LUT (bilinear in panel px)
     const [px, py, pw, ph] = V.panel, x0 = Math.round(px), y0 = Math.round(py), W = Math.round(px + pw) - x0, H = Math.round(py + ph) - y0;
     const { nx, ny, stride } = V, G = S.runs[S.run].grid, gnx = G.nx, gny = G.ny;
@@ -1491,7 +1580,10 @@ async function render(lite) {
   // 2. borders/coast/frame + header box (static layer). Town names and the color key are canvas text when their
   // metadata is loaded (labels JSON / product levels); the raster PNG stays the fallback.
   const kU = keyURL(pid, vid), keyBox = viewerKeyBox(V, P), keyLive = !!(keyBox && P.levels && P.colors && P.levels.length > 1);
-  const townLive = !!(st.labels && st.labels.length);
+  // 11-21-26 (t3298u): names / dots from the label file that fits this model's number slots (townFit); numbers whose name did not line up are not drawn
+  const TF = townFit(st, V, vid, D), LAB = TF ? TF.items : st.labels, NSKIP = TF ? TF.skip : null, TOWNS = TF ? TF.towns : V.towns;
+  window.__townFit = TF ? { vid, model: run.split("/")[0], url: TF.url, tried: TF.tried, bad: TF.bad, nums: (V.towns || []).length } : null;
+  const townLive = !!(LAB && LAB.length);
   const L2 = { base: fitLayer(layer(st.base, st.baseU, rs), st.baseU, rs, LW, LH),
     towns: townLive ? null : fitLayer(layer(st.towns, st.townsU, rs), st.townsU, rs, LW, LH),
     key: (keyLive || !key || !kU) ? null : fitLayer(layer(key, kU, rs), kU, rs, LW, LH) };
@@ -1535,21 +1627,23 @@ async function render(lite) {
   const studioHold = !!(Q.get("studio") && townLive && tmode !== "none" && !(WT && WT.own));
   if (studioHold) {
     const nums = [];
-    if (tmode === "numbers") for (const t of V.towns || []) {
+    if (tmode === "numbers") for (const t of TOWNS || []) {
       if (WT && WT.re.has(t.name)) continue;
+      if (NSKIP && NSKIP.has(t.name)) continue;
       const [fi, fj] = townFij(t);
       if (!(fi >= 0 && fj >= 0 && fi < D.h - 1 && fj < D.w - 1)) continue;
       let v = sampleRC(D.fill, D.w, fi, fj); if (!isFinite(v)) continue;
       if (pid === "t2m" && t.t2m_corr !== undefined) v += t.t2m_corr;
       nums.push({ name: t.name, x: t.x, y: t.y, text: fmtVal(P, v), size: t.size * townFs(), color: t.color });
     }
-    window.__studioTownSrc = { items: (townFs() !== 1) ? (st.labels || []).map(it => it.k === "t" ? Object.assign({}, it, { size: it.size * townFs() }) : it) : st.labels, nums, LW, LH, dpi: S.man.dpi || 100 };
+    window.__studioTownSrc = { items: (townFs() !== 1) ? (LAB || []).map(it => it.k === "t" ? Object.assign({}, it, { size: it.size * townFs() }) : it) : LAB, nums, LW, LH, dpi: S.man.dpi || 100 };
   } else if (Q.get("studio")) window.__studioTownSrc = null;
-  const drewTowns = !studioHold && townLive && tmode !== "none" && !(WT && WT.own) && drawTownLayer(ctx, st.labels, LW, LH, WT && WT.re, WT && WT.erase);
+  const drewTowns = !studioHold && townLive && tmode !== "none" && !(WT && WT.own) && drawTownLayer(ctx, LAB, LW, LH, WT && WT.re, WT && WT.erase);
   if (!studioHold && !drewTowns && st.towns && L2.towns && tmode !== "none" && !(WT && WT.own)) ctx.drawImage(WT && WT.erase.length ? erasedTowns(L2.towns, `${st.townsU}#${WT.vid}`, WT.erase, LW) : L2.towns, 0, 0, LW, LH);
   // t2545u: own-label views (Coast) don't draw the static town layer, so its numbers would have no name (the stray '0' / '48'): skip them
-  if (!studioHold && haveTowns && tmode === "numbers" && !(WT && WT.own)) for (const t of V.towns) {
+  if (!studioHold && haveTowns && tmode === "numbers" && !(WT && WT.own)) for (const t of TOWNS || []) {
     if (WT && WT.re.has(t.name)) continue;   // re-placed with the coast towns
+    if (townLive && NSKIP && NSKIP.has(t.name)) continue;   // t3298u: no stray number without its own name
     const [fi, fj] = townFij(t);
     if (!(fi >= 0 && fj >= 0 && fi < D.h - 1 && fj < D.w - 1)) continue;
     let v = sampleRC(D.fill, D.w, fi, fj); if (!isFinite(v)) continue;   // HRRR: integer = nearest 3 km point; global: bilinear at the pin; airport pin when the town has one
@@ -1568,7 +1662,7 @@ async function render(lite) {
       townFs: townFs(S.view), coastFs: (WT && WT.vid === "coast") ? COAST_FS : null,
       rs: (cv && cv._rs) || 1, dpr: window.devicePixelRatio || 1,
       backingW: cv ? cv.width : 0, cssW: cv ? (cv.offsetWidth || 0) : 0,
-      townLive: !!townLive, labelsN: (st.labels && st.labels.length) || 0 }; }
+      townLive: !!townLive, labelsN: (LAB && LAB.length) || 0 }; }
   if (P.lows && S.lowPanel && !Q.get("studio")) paintLowPanel(ctx, st, V, S.lowPanel);   // 11-02 (Benjamin t2115u): not in Studio frames (Studio has its own dot key); kept on the viewer
   // t2772u: Studio frames label the strongest member themselves (studio.js strongestMember, per crop); drawing it here too gave two overlapping labels
   // 5. key + header text (canvas text at the display backing scale; raster key only if the product has no level metadata)
