@@ -92,10 +92,13 @@ const GUST = (() => {
               [245, 135, 40], [230, 80, 40], [205, 35, 45], [200, 40, 150], [175, 60, 210], [225, 150, 245]];
   const E = [], cols = [], grp = [], labs = [];
   for (let i = 0; i < A.length; i++) {
-    E.push(A[i]); cols.push(AC[i]); grp.push(i); labs.push(A[i] === 80 ? "80+" : A[i] % 10 === 0 ? String(A[i]) : "");
-    if (i < A.length - 1) { E.push((A[i] + A[i + 1]) / 2); cols.push(AC[i].map((c, j) => Math.round((c + AC[i + 1][j]) / 2))); grp.push(i); labs.push(""); }
+    E.push(A[i]); cols.push(AC[i]); grp.push(i); labs.push(A[i] === 80 ? "80+" : String(A[i]));
+    if (i < A.length - 1) { const h = (A[i] + A[i + 1]) / 2; E.push(h); cols.push(AC[i].map((c, j) => Math.round((c + AC[i + 1][j]) / 2))); grp.push(i); labs.push(h % 5 === 0 ? String(h) : ""); }
   }
-  const P = mkTotPal(E, cols, labs, v => String(Math.round(v)), " mph"); P.edgeF = 0.55; P.grp = grp;
+  // 11-20-26 (Benjamin 5:23 PM "Add more numbers to the key, every 5mph"): key labelled every 5 mph (0 ... 75, 80+); swatch widths follow mph
+  // (2.5 mph shade = half a 5 mph step, 80+ one step) so the labels sit evenly spaced and never get skipped for colliding.
+  const keyW = E.map((e, k) => k === E.length - 1 ? 5 : E[k + 1] - e);
+  const P = mkTotPal(E, cols, labs, v => String(Math.round(v)), " mph"); P.edgeF = 0.55; P.grp = grp; P.keyW = keyW;
   // anchor band from the rounded mph (as before), then its upper half step when the raw value reaches the midpoint
   P.band = v => { const r = Math.floor(v + 0.5); if (!(r >= 0)) return r < 0 ? 0 : -1; let i = 0; while (i < A.length - 1 && r >= A[i + 1]) i++;
     return i === A.length - 1 ? E.length - 1 : 2 * i + (v >= (A[i] + A[i + 1]) / 2 ? 1 : 0); };
@@ -486,10 +489,12 @@ async function renderTotals(cv, m, c, kind, view, w) {
   ctx.drawImage(base, 0, 0); fillData(ctx, K, VK, F, pal); ctx.drawImage(over, 0, 0); ctx.drawImage(title, 0, 0);
   // scale (same box as the temp scale it replaces) + [model] tag (nbm_map: Montserrat 700 32 px, stroke 4, right-aligned at W-34, y 30)
   const sc = T.scale, n = pal.cols.length, bw = (sc.x1 - sc.x0) / n, port = K.H > K.W, tp = port ? 24 : 22;
-  for (let i = 0; i < n; i++) { const c_ = pal.cols[i]; ctx.fillStyle = `rgb(${c_[0]},${c_[1]},${c_[2]})`; ctx.fillRect(Math.floor(sc.x0 + i * bw), sc.y0, Math.ceil(bw) + 1, sc.y1 - sc.y0 + 1); }
+  // swatch i spans kx[i]..kx[i+1]: equal widths, or pal.keyW (relative widths, gust key) when the palette has them
+  const kw = pal.keyW || pal.cols.map(() => 1), kt = kw.reduce((a, b) => a + b, 0), kx = [sc.x0]; kw.forEach(v => kx.push(kx[kx.length - 1] + v / kt * (sc.x1 - sc.x0)));
+  for (let i = 0; i < n; i++) { const c_ = pal.cols[i]; ctx.fillStyle = `rgb(${c_[0]},${c_[1]},${c_[2]})`; ctx.fillRect(Math.floor(kx[i]), sc.y0, Math.ceil(kx[i + 1] - kx[i]) + 1, sc.y1 - sc.y0 + 1); }
   ctx.strokeStyle = "rgba(255,255,255,0.6)"; ctx.lineWidth = 1.5; ctx.strokeRect(sc.x0, sc.y0, sc.x1 - sc.x0, sc.y1 - sc.y0 + 1);
   let lastR = -1e9;
-  for (let i = 0; i < n; i++) { const t = pal.labs[i]; if (!t) continue; ctx.font = `700 ${tp}px Montserrat`; const tw = ctx.measureText(t).width, x = sc.x0 + i * bw + (i === n - 1 ? bw / 2 : 0);
+  for (let i = 0; i < n; i++) { const t = pal.labs[i]; if (!t) continue; ctx.font = `700 ${tp}px Montserrat`; const tw = ctx.measureText(t).width, x = i === n - 1 ? (kx[i] + kx[i + 1]) / 2 : kx[i];
     if (x - tw / 2 < lastR + 6) continue; lastR = x + tw / 2; pilText(ctx, t, x, sc.y1 + 6, "mt", ["", tp, 700], 3, "#fff"); }
   if (port) pilText(ctx, P.key, sc.x0, sc.y0 - 10, "ls", ["", 28, 800], 4, "#fff"); else pilText(ctx, P.key, sc.x0 - 14, sc.y1 + 1, "rs", ["", 26, 800], 4, "#fff");
   pilText(ctx, SRC[m].tag, K.W - 34, 30, "rt", ["", 32, 700], 4, "#fff");
