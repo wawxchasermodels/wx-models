@@ -616,11 +616,15 @@ function runsOf(m) { return [...(WA.man.runs[m] || [])].reverse(); }
 const DAY_FLD = { low: "t2m", high: "maxt" };
 const prodFlds = (k, m) => DAY_FLD[k] ? [DAY_FLD[k]] : PRODUCTS[k].wind ? ["u10", "v10"] : [PRODUCTS[k].field[m] || PRODUCTS[k].field.def];
 const canDraw = (m, k, view) => DAY_FLD[k] ? m === "nbm" : !!(SRC[m] && SRC[m].kinds.includes(k)) && (k !== "gust" || gustModels(view, [m]).length > 0);
-const runHas = (R_, fl) => fl.every(f => R_.steps.some(s => s.ranges && s.ranges[f]));
+// 11-20-26: a summed-increment product (Kuchera, kinc) is listed only when EVERY step that carries snowfall (asnow) also carries kinc. A run
+// encoded partly before kinc existed (ifs9 18Z 11-20: steps done by the pre-7d33f45 encoder are never backfilled) would otherwise sum only the
+// later steps and show a silently low total; that run simply does not get Kuchera.
+const runHas = (R_, fl, all) => fl.every(f => all ? R_.steps.some(s => s.ranges && s.ranges[f]) && R_.steps.every(s => !s.ranges || !s.ranges.asnow || s.ranges[f])
+                                               : R_.steps.some(s => s.ranges && s.ranges[f]));
 function kindsOf(m, view) {
   const ks = kindsFor(view).filter(k => canDraw(m, k[0], view)), R_ = WA.runs[rkey(m, S.c)];
   if (!R_ || !R_.steps) return ks;
-  const have = ks.filter(k => runHas(R_, prodFlds(k[0], m)));
+  const have = ks.filter(k => runHas(R_, prodFlds(k[0], m), !!PRODUCTS[k[0]].suminc));
   return have.length ? have : ks;
 }
 // model changed and its list lacks the product on screen: nearest product of the same family, else Lows / Precip
