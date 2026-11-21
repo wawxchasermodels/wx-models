@@ -1021,6 +1021,28 @@ function cmpSetHour(i) { const api = cmpApi(); if (!api || !CMP.R || !CMP.R.n) r
 function cmpStep(d) { if (CMP.R) cmpSetHour(CMP.R.i + d); }
 // 11-07: Compare's two product menus sit in #cmpf. A fixed 320px iframe clipped the second menu after the first
 // bar grew, and the nested map frames ate wheel / touch. The panel itself scrolls; nothing on it locks scroll.
+// Compare controls arrive in three same-origin documents. Coalesce their load, font and size notifications,
+// size the menu iframes first, then align the Studio frames against that FINAL panel height on the next layout pass.
+let cmpFitRAF = 0;
+function cmpFitSoon() {
+  if (!CMPM() || cmpFitRAF) return;
+  cmpFitRAF = requestAnimationFrame(() => { cmpFitRAF = 0; if (CMPM()) fitFrames(); });
+}
+function cmpWatch(doc) {
+  if (!doc || doc.__studioCmpFit) return;
+  doc.__studioCmpFit = true;
+  if (doc.fonts) { doc.fonts.ready.then(cmpFitSoon); doc.fonts.addEventListener("loadingdone", cmpFitSoon); }
+  const w = doc.defaultView;
+  if (w && w.ResizeObserver && doc.body) {
+    let last = "";
+    new w.ResizeObserver(() => {
+      const els = [doc.body, doc.getElementById("bar"), doc.getElementById("cbar")].filter(Boolean);
+      const sig = els.map(e => { const r = e.getBoundingClientRect(); return r.width + "," + r.height; }).join("|");
+      if (sig !== last) { last = sig; cmpFitSoon(); }
+    }).observe(doc.body);
+  }
+  for (const f of doc.querySelectorAll("iframe")) if (!f.__studioCmpLoad) { f.__studioCmpLoad = true; f.addEventListener("load", cmpFitSoon); }
+}
 function cmpFitPanel() {
   const pnl = document.getElementById("mgp");
   if (!CMPM() || !pnl || !cmpFrame) return;
@@ -1059,7 +1081,7 @@ function cmpFitPanel() {
   const desk = !CLEAN && innerWidth > 820;
   try {
     const doc = cmpFrame.contentDocument; if (!doc || !doc.head || !doc.body) return;
-    bind(doc);
+    bind(doc); cmpWatch(doc);
     let st = doc.getElementById("cmp-scroll-fix");
     if (!st) { st = doc.createElement("style"); st.id = "cmp-scroll-fix"; doc.head.appendChild(st); }
     // 11-20 (t3264u): on desktop the Compare frame spans the panel's full width; only its Sync row is indented past the Studio switch,
@@ -1079,7 +1101,7 @@ function cmpFitPanel() {
     for (const id of ["L", "R"]) {
       const fr = doc.getElementById(id); if (!fr || !fr.contentDocument || !fr.contentDocument.head || !fr.contentDocument.body) continue;
       const idoc = fr.contentDocument;
-      bind(idoc);
+      bind(idoc); cmpWatch(idoc);
       let s2 = idoc.getElementById("cmp-scroll-fix");
       if (!s2) { s2 = idoc.createElement("style"); s2.id = "cmp-scroll-fix"; idoc.head.appendChild(s2); }
       s2.textContent = "html,body{height:auto!important;overflow:visible!important;touch-action:pan-y!important}#bar,#bar *{touch-action:pan-y!important}";
@@ -1090,7 +1112,7 @@ function cmpFitPanel() {
       else if (bh > 40) fr.style.height = (bh + 12) + "px";
     }
     const h = desk ? contentH(cmpFrame) : Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight);
-    if (h > (desk ? 24 : 80) && Math.abs(cmpFrame.getBoundingClientRect().height - h) > 0.5) { cmpFrame.style.height = h + "px"; if (desk) requestAnimationFrame(fitFrames); }
+    if (h > (desk ? 24 : 80) && Math.abs(cmpFrame.getBoundingClientRect().height - h) > 0.5) { cmpFrame.style.height = h + "px"; if (desk) cmpFitSoon(); }
   } catch (e) { /* iframe not same-origin yet */ }
 }
 function cmpSrc() {
@@ -2259,6 +2281,7 @@ function fitFrames() {
     edge(document.getElementById("bar"));   // Compare keeps ‹ Play › (#stepctl is display:contents)
     bd.style.setProperty("--sbarw", Math.ceil(r + 14) + "px");
     panelFrames(true);
+    if (CMPM()) cmpFitPanel();   // MUST size Compare before measuring its top offset (not after setting the margin)
     // Observations status + Refresh under the 16:9 frame when Map's layout leaves room there (below the drag hint, above the footer)
     const ft = document.querySelector("footer.lic"), ftH = ft ? ft.getBoundingClientRect().height : 0;
     const uy = topMap + wh * 9 / 16 + (hint && getComputedStyle(hint).display !== "none" ? hint.getBoundingClientRect().height + 10 : 8);
@@ -2308,7 +2331,6 @@ function fitFrames() {
   window.__fitTop = MODES.length ? topMap : null;
   window.__studioFit = { v: [wv, wv * 16 / 9], h: [wh, wh * 9 / 16] };
   if (WEBM()) { try { placeWeb("v"); placeWeb("h"); } catch (e) { /* frames not ready */ } }
-  if (typeof cmpFitPanel === "function") cmpFitPanel();
 }
 // 11-20 (t3264u): Meteogram / Tides / WA forecast picker iframes in the mode panel are as tall as their content on desktop (they were
 // fixed 118 / 50 / 56 px, which left empty space or cut off a wrapped row). Phones and clean mode keep the CSS heights.
@@ -2648,6 +2670,7 @@ if (!CLEAN) {
   let fq = 0; const fitSoon = () => { cancelAnimationFrame(fq); fq = requestAnimationFrame(fitFrames); };
   addEventListener("resize", fitSoon); addEventListener("orientationchange", fitSoon);
   if ("ResizeObserver" in window) { new ResizeObserver(fitSoon).observe(document.getElementById("bar")); window.__fitRO = new ResizeObserver(fitSoon); }
+  if ("ResizeObserver" in window) { let last = ""; new ResizeObserver(() => { if (!CMPM()) return; const r = document.getElementById("mgp").getBoundingClientRect(), sig = r.width + "," + r.height; if (sig !== last) { last = sig; cmpFitSoon(); } }).observe(document.getElementById("mgp")); }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitSoon);
   setInterval(() => { if (window.__fitTop != null && innerWidth > 820 && Math.abs(F.h.cv.getBoundingClientRect().top + scrollY - window.__fitTop) > 0.5) fitSoon(); }, 400);   // panel content that settles late
   fitFrames();
