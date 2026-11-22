@@ -765,6 +765,13 @@ const QPF_Q18 = {"levels": [0.01, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1
 // paths stay on the manifest (getKey is awaited before draw); the live colorbar uses this table.
 // Estimated Max Wave Height (0-85) is unchanged.
 const WAVES_40P = {"levels": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0, 34.0, 36.0, 38.0, 40.0], "colors": ["#284ba2", "#2869bc", "#2886ca", "#28a1d0", "#2ab3c0", "#30ba9e", "#50c369", "#9bd241", "#d2d23a", "#e6be34", "#f0a930", "#ef912d", "#ea742c", "#e15730", "#d63f36", "#cc2e40", "#c62552", "#c31f6b", "#b91e85", "#9f249d", "#9938b4", "#ba58c4", "#e873bf"], "ticks": [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0], "over": "#ff7eb6"};
+// 11-21 (Benjamin t3305u "keep the colors, increase it to 84\" at the high end, and add more transitional colors ... every snow product"):
+// every snowfall key (snow, snow1..48, kuchera, kuch6..48, esnow*, nsnow*; all models) 0.1-84 in, 38 bins (was 15, 0.1-48). Same 9 colors in
+// the same order; 0.1-10 in anchors unchanged, upper anchors stretched (15->18, 24->30, 36->54, 48->84 in), OKLab blends between them, 84+ = top
+// color. Viewer-side over the manifest (snow fields are stored to each frame's own max, nothing clipped; no R2 write). Key PNG paths stay on
+// the manifest (getKey is awaited before draw); the live colorbar uses this table. Generator: tools/fast/scales/snow_scale84.py (scale "a").
+const SNOW_84 = {"snow84": true, "levels": [0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.5, 15.0, 16.5, 18.0, 20.0, 22.0, 24.0, 27.0, 30.0, 33.0, 36.0, 40.0, 44.0, 48.0, 54.0, 60.0, 66.0, 72.0, 78.0, 84.0], "colors": ["#ddebf8", "#cde2f5", "#bad7f0", "#a6ccec", "#92c0e8", "#7fb2e3", "#6ca4de", "#5996d9", "#4c8ad3", "#457fcc", "#3c6fc2", "#315ab5", "#354cac", "#4344a8", "#4d3ca4", "#5634a0", "#5e309f", "#6633a1", "#7036a4", "#7c39a8", "#883bab", "#953eae", "#a045b2", "#aa50b5", "#b35bb9", "#c068bd", "#cf77c2", "#d984c6", "#dc8dc9", "#e197cc", "#e5a3d0", "#eaafd4", "#efbdd9", "#f3c9de", "#f5d0e2", "#f7d7e6", "#f8deea", "#fae5ee"], "ticks": [0.1, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0, 15.0, 18.0, 24.0, 30.0, 36.0, 48.0, 60.0, 72.0, 84.0], "ticklabels": ["0.1", "1", "2", "3", "4", "6", "8", "10", "12", "15", "18", "24", "30", "36", "48", "60", "72", "84+"], "over": "#fbe9f0"};
+const isOldSnowKey = (P) => !!(P && Array.isArray(P.levels) && P.levels.length === 16 && P.levels[0] === 0.1 && P.levels[15] === 48 && /^Snow \(in\)/.test(P.key || ""));
 const ISO_MSLP = { every: 2, lw: 0.75, halo: 1.6 };
 const allProds = md => md._allP || (md._allP = (() => {
   const A = Object.assign({}, md.products, md.products_x || {}, md.products_p || {}, md.products_n || {}, md.products_t || {}, md.products_v || {});
@@ -777,6 +784,7 @@ const allProds = md => md._allP || (md._allP = (() => {
   // The on-canvas key is drawn from levels/colors/ticks (drawViewerKey / Studio colorbar).
   for (const pid of ["waves", "swellhs"]) { const P = A[pid]; if (P && Array.isArray(P.levels) && P.levels[P.levels.length - 1] === 40 && P.levels.length < 24)
     A[pid] = Object.assign({}, P, WAVES_40P); }
+  for (const [k, P] of Object.entries(A)) if (isOldSnowKey(P)) A[k] = Object.assign({}, P, SNOW_84);   // 11-21 snow key to 84 in (SNOW_84 above)
   // 11-04 (Benjamin t2279u "added to the high end of shorter interval like 24 hour precipitation key"): interval precip keys (1 / 3 / 6 / 12 /
   // 24 / 48 h, MSLP + precip; 0.01-12 in) get numbers up to 12 (4 6 8 10 12 after their own top tick); a label that would touch is skipped
   for (const [k, P] of Object.entries(A)) if (P && Array.isArray(P.levels) && Array.isArray(P.ticks) && P.levels[0] === 0.01 && P.levels[P.levels.length - 1] === 12 && /precip \(in\)/i.test(P.key || "")) {

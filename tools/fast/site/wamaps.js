@@ -68,22 +68,21 @@ const RAIN = (() => {
   labs[labs.length - 1] = "12+";
   return mkTotPal(E, cols, labs, v => v < 0.005 ? "0" : v.toFixed(2), " in");
 })();
+// 11-21-26 (Benjamin t3305u "keep the colors, increase it to 84\" at the high end, and add more transitional colors ... every snow product"):
+// snowfall / Kuchera / snow depth keys 0.1-84 in. Every old band keeps its color at its value; each band is split in two, the upper half
+// drawn halfway (OKLab) to the next color; 72-78 / 78-84 blend the 60-72 grey toward the white top, which now starts at 84 (was 72+).
+// Labels stay on the old numbers plus 84+. Same table as tools/wa_maps/snow_map.py (generator tools/fast/scales/snow_scale84.py, scale "b").
+const SNOW84_B = {"edges":[0.1,0.5,1.0,1.5,2.0,2.5,3.0,3.5,4.0,4.5,5.0,5.5,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.5,15.0,16.5,18.0,19.5,21.0,22.5,24.0,27.0,30.0,33.0,36.0,39.0,42.0,45.0,48.0,54.0,60.0,66.0,72.0,78.0,84.0],"cols":[[190,215,240],[165,200,238],[140,185,235],[115,168,230],[90,150,225],[70,130,215],[50,110,205],[39,93,190],[30,75,175],[27,60,157],[25,45,140],[67,61,162],[105,75,185],[122,80,195],[140,85,205],[157,90,210],[175,95,215],[190,93,208],[205,90,200],[215,84,183],[225,75,165],[233,91,163],[240,105,160],[245,123,172],[250,140,185],[250,158,197],[250,175,210],[248,190,220],[245,205,230],[250,217,236],[255,230,242],[247,234,246],[238,238,250],[221,221,236],[205,205,222],[187,187,207],[170,170,192],[198,198,213],[216,216,226],[237,238,242],[255,255,255]],"labs":["","","1","","2","","3","","4","","5","","6","","8","","10","","12","","15","","18","","21","","24","","30","","36","","42","","48","","60","","72","","84+"]};
+const snowFmt = v => v < 0.05 ? "0" : v < 9.95 ? v.toFixed(1) : String(Math.round(v));
 const SNOW = (() => {
-  const E = [0.1, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 21, 24, 30, 36, 42, 48, 60, 72];
-  const cols = [[190, 215, 240], [140, 185, 235], [90, 150, 225], [50, 110, 205], [30, 75, 175], [25, 45, 140], [105, 75, 185], [140, 85, 205], [175, 95, 215],
-                [205, 90, 200], [225, 75, 165], [240, 105, 160], [250, 140, 185], [250, 175, 210], [245, 205, 230], [255, 230, 242], [238, 238, 250], [205, 205, 222],
-                [170, 170, 192], [255, 255, 255]];
-  const labs = [""].concat(E.slice(1, -1).map(String), ["72+"]);
-  return mkTotPal(E, cols, labs, v => v < 0.05 ? "0" : v < 9.95 ? v.toFixed(1) : String(Math.round(v)), " in");
+  const E = SNOW84_B.edges.slice(), cols = SNOW84_B.cols.map(c => c.slice()), labs = SNOW84_B.labs.slice();
+  return mkTotPal(E, cols, labs, snowFmt, " in");
 })();
 // Snow depth from 0": same colors as snowfall, but the first edge is 0" so any positive depth is filled.
 const SNOD = (() => {
-  const E = [0, 0.1, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 21, 24, 30, 36, 42, 48, 60, 72];
-  const cols = [[210, 230, 245], [190, 215, 240], [140, 185, 235], [90, 150, 225], [50, 110, 205], [30, 75, 175], [25, 45, 140], [105, 75, 185], [140, 85, 205], [175, 95, 215],
-                [205, 90, 200], [225, 75, 165], [240, 105, 160], [250, 140, 185], [250, 175, 210], [245, 205, 230], [255, 230, 242], [238, 238, 250], [205, 205, 222],
-                [170, 170, 192], [255, 255, 255]];
-  const labs = ["0"].concat(E.slice(1, -1).map(e => e < 1 ? "" : String(e)), ["72+"]);
-  return mkTotPal(E, cols, labs, v => v < 0.05 ? "0" : v < 9.95 ? v.toFixed(1) : String(Math.round(v)), " in");
+  const E = [0].concat(SNOW84_B.edges), cols = [[210, 230, 245]].concat(SNOW84_B.cols.map(c => c.slice()));
+  const labs = ["0"].concat(SNOW84_B.labs.map((l, k) => SNOW84_B.edges[k] < 1 ? "" : l));
+  return mkTotPal(E, cols, labs, snowFmt, " in");
 })();
 // gust palette (mph). Anchors identical to gust_map.py: 5 mph bands to 60, then 60-70-80+; values white < 40, gold 40-57, red 58+.
 // 11-20-26 (Benjamin 5:05 PM "more transitional shades"): every anchor band is split in two, the new upper half drawn in the colour halfway

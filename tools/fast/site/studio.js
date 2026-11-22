@@ -69,7 +69,8 @@ const getFr = (k) => {
 const setFr = (k, fr) => { if (!CLEAN) localStorage.setItem(key(k), JSON.stringify(fr)); };
 window.__studioQA = () => ({ mode: MG.on ? MG.kind : (typeof S !== "undefined" ? S.view : "map"), fr: { v: getFr("v"), h: getFr("h") } });
 let last = null;   // {cv, cur, step}
-const fmtTick = (v, P) => { if (P.levels && P.levels[0] === 0.01 && [12, 18].includes(P.levels[P.levels.length - 1])) return Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(+(+v).toFixed(2));   // 11-03 t2254u: 18 in precip key, "4 6 8 10 12" not "4.0 6.0 ..." (crowded on 16:9)
+const fmtTick = (v, P) => { if (P.snow84 && P.ticklabels) { const i = (P.ticks || []).findIndex((t) => Math.abs(t - v) < 1e-6); if (i >= 0 && P.ticklabels[i] != null) return String(P.ticklabels[i]); }   // 11-21 snow key: "0.1 1 2 ... 84+" (same as viewer keyTickText)
+  if (P.levels && P.levels[0] === 0.01 && [12, 18].includes(P.levels[P.levels.length - 1])) return Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : String(+(+v).toFixed(2));   // 11-03 t2254u: 18 in precip key, "4 6 8 10 12" not "4.0 6.0 ..." (crowded on 16:9)
    const a = P.ticks || []; const dec = a.some((t) => Math.abs(t - Math.round(t)) > 1e-6) ? (a.some((t) => Math.abs(t * 10 - Math.round(t * 10)) > 1e-6) ? 2 : 1) : 0; return Number(v).toFixed(dec); };
 
 // 10-31 7:30 PM Studio wide Washington view (viewer.js addStudioViews): WT[model] = the normal Washington view's area, in the wide
