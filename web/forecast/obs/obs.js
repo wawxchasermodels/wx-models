@@ -105,44 +105,56 @@ const Obs = (() => {
     S.P = P;
     for (const s of S.st) [s.x, s.y] = P.f(s.lon, s.lat);
   }
+  // 11-23 (Benjamin "On satellite, still need to draw the map lines for Hawaii, Alaska, and the eastern us"): basemap.json now
+  // carries lines past its old 180-88 W / 24-76 N box. Land and lake rings are clipped polygons, so their straight clip edges
+  // ("seams": the old box edges and the new outer box) are filled but never stroked: the coast stroke skips any segment that
+  // runs along a seam. Without "seams" (older basemap.json) the coast is stroked from the rings as before.
+  // Seam flags are worked out once per basemap (not per projection); each detail level is built only when a draw first needs it,
+  // and every point is projected once for both its fill and its coast stroke (the extra lines must not slow view changes down).
+  function seamFlags(lod) {
+    const sm = S.base.seams; if (!sm) return null;
+    S.seamCache = S.seamCache || {}; if (S.seamCache[lod]) return S.seamCache[lod];
+    const sx = new Set(sm.x), sy = new Set(sm.y), e = (sm.tol && sm.tol[lod]) || 0, mn = sm.min || 0, near = sm.near || [];
+    const seam = (x0, y0, x, y) => {
+      if ((x0 === x && sx.has(x)) || (y0 === y && sy.has(y))) return true;
+      for (const [ax, v, a, b] of near) {
+        const [u0, u, w0, w] = ax === "x" ? [x0, x, y0, y] : [y0, y, x0, x];
+        if (Math.abs(u0 - v) <= e && Math.abs(u - v) <= e && Math.abs(w - w0) >= mn && Math.min(w0, w) >= a - e && Math.max(w0, w) <= b + e) return true;
+      }
+      return false;
+    };
+    const out = {};
+    for (const layer of ["land", "lakes"]) out[layer] = (S.base[lod][layer] || []).map((ring) => {
+      let fl = null;
+      for (let j = 1; j < ring.length; j++) if (seam(ring[j - 1][0], ring[j - 1][1], ring[j][0], ring[j][1])) (fl || (fl = new Uint8Array(ring.length)))[j] = 1;
+      return fl;   // null = no seam in this ring (almost all of them)
+    });
+    return (S.seamCache[lod] = out);
+  }
+  function lodPaths(lod, f) {
+    const sc = S.base.scale, out = {}, fl = seamFlags(lod), cp = fl ? new Path2D() : null;
+    for (const [layer, rings] of Object.entries(S.base[lod])) {
+      const p = new Path2D(), closed = layer === "land" || layer === "lakes", lf = cp && closed ? fl[layer] : null;
+      rings.forEach((ring, i) => {
+        const sf = lf && lf[i];
+        for (let j = 0; j < ring.length; j++) {
+          const [px, py] = f(ring[j][0] / sc, ring[j][1] / sc);
+          if (j) p.lineTo(px, py); else p.moveTo(px, py);
+          if (lf) { if (j && !(sf && sf[j])) cp.lineTo(px, py); else cp.moveTo(px, py); }
+        }
+        if (closed) p.closePath();
+      });
+      out[layer] = p;
+    }
+    if (cp) out.coast = cp;
+    return out;
+  }
   function paths() {
     const key = S.P.key;
     if (S.pathCache[key]) return S.pathCache[key];
-    const out = {}, sc = S.base.scale, f = S.P.f;
-    for (const lod of ["lo", "hi"]) {
-      out[lod] = {};
-      for (const [layer, rings] of Object.entries(S.base[lod])) {
-        const p = new Path2D(), closed = layer === "land" || layer === "lakes";
-        for (const ring of rings) {
-          ring.forEach(([x, y], j) => { const [px, py] = f(x / sc, y / sc); j ? p.lineTo(px, py) : p.moveTo(px, py); });
-          if (closed) p.closePath();
-        }
-        out[lod][layer] = p;
-      }
-      // 11-23 (Benjamin "On satellite, still need to draw the map lines for Hawaii, Alaska, and the eastern us"): basemap.json now
-      // carries lines past its old 180-88 W / 24-76 N box. Land and lake rings are clipped polygons, so their straight clip edges
-      // ("seams": the old box edges and the new outer box) are filled but never stroked: the coast stroke skips any segment that
-      // runs exactly along a seam. Without "seams" (older basemap.json) the coast is stroked from the rings as before.
-      const sm = S.base.seams;
-      if (sm) {
-        const sx = new Set(sm.x), sy = new Set(sm.y), cp = new Path2D(), e = (sm.tol && sm.tol[lod]) || 0, mn = sm.min || 0, near = sm.near || [];
-        const seam = (x0, y0, x, y) => {
-          if ((x0 === x && sx.has(x)) || (y0 === y && sy.has(y))) return true;
-          for (const [ax, v, a, b] of near) {
-            const [u0, u, w0, w] = ax === "x" ? [x0, x, y0, y] : [y0, y, x0, x];
-            if (Math.abs(u0 - v) <= e && Math.abs(u - v) <= e && Math.abs(w - w0) >= mn && Math.min(w0, w) >= a - e && Math.max(w0, w) <= b + e) return true;
-          }
-          return false;
-        };
-        for (const layer of ["land", "lakes"]) for (const ring of S.base[lod][layer] || []) {
-          for (let j = 0; j < ring.length; j++) {
-            const [x, y] = ring[j], [px, py] = f(x / sc, y / sc);
-            if (j && !seam(ring[j - 1][0], ring[j - 1][1], x, y)) cp.lineTo(px, py); else cp.moveTo(px, py);
-          }
-        }
-        out[lod].coast = cp;
-      }
-    }
+    const out = {}, f = S.P.f, P0 = S.P;
+    for (const lod of ["lo", "hi"]) Object.defineProperty(out, lod, { enumerable: true, configurable: true, get() {
+      const v = lodPaths(lod, P0.f); Object.defineProperty(out, lod, { value: v, enumerable: true }); return v; } });   // this entry's own projection
     out.places = S.base.places.map(([name, lon, lat, rank, pop]) => { const [x, y] = f(lon, lat); return { name, x, y, rank, pop }; });
     out.towns = (S.base.towns || []).map(([name, lon, lat, pop]) => { const [x, y] = f(lon, lat); return { name, x, y, pop, town: true }; });
     out.regions = S.base.regions.map(([name, abbr, lon, lat]) => { const [x, y] = f(lon, lat); return { name, abbr, x, y }; });
