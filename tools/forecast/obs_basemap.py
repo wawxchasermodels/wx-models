@@ -7,7 +7,15 @@ Layers: land, lakes, state/province lines, country borders, populated places (ci
 in two detail levels (lo for zoomed-out views, hi for zoomed-in). Coordinates are lon/lat x 1000 as integers.
 Small-town labels come from GeoNames (cities500 + the Canada dump, CC BY 4.0, credit "GeoNames, geonames.org"), downloaded
 once into ~/.cache/geonames and baked into the JSON; the site never calls GeoNames at runtime.
-Run once; the output is a static file (about 1.2 MB) served with the site. Uses cartopy's Natural Earth downloader."""
+Run once; the output is a static file served with the site. Uses cartopy's Natural Earth downloader.
+
+11-23 (Benjamin 9:47 AM PT "On satellite, still need to draw the map lines for Hawaii, Alaska, and the eastern us"): the GOES-West
+full disk under every satellite view reaches far past BBOX (Hawaii is south of 24 N, the eastern US east of 88 W, the western
+Aleutians and Chukotka west of 180), so the lines stopped there and the clipped land rings drew fake straight "coastlines" along
+88 W, 24 N, 76 N and 180. The lines now continue over XBOX (longitudes are continuous: east of 180 is stored as lon - 360, so
+170 E = -190), drawn from the same Natural Earth layers at the same look. Everything inside BBOX is byte-identical to before
+(the extra rings are only the part outside BBOX, appended), and "seams" lists the clip edges the coast stroke must skip.
+Labels (places / towns / regions) keep BBOX. --keep-labels <old basemap.json> reuses them instead of downloading GeoNames."""
 import json, math, os, sys
 from shapely.geometry import Point
 from shapely.prepared import prep
@@ -16,7 +24,16 @@ from shapely.geometry import box, mapping
 from shapely.ops import unary_union
 
 BBOX = box(-180, 24, -88, 76)
-OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "forecast", "obs", "basemap.json")
+# 11-23: the line extension (continuous longitudes). 130 E to 10 W, 30 S to 89 N covers the whole GOES-West full disk the satellite views
+# can show (limb ~141 E / 56 W at the equator) plus the most zoomed-out Studio camera, with its own clip edges well off any view.
+XBOX = box(-230, -30, -10, 89)
+XTOL = {"lo": 0.03, "hi": 0.01}   # outside BBOX: only seen zoomed out (hi starts at 0.6 px/km, so 0.01 deg ~1 km stays under ~1 px)
+X_STATES = {"USA", "CAN", "MEX"}   # state / province lines outside BBOX: the same three countries the original box had
+SEAMS = {"x": [-230000, -180000, -88000, -10000], "y": [-30000, 24000, 76000, 89000]}
+_args = [a for a in sys.argv[1:] if not a.startswith("--")]
+KEEP = sys.argv[sys.argv.index("--keep-labels") + 1] if "--keep-labels" in sys.argv else None
+if KEEP: _args.remove(KEEP)
+OUT = _args[0] if _args else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "web", "forecast", "obs", "basemap.json")
 TOL = {"lo": 0.03, "hi": 0.006}
 
 
@@ -49,8 +66,8 @@ def split_water(lines, land):
     return out
 
 
-def rings(g, tol, polys):
-    g = g.intersection(BBOX).simplify(tol, preserve_topology=polys)
+def rings(g, tol, polys, clip=None):
+    g = g.intersection(BBOX if clip is None else clip).simplify(tol, preserve_topology=polys)
     out = []
     parts = getattr(g, "geoms", [g])
     for p in parts:
@@ -63,7 +80,7 @@ def rings(g, tol, polys):
             c = [[round(x * 1000), round(y * 1000)] for x, y in densify(list(p.coords))]
             if len(c) >= 2: out.append(c)
         elif hasattr(p, "geoms"):
-            out += rings(p, 0, polys)
+            out += rings(p, 0, polys, clip)
     return out
 
 
@@ -140,14 +157,58 @@ def towns(nat):
     return sorted(out, key=lambda p: -p[3])
 
 
+from shapely import affinity
+_EAST, _WEST = box(0, -90, 180, 90), box(-180, -90, 0, 90)
+
+
+def shifted(g):
+    """g with its eastern-hemisphere part moved to lon - 360 (continuous across the dateline for the Pacific-centred views)."""
+    out = []
+    for half, dx in ((_WEST, 0), (_EAST, -360)):
+        if g.intersects(half):
+            h = g.intersection(half)
+            if not h.is_empty: out.append(affinity.translate(h, xoff=dx) if dx else h)
+    return out
+
+
+def xgeoms(cat, name, keep=None):
+    out = []
+    for r in shp.Reader(shp.natural_earth("10m", cat, name)).records():
+        if keep and not keep(r.attributes): continue
+        out += [h for h in shifted(r.geometry) if h.intersects(XBOX)]
+    return out
+
+
+def extension(res):
+    """Append the lines outside BBOX (XBOX minus BBOX) to every line layer; inside BBOX nothing changes."""
+    X = XBOX.difference(BBOX)
+    land = unary_union(xgeoms("physical", "land"))
+    lakes = [g for g in xgeoms("physical", "lakes") if g.area > 0.02]
+    states = xgeoms("cultural", "admin_1_states_provinces_lines", lambda a: a.get("ADM0_A3") in X_STATES)
+    borders = xgeoms("cultural", "admin_0_boundary_lines_land")
+    for lod, tol in XTOL.items():
+        L = res[lod]
+        L["land"] += rings(land, tol, True, X)
+        L["lakes"] += sum((rings(g, tol, True, X) for g in lakes if g.area > (0.02 if lod == "hi" else 0.15)), [])
+        L["states"] += sum((rings(g, tol, False, X) for g in states), [])
+        bw = split_water(sum((rings(g, tol, False, X) for g in borders), []), land)
+        L["borders"] += bw[False]; L["borders_sea"] += bw[True]
+    res["linebox"] = [round(v) for v in XBOX.bounds]
+    res["seams"] = SEAMS
+
+
 def main():
     land = unary_union(geoms("physical", "land"))
     lakes = [g for g in geoms("physical", "lakes") if g.area > 0.02]
     states = geoms("cultural", "admin_1_states_provinces_lines")
     borders = geoms("cultural", "admin_0_boundary_lines_land")
-    nat = places()
-    res = {"credit": "Basemap: Natural Earth (public domain). Town names: GeoNames (CC BY 4.0)", "scale": 1000, "places": nat, "towns": towns(nat),
-           "regions": [list(r) for r in REGIONS]}
+    if KEEP:
+        old = json.load(open(KEEP))
+        res = {k: old[k] for k in ("credit", "scale", "places", "towns", "regions")}
+    else:
+        nat = places()
+        res = {"credit": "Basemap: Natural Earth (public domain). Town names: GeoNames (CC BY 4.0)", "scale": 1000, "places": nat, "towns": towns(nat),
+               "regions": [list(r) for r in REGIONS]}
     for lod, tol in TOL.items():
         res[lod] = {
             "land": rings(land, tol, True),
@@ -156,6 +217,7 @@ def main():
         }
         bw = split_water(sum((rings(g, tol, False) for g in borders), []), land)
         res[lod]["borders"], res[lod]["borders_sea"] = bw[False], bw[True]
+    extension(res)
     os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
     json.dump(res, open(OUT, "w"), separators=(",", ":"))
     print(OUT, os.path.getsize(OUT), "bytes", {k: {l: len(v) for l, v in res[k].items()} for k in TOL}, len(res["places"]), "places", len(res["towns"]), "towns")

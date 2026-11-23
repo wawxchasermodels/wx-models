@@ -95,7 +95,7 @@ const Obs = (() => {
 
   /* ---- basemap (Path2D in projected km, cached per projection) ---- */
   async function loadBase() {
-    const r = await fetch(HERE + "basemap.json");
+    const r = await fetch(HERE + "basemap.json?v=20261123lines");   // 11-23: versioned with the line extension (Hawaii / Alaska / eastern US)
     if (!r.ok) throw new Error("basemap " + r.status);
     S.base = await r.json();
   }
@@ -118,6 +118,23 @@ const Obs = (() => {
           if (closed) p.closePath();
         }
         out[lod][layer] = p;
+      }
+      // 11-23 (Benjamin "On satellite, still need to draw the map lines for Hawaii, Alaska, and the eastern us"): basemap.json now
+      // carries lines past its old 180-88 W / 24-76 N box. Land and lake rings are clipped polygons, so their straight clip edges
+      // ("seams": the old box edges and the new outer box) are filled but never stroked: the coast stroke skips any segment that
+      // runs exactly along a seam. Without "seams" (older basemap.json) the coast is stroked from the rings as before.
+      const sm = S.base.seams;
+      if (sm) {
+        const sx = new Set(sm.x), sy = new Set(sm.y), cp = new Path2D();
+        for (const layer of ["land", "lakes"]) for (const ring of S.base[lod][layer] || []) {
+          let pen = false;
+          for (let j = 0; j < ring.length; j++) {
+            const [x, y] = ring[j], [px, py] = f(x / sc, y / sc);
+            if (j && pen) { const [x0, y0] = ring[j - 1]; if ((x0 === x && sx.has(x)) || (y0 === y && sy.has(y))) { cp.moveTo(px, py); continue; } cp.lineTo(px, py); }
+            else { cp.moveTo(px, py); pen = true; }
+          }
+        }
+        out[lod].coast = cp;
       }
     }
     out.places = S.base.places.map(([name, lon, lat, rank, pop]) => { const [x, y] = f(lon, lat); return { name, x, y, rank, pop }; });
@@ -432,7 +449,7 @@ const Obs = (() => {
     // 11-03 underlays (radar / satellite from obsimg.js on the fast site): drawn over the land fill, under coast, borders, isobars and stations
     for (const fn of S.hooks.under) { g.save(); try { fn(g, S); } catch (e) { /* an underlay never breaks the map */ } g.restore(); }
     const lw = (px) => px / S.k;
-    g.strokeStyle = C.coast; g.lineWidth = lw(0.8); g.stroke(P.land); g.stroke(P.lakes);
+    g.strokeStyle = C.coast; g.lineWidth = lw(0.8); if (P.coast) g.stroke(P.coast); else { g.stroke(P.land); g.stroke(P.lakes); }   // 11-23: seam-free coast
     g.strokeStyle = C.state; g.lineWidth = lw(1); g.stroke(P.states);
     g.strokeStyle = C.border; g.lineWidth = lw(1.4); g.stroke(P.borders);
     if (P.borders_sea) { g.setLineDash([lw(5), lw(4)]); g.lineWidth = lw(1.2); g.stroke(P.borders_sea); g.setLineDash([]); }   // boundary through water
