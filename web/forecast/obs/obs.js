@@ -117,9 +117,10 @@ const Obs = (() => {
     const sx = new Set(sm.x), sy = new Set(sm.y), e = (sm.tol && sm.tol[lod]) || 0, mn = sm.min || 0, near = sm.near || [];
     const seam = (x0, y0, x, y) => {
       if ((x0 === x && sx.has(x)) || (y0 === y && sy.has(y))) return true;
-      for (const [ax, v, a, b] of near) {
-        const [u0, u, w0, w] = ax === "x" ? [x0, x, y0, y] : [y0, y, x0, x];
-        if (Math.abs(u0 - v) <= e && Math.abs(u - v) <= e && Math.abs(w - w0) >= mn && Math.min(w0, w) >= a - e && Math.max(w0, w) <= b + e) return true;
+      for (let i = 0; i < near.length; i++) {   // allocation-free: runs for every segment once per basemap
+        const n = near[i], v = n[1], ix = n[0] === "x";
+        const u0 = ix ? x0 : y0, u = ix ? x : y, w0 = ix ? y0 : x0, w = ix ? y : x;
+        if (Math.abs(u0 - v) <= e && Math.abs(u - v) <= e && Math.abs(w - w0) >= mn && Math.min(w0, w) >= n[2] - e && Math.max(w0, w) <= n[3] + e) return true;
       }
       return false;
     };
@@ -142,7 +143,7 @@ const Obs = (() => {
           if (j) p.lineTo(px, py); else p.moveTo(px, py);
           if (lf) { if (j && !(sf && sf[j])) cp.lineTo(px, py); else cp.moveTo(px, py); }
         }
-        if (closed) p.closePath();
+        // rings already repeat their first point; no closePath (Chromium Path2D closePath is superlinear in contour count: 1.2 s vs 13 ms here). fill() closes implicitly.
       });
       out[layer] = p;
     }
