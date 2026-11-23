@@ -125,13 +125,19 @@ const Obs = (() => {
       // runs exactly along a seam. Without "seams" (older basemap.json) the coast is stroked from the rings as before.
       const sm = S.base.seams;
       if (sm) {
-        const sx = new Set(sm.x), sy = new Set(sm.y), cp = new Path2D();
+        const sx = new Set(sm.x), sy = new Set(sm.y), cp = new Path2D(), e = (sm.tol && sm.tol[lod]) || 0, mn = sm.min || 0, near = sm.near || [];
+        const seam = (x0, y0, x, y) => {
+          if ((x0 === x && sx.has(x)) || (y0 === y && sy.has(y))) return true;
+          for (const [ax, v, a, b] of near) {
+            const [u0, u, w0, w] = ax === "x" ? [x0, x, y0, y] : [y0, y, x0, x];
+            if (Math.abs(u0 - v) <= e && Math.abs(u - v) <= e && Math.abs(w - w0) >= mn && Math.min(w0, w) >= a - e && Math.max(w0, w) <= b + e) return true;
+          }
+          return false;
+        };
         for (const layer of ["land", "lakes"]) for (const ring of S.base[lod][layer] || []) {
-          let pen = false;
           for (let j = 0; j < ring.length; j++) {
             const [x, y] = ring[j], [px, py] = f(x / sc, y / sc);
-            if (j && pen) { const [x0, y0] = ring[j - 1]; if ((x0 === x && sx.has(x)) || (y0 === y && sy.has(y))) { cp.moveTo(px, py); continue; } cp.lineTo(px, py); }
-            else { cp.moveTo(px, py); pen = true; }
+            if (j && !seam(ring[j - 1][0], ring[j - 1][1], x, y)) cp.lineTo(px, py); else cp.moveTo(px, py);
           }
         }
         out[lod].coast = cp;

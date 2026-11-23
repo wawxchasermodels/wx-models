@@ -29,7 +29,12 @@ BBOX = box(-180, 24, -88, 76)
 XBOX = box(-230, -30, -10, 89)
 XTOL = {"lo": 0.03, "hi": 0.01}   # outside BBOX: only seen zoomed out (hi starts at 0.6 px/km, so 0.01 deg ~1 km stays under ~1 px)
 X_STATES = {"USA", "CAN", "MEX"}   # state / province lines outside BBOX: the same three countries the original box had
-SEAMS = {"x": [-230000, -180000, -88000, -10000], "y": [-30000, 24000, 76000, 89000]}
+SEAMS = {"x": [-230000, -180000, -88000, -10000], "y": [-30000, 24000, 76000, 89000],
+         # the BBOX rings were clipped before they were simplified, so a few of their clip edges end on a coast vertex just off the
+         # edge (e.g. 24 N across Mexico ends at 107.085 W, 24.015 N). "near" = [axis, value, from, to] edges where a segment with both
+         # ends within tol[lod] of the edge, inside its span and at least min long, is a clip edge too (tiny real islets stay drawn)
+         "near": [["x", -180000, 24000, 76000], ["x", -88000, 24000, 76000], ["y", 24000, -180000, -88000], ["y", 76000, -180000, -88000]],
+         "tol": {"lo": 30, "hi": 6}, "min": 300}
 _args = [a for a in sys.argv[1:] if not a.startswith("--")]
 KEEP = sys.argv[sys.argv.index("--keep-labels") + 1] if "--keep-labels" in sys.argv else None
 if KEEP: _args.remove(KEEP)
@@ -67,7 +72,10 @@ def split_water(lines, land):
 
 
 def rings(g, tol, polys, clip=None):
-    g = g.intersection(BBOX if clip is None else clip).simplify(tol, preserve_topology=polys)
+    # BBOX (original lines): clip, then simplify, exactly as before. Extension (clip given): simplify, then clip, so every clip edge
+    # stays exactly on its seam line (simplifying after the clip let a seam end on a nearby coast vertex, e.g. 87.99 W in Hudson Bay,
+    # and that slanted seam was then stroked as a fake coastline).
+    g = g.intersection(BBOX).simplify(tol, preserve_topology=polys) if clip is None else g.simplify(tol, preserve_topology=polys).intersection(clip)
     out = []
     parts = getattr(g, "geoms", [g])
     for p in parts:
