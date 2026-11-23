@@ -132,19 +132,44 @@ const Obs = (() => {
     });
     return (S.seamCache[lod] = out);
   }
-  function lodPaths(lod, f) {
-    const sc = S.base.scale, out = {}, fl = seamFlags(lod), cp = fl ? new Path2D() : null;
+  // 11-23: the basemap now covers the whole GOES-West disk, so build each Path2D only from rings whose projected box
+  // touches a window around the view. Software GL (and slow GPUs) pay raster cost for every segment in a path,
+  // on-screen or not. Projected points are computed once per projection+LOD; the window snaps to a power-of-two
+  // cell grid, so pans and small zooms reuse the same paths. Bbox culling is safe for evenodd fills: a dropped
+  // ring (or hole) lies wholly outside the window, so nothing visible changes.
+  function lodProj(lod, f) {
+    const sc = S.base.scale, L = {};
     for (const [layer, rings] of Object.entries(S.base[lod])) {
-      const p = new Path2D(), closed = layer === "land" || layer === "lakes", lf = cp && closed ? fl[layer] : null;
+      let n = 0; for (const r of rings) n += r.length;
+      const xy = new Float64Array(2 * n), bb = new Float64Array(4 * rings.length); let o = 0;
       rings.forEach((ring, i) => {
-        const sf = lf && lf[i];
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (let j = 0; j < ring.length; j++) {
-          const [px, py] = f(ring[j][0] / sc, ring[j][1] / sc);
+          const [px, py] = f(ring[j][0] / sc, ring[j][1] / sc); xy[o++] = px; xy[o++] = py;
+          if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+        }
+        bb[4 * i] = x0; bb[4 * i + 1] = y0; bb[4 * i + 2] = x1; bb[4 * i + 3] = y1;
+      });
+      L[layer] = { rings, xy, bb };
+    }
+    return L;
+  }
+  function lodPaths(lod, L, win) {
+    const out = {}, fl = seamFlags(lod), cp = fl ? new Path2D() : null, [wx0, wy0, wx1, wy1] = win || [-Infinity, -Infinity, Infinity, Infinity];
+    for (const [layer, { rings, xy, bb }] of Object.entries(L)) {
+      const p = new Path2D(), closed = layer === "land" || layer === "lakes", lf = cp && closed ? fl[layer] : null;
+      let o = 0;
+      for (let i = 0; i < rings.length; i++) {
+        const n = rings[i].length, o0 = o; o += 2 * n;
+        if (bb[4 * i + 2] < wx0 || bb[4 * i] > wx1 || bb[4 * i + 3] < wy0 || bb[4 * i + 1] > wy1) continue;
+        const sf = lf && lf[i];
+        for (let j = 0, q = o0; j < n; j++, q += 2) {
+          const px = xy[q], py = xy[q + 1];
           if (j) p.lineTo(px, py); else p.moveTo(px, py);
           if (lf) { if (j && !(sf && sf[j])) cp.lineTo(px, py); else cp.moveTo(px, py); }
         }
         // rings already repeat their first point; no closePath (Chromium Path2D closePath is superlinear in contour count: 1.2 s vs 13 ms here). fill() closes implicitly.
-      });
+      }
       out[layer] = p;
     }
     if (cp) out.coast = cp;
@@ -153,9 +178,15 @@ const Obs = (() => {
   function paths() {
     const key = S.P.key;
     if (S.pathCache[key]) return S.pathCache[key];
-    const out = {}, f = S.P.f, P0 = S.P;
-    for (const lod of ["lo", "hi"]) Object.defineProperty(out, lod, { enumerable: true, configurable: true, get() {
-      const v = lodPaths(lod, P0.f); Object.defineProperty(out, lod, { value: v, enumerable: true }); return v; } });   // this entry's own projection
+    const out = {}, f = S.P.f, P0 = S.P, proj = {}, win = { lo: new Map(), hi: new Map() };
+    // out.at(lod, cx, cy, k, w, h): paths for a view; cached per snapped window (last 6 per LOD)
+    out.at = (lod, cx, cy, k, w, h) => {
+      const L = proj[lod] || (proj[lod] = lodProj(lod, P0.f));   // this entry's own projection
+      const c = Math.pow(2, Math.ceil(Math.log2(Math.max(w, h, 1) / k))), ix = Math.floor(cx / c), iy = Math.floor(cy / c), wk = c + ":" + ix + ":" + iy, M = win[lod];
+      let v = M.get(wk);
+      if (!v) { v = lodPaths(lod, L, [(ix - 1) * c, (iy - 1) * c, (ix + 2) * c, (iy + 2) * c]); M.set(wk, v); if (M.size > 6) M.delete(M.keys().next().value); }
+      return v;
+    };
     out.places = S.base.places.map(([name, lon, lat, rank, pop]) => { const [x, y] = f(lon, lat); return { name, x, y, rank, pop }; });
     out.towns = (S.base.towns || []).map(([name, lon, lat, pop]) => { const [x, y] = f(lon, lat); return { name, x, y, pop, town: true }; });
     out.regions = S.base.regions.map(([name, abbr, lon, lat]) => { const [x, y] = f(lon, lat); return { name, abbr, x, y }; });
@@ -460,7 +491,7 @@ const Obs = (() => {
     if (!S.shown || !S.base || !S.w || !S.P) return;
     const c = $("obs-canvas"), g = c.getContext("2d"), d = S.dpr, PP = paths();
     g.setTransform(d, 0, 0, d, 0, 0); g.fillStyle = C.water; g.fillRect(0, 0, S.w, S.h);
-    const P = PP[S.k > 0.6 ? "hi" : "lo"];
+    const P = PP.at(S.k > 0.6 ? "hi" : "lo", S.cx, S.cy, S.k, S.w, S.h);
     g.setTransform(d * S.k, 0, 0, d * S.k, d * (S.w / 2 - S.cx * S.k), d * (S.h / 2 - S.cy * S.k));
     g.lineJoin = "round";
     g.fillStyle = C.land; g.fill(P.land, "evenodd");
