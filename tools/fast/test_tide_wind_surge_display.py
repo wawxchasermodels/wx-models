@@ -40,7 +40,7 @@ def main():
         ('Wind surge (now)', "fillDetails must show current wind surge when not hovering"),
         ('Peak forecast wind surge', "fillDetails must show peak forecast wind surge"),
         ("fillDetails();", "readout/clearHover must refresh Details"),
-        ("tide.js?v=20261123wndux1", "index.html must cache-bust the new tide.js"),
+        ("tide.js?v=20261123wndux2", "index.html must cache-bust the new tide.js"),
     ]:
         # tide.js?v is in html, others in js or html
         if needle not in js and needle not in html:
@@ -60,6 +60,10 @@ def main():
         return fail("Wind surge ON and OFF chip styles must differ")
     if m_gen and m_on.group(1) == m_gen.group(1):
         return fail("Wind surge ON style must be more distinct than the generic pressed chip")
+
+
+    if "interp(D.condOn, t)" not in js or "interp(D.condOff, t)" not in js:
+        return fail("windAt must fall back to Conditional-on minus Conditional-off when R2 parts are sparse")
 
     # peakForecastWind contract: later higher peak wins; ties keep the earlier time.
     now = 100

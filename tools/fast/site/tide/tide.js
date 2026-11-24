@@ -1268,9 +1268,19 @@ function statsBox(c, x, y, w, h, s, F) {
 
 let geom = null, hoverT = null, hoverRaf = 0;
 function windAt(t) {
-  if (!D || !D.partsAt || t == null) return null;
-  const w = D.partsAt(t).wind;
-  return (w != null && isFinite(w)) ? w : null;
+  if (!D || t == null) return null;
+  if (D.partsAt) {
+    const w = D.partsAt(t).wind;
+    if (w != null && isFinite(w)) return w;
+  }
+  // R2 snapshots only store parts at a couple of times (latest obs, SST fc end).
+  // The precomputed Conditional-on minus Conditional-off series is the same wind term
+  // (windTest identity) and is stored for every forecast hour.
+  if (D.condOn && D.condOff) {
+    const on = interp(D.condOn, t), off = interp(D.condOff, t);
+    if (on != null && off != null && isFinite(on) && isFinite(off)) return on - off;
+  }
+  return null;
 }
 function peakForecastWind(fromT) {
   if (!D || !D.partsAt) return null;
