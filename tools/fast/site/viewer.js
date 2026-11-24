@@ -3083,8 +3083,8 @@ window.studioPassChart = async function (run, name, w, h) {
 };
 // Pass summit elevations, ft (WSDOT MountainPass feed, wsdot.com/Travel/Real-time/Service/api/MountainPass/Details/<id>, read
 // 10-30-26 8:15 PM; same as temp_maps.WA_PASSES, checked 10-24 against USGS 3DEP). BC: DriveBC summit heights (fast_encode).
-const PASS_ELEV = { Snoqualmie: 3022, Stevens: 4061, White: 4500, Chinook: 5430, Blewett: 4102, Sherman: 5575, Satus: 3107, Wauconda: 4310,
-                    Disautel: 3252, Coquihalla: 4081, Allison: 4403, Duffey: 4199 };
+const PASS_ELEV = { Snoqualmie: 3022, Stevens: 4061, White: 4500, Chinook: 5430, Blewett: 4102, Sherman: 5575, Satus: 3107, Harts: 6200,
+                    Wauconda: 4310, Disautel: 3252, Coquihalla: 4081, Allison: 4403, Duffey: 4199 };
 // 10-30 8:10 PM (Benjamin: "I don't see it on the phone. Show the lowest freezing level in feet. Next to every pass, show the
 // elevation of the pass."): elevation under each pass name; lowest freezing level is the 2nd column (it was the last one, off
 // the right edge of a phone); blue when it drops below the summit. Models without a freezing level (ECMWF IFS / AIFS / ensembles

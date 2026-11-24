@@ -162,7 +162,7 @@ def town_slots(TM, vid, layer_fig, i0, i1, j0, j1, rs_, passes=False):
     return fig, slots
 
 # 11-02 (Benjamin t2105u "Passes need to be added to maps on Washington wide for loops"): the Washington view's mountain passes
-# (temp_maps.WA_PASSES: Snoqualmie, Stevens, White, Chinook, Blewett, Sherman, Satus, Wauconda, Disautel; the 10-25 list without
+# (temp_maps.WA_PASSES: Snoqualmie, Stevens, White, Chinook, Blewett, Sherman, Satus, Harts, Wauconda, Disautel; the 10-25 list without
 # Washington / Loup Loup / Cayuse) drawn on the wide view's town layer the same way as on the Washington view: small plum triangle +
 # italic name (temp_maps.pass_labels), names only (no numbers: keeps the loop frames uncluttered). Placed after the towns, clear of
 # every town name, number slot and dot; a name that does not fit is dropped (its triangle stays). Town placement is unchanged.

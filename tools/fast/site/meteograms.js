@@ -106,7 +106,7 @@ const MEM_POINTS = ["Seattle", "Tacoma", "Everett", "Arlington", "Bellingham", "
   "Ocean Shores", "Spokane", "Yakima", "Wenatchee", "Tri-Cities", "Walla Walla", "Moses Lake", "Ellensburg", "Pullman", "Omak",
   "Bellevue", "Granite Falls", "Mount Vernon", "Leavenworth", "North Bend", "Enumclaw", "Longview", "Centralia", "Port Townsend",
   "Sequim", "Chelan", "Winthrop", "Colville", "Packwood", "Skykomish", "Goldendale", "Shelton", "Monroe",
-  "Snoqualmie", "Stevens", "White", "Blewett", "Chinook", "Satus", "Sherman", "Wauconda", "Disautel"];
+  "Snoqualmie", "Stevens", "White", "Blewett", "Chinook", "Satus", "Sherman", "Harts", "Wauconda", "Disautel"];
 const placeLabel = (p) => (p.k === "pass" ? `${p.n} Pass` : p.n);
 function townList(sec, pts) {   // [{id, label, pt, old}]
   const byN = new Map(pts.map((p) => [p.n, p])), out = [], used = new Set();
