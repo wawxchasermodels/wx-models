@@ -2371,22 +2371,18 @@ function fitFrames() {
     let d = topMap - (cvh.getBoundingClientRect().top + scrollY);
     if (d > 0.25) st.style.marginTop = d + "px";
     else if (d < -0.25 && pnl) {
-      // 11-19 (t3247u / t3248s12961): never cap the mode panel below its needed height (Meteogram
-      // iframe ~118px plus Model / Town / Product pickers; Pass model row). If the Map bar is
-      // shorter than that panel, leave the panel full height and let the frames sit lower.
+      // 11-23 (t3350u): frames stay at Map y even when a mode panel is taller than
+      // the Map bar (Active Alerts chip rows were dropping the frames 75–135 px).
+      // Cap the panel and scroll the extra content. Keep a minimum height so the
+      // Studio switch and the first picker row stay usable (body.sinline #mgp is
+      // already min-height 47px).
       const natural = pnl.getBoundingClientRect().height;
-      const mgf = document.getElementById("mgf"), pfp = document.getElementById("pfp");
-      const vis = (e) => e && getComputedStyle(e).display !== "none";
-      const pad = (() => { const s = getComputedStyle(pnl); return (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0) + (parseFloat(s.borderTopWidth) || 0) + (parseFloat(s.borderBottomWidth) || 0); })();
-      let inner = 0;
-      if (vis(mgf)) inner = Math.max(inner, parseFloat(getComputedStyle(mgf).height) || 118, mgf.scrollHeight || 0);
-      if (vis(pfp)) inner = Math.max(inner, pfp.scrollHeight || pfp.getBoundingClientRect().height || 40);
-      const need = Math.max(24, natural, pnl.scrollHeight || 0, inner ? inner + pad : 0);
-      const proposed = natural + d;
-      if (proposed >= need - 0.5) {
-        pnl.style.maxHeight = proposed + "px"; pnl.style.overflowY = "auto";
-        d = topMap - (cvh.getBoundingClientRect().top + scrollY); if (Math.abs(d) > 0.25) st.style.marginTop = d + "px";
-      }
+      const minH = 56;
+      const proposed = Math.max(minH, natural + d);
+      pnl.style.maxHeight = proposed + "px";
+      pnl.style.overflowY = "auto";
+      pnl.style.touchAction = "pan-y";
+      d = topMap - (cvh.getBoundingClientRect().top + scrollY); if (Math.abs(d) > 0.25) st.style.marginTop = d + "px";
     }
   }
   if (bd.classList.contains("obsunder")) {   // 11-20 t3264u: Observations status line under the drawn 16:9 frame, else back in the panel
