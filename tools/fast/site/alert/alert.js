@@ -532,6 +532,24 @@ const Alerts = (() => {
     }
   }
 
+  // 11-23 (Benjamin t3343u/t3344u): NWS keeps cancelled notices in the active feed
+  // (messageType is often still "Alert"; response AllClear, VTEC O.CAN., headline
+  // "has been cancelled"). Drop those so a cancelled warning cannot paint on top of
+  // a replacement advisory. expires is an update-by time, not event end — never
+  // drop an alert only because expires is in the past.
+  function isCancelledAlert(a) {
+    const p = (a && a.properties) || {};
+    if (p.messageType === "Cancel") return true;
+    if (p.response === "AllClear") return true;
+    const params = p.parameters || {};
+    const raw = [].concat(p.VTEC || p.vtec || []).concat(params.VTEC || params.vtec || []);
+    const vtec = raw.map((x) => String(x || "")).join(" ");
+    if (/\.CAN\./.test(vtec)) return true;
+    const text = `${p.headline || ""} ${p.description || ""}`;
+    if (/has been cancelled|\bis cancelled\b/i.test(text)) return true;
+    return false;
+  }
+
   async function loadAlerts() {
     status("Loading alerts…");
     try {
@@ -563,7 +581,7 @@ const Alerts = (() => {
       }
       // Coverage: WA land + marine, bordering OR/ID counties, and the Oregon coast (t2815u).
       const WA_BOX = { lon0: -126.6, lon1: -115.85, lat0: 41.9, lat1: 49.2 };
-      const feats0 = (data.features || []).filter((a) => {
+      const feats0 = (data.features || []).filter((a) => !isCancelledAlert(a)).filter((a) => {
         const zones = (a.properties && a.properties.affectedZones) || [];
         if (!zones.length) return !!a.geometry;
         return zones.some((z) => S.zones.has(zoneId(z)) || S.zones.has(z));
@@ -1178,7 +1196,7 @@ const Alerts = (() => {
   }
 
   return {
-    show, hide, redraw: req, drawNow: draw, load: loadAlerts,
+    show, hide, redraw: req, drawNow: draw, load: loadAlerts, isCancelledAlert,
     fitToSelection, titleText, eventTypes, coverSafe, mercXY, llToXY, approxViewLL, hitAt, cssToLonLat,
     layoutTowns, paintFrameTowns, paintFrameScene, paintFrameEdges, paintFrameRoads, layoutRoads, roadsForZoom, townFrameStyle, townBudget, settleFrameLabels, frameUnproject,
     alertsAt, readoutModel, openAt, dismissReadout, isMapClick, frameProject, mapPixels: () => MAP_PX,

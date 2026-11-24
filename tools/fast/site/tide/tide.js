@@ -1267,6 +1267,29 @@ function statsBox(c, x, y, w, h, s, F) {
 }
 
 let geom = null, hoverT = null, hoverRaf = 0;
+function windAt(t) {
+  if (!D || !D.partsAt || t == null) return null;
+  const w = D.partsAt(t).wind;
+  return (w != null && isFinite(w)) ? w : null;
+}
+function peakForecastWind(fromT) {
+  if (!D || !D.partsAt) return null;
+  const t0 = fromT != null ? fromT : D.now;
+  if (t0 == null) return null;
+  const series = (D.condOn && D.condOn.length) ? D.condOn : (D.cond || []);
+  let best = null;
+  for (const p of series) {
+    const t = p[0];
+    if (t < t0) continue;
+    const w = windAt(t);
+    if (w == null) continue;
+    if (!best || w > best.w + 1e-12 || (Math.abs(w - best.w) <= 1e-12 && t < best.t)) best = { t, w };
+  }
+  return best;
+}
+function whenLabel(t) {
+  return `${fDay.format(new Date(t))} ${fTime.format(new Date(t))} ${zoneName(t)}`;
+}
 function readout(t) {
   if (!D || t == null) return null;
   const p = interp(D.pred, t), o = interp(D.obs, t), cc = interp(D.cond, t);
@@ -1276,11 +1299,20 @@ function readout(t) {
   if (o != null) rows.push({ k: "obs", lab: "Observed", col: COL.obs, v: o });
   if (vv != null) rows.push({ k: "ver", lab: "Conditional, verified", col: COL.ver, v: vv });
   if (cc != null) rows.push({ k: "cond", lab: "Conditional Prediction", col: COL.cond, v: cc });
+  // 11-23 (Benjamin t3345u): show the wind-surge contribution at the hovered time when the chip is on.
+  if (T.wind) {
+    const w = windAt(t);
+    if (w != null) rows.push({ k: "wind", lab: "Wind surge", col: COL.cond, v: w });
+    else rows.push({ k: "wind", lab: "Wind surge", col: COL.cond, v: null, missing: true });
+  }
   if (T.flood) for (const f of D.floods) rows.push({ k: "flood-" + f.k, lab: f.lab + " flood", col: FCOL[f.k], v: f.v, flood: true });
   const time = `${fDay.format(new Date(t))} ${fTime.format(new Date(t))} ${zoneName(t)}`;
-  const bits = rows.map((r) => `<span class="tv" style="color:${r.col}">${r.lab} ${r.v.toFixed(2)} ft</span>`);
-  // Term figures stay in the Details panel, not in the hover/tap readout.
+  const bits = rows.map((r) => r.v == null
+    ? `<span class="tv" style="color:${r.col}">${r.lab} unavailable</span>`
+    : `<span class="tv" style="color:${r.col}">${r.lab} ${r.v.toFixed(2)} ft</span>`);
+  // Term figures stay in the Details panel, not in the hover/tap readout (except Wind surge, which is the chip's effect).
   const html = `<span class="tt">${time}</span>` + bits.join("");
+  fillDetails();
   return { t, rows, html };
 }
 function overlaps(a, b, eps) { eps = eps || 0.5; return a.x + a.w > b.x + eps && b.x + b.w > a.x + eps && a.y + a.h > b.y + eps && b.y + b.h > a.y + eps; }
@@ -1334,7 +1366,7 @@ function placeTip(cssX, cssY) {
   const x = geom ? geom.X(hoverT) : cssX;
   window.__tideHover = { t: hoverT, x, y0: geom ? geom.Y0 : 0, y1: geom ? geom.Y1 : 0, rows: info.rows, tip: tipCv, plot: plotCv, layout: geom && geom.layout, regions: geom ? { plot: plotCv, legend: geom.legend, axis: geom.axis, axisY: geom.axisY, stats: geom.stats, notes: geom.notes, slot: geom.slot } : null };
 }
-function clearHover() { hoverT = null; window.__tideHover = null; const tip = $("tip"); if (tip) tip.hidden = true; if (!STUDIO) draw(); }
+function clearHover() { hoverT = null; window.__tideHover = null; const tip = $("tip"); if (tip) tip.hidden = true; fillDetails(); if (!STUDIO) draw(); }
 function applyHover(clientX, clientY, fromTouch) {
   if (!D || !geom) return;
   const cv = $("tc"), b = cv.getBoundingClientRect(), x = clientX - b.left, y = clientY - b.top;
@@ -1365,7 +1397,9 @@ function fillDetails() {
   const el = $("details"); if (!el || !D) return;
   const lastObs = D.obs.length ? D.obs[D.obs.length - 1] : null;
   const tRef = lastObs ? lastObs[0] : D.now;
-  const pt = D.partsAt ? D.partsAt(tRef) : {};
+  const tHover = (hoverT != null) ? hoverT : null;
+  const tCur = tHover != null ? tHover : (D.now != null ? D.now : tRef);
+  const pt = D.partsAt ? D.partsAt(tHover != null ? tHover : tRef) : {};
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   const bits = [];
   if (D.proxy) bits.push(row("Observed source", `No NOAA gauge at this location. Official prediction is the ${D.proxy.predName} (${D.proxy.pred}) subordinate tide (from ${D.proxy.ref}). The observed line is that prediction plus the Port Townsend (9444900) residual (observed minus predicted).`));
@@ -1387,7 +1421,13 @@ function fillDetails() {
   } else bits.push(row("Sea temperature", "unavailable; warm-water term set to 0 ft"));
   if (pt.offset5 != null) bits.push(row("Held leftover", `${sgn(pt.offset5, 2)} ft (5-day mean after pressure and sea temperature)`));
   if (pt.leftover != null) bits.push(row("Fade to latest observation", `${sgn(pt.leftover, 2)} ft at the newest reading, fading over 12 hours`));
-  if (T.wind && pt.wind != null) bits.push(row("Wind surge", `${sgn(pt.wind, 2)} ft`));
+  if (T.wind) {
+    const wCur = windAt(tCur);
+    const lab = tHover != null ? "Wind surge (hovered)" : "Wind surge (now)";
+    bits.push(row(lab, wCur != null ? `${sgn(wCur, 2)} ft at ${whenLabel(tCur)}` : "unavailable"));
+    const pk = peakForecastWind(D.now);
+    bits.push(row("Peak forecast wind surge", pk ? `${sgn(pk.w, 2)} ft at ${whenLabel(pk.t)}` : "unavailable"));
+  }
   if (D.aifs && D.aifs.run) bits.push(row("Pressure forecast", `AIFS ENS ${String(D.aifs.run)}` + (D.aifs.src && D.aifs.src !== "aifs-ens-mean" ? ` (${D.aifs.src})` : "")));
   else if (D.aifs && D.aifs.src) bits.push(row("Pressure forecast", D.aifs.src));
   if (T.wind && D.cyc) bits.push(row("Surge model", new Date(D.cyc.t).toISOString().replace("T", " ").replace(".000Z", " UTC")));
@@ -1549,7 +1589,7 @@ window.TIDE = {
     rNow: D.rNow, rSlow: D.rSlow, bias: D.bias, flood: D.flood, floods: D.floods, floodSkip: D.floodSkip, floodOn: !!T.flood, floodDrawn: window.__tideFloodDrawn || [], floodLabels: window.__tideFloodLabels || [], floodLabelNote: window.__tideFloodLabelNote || null, legend: window.__tideLegend || [], hover: window.__tideHover || null, sid: D.sid, start: D.R.start, end: D.R.end, now: D.now,
     statsBox: window.__tideStatsBox || null, chrome: window.__tideChrome || null, arch: ARCH, calib: D.calib ? D.calib.c.map((b) => b.corr) : null, calibBg: D.calibBg ? { t: D.calibBg.t, c: D.calibBg.c.map((b) => b.corr) } : null, ver: D.ver.length, verHindcast: D.ver.filter((p) => !p[2]).length, issues: D.nIssues, archived: D.nArchive, vl: D.vl, sd: D.sd, stats: D.stats,
     condAboveFrac: D.cond.length ? D.cond.filter(([t, v]) => v >= (interp(D.pred, t) || 0)).length / D.cond.length : null, sharp: window.__tideSharp || null, windOn: !!T.wind, windCycle: D.windCycle || null, sst: D.sst || null, aifs: D.aifs || null, windTest: window.__tideWindTest || null, nowLabel: window.__tideNowLabel || null, products: productsLine(!!T.wind, D.sst, D.aifs, D.obsP, D.sid), zoom: { z: zoom.z, t0: zoom.t0, t1: zoom.t1, v0: zoom.v0, v1: zoom.v1, active: zoomActive() }, floodBanner: window.__tideFloodBanner || null, detailsOpen: detailsOpen(), canvasNotes: window.__tideCanvasNotes || null, predSid: D.predSid || D.sid, residualSid: D.residualSid || null, proxyNote: D.proxyNote || null, stage: D.stage, condStart: D.cond.length ? D.cond[0][0] : null, condEnd: D.cond.length ? D.cond[D.cond.length - 1][0] : null, predEnd: D.pred.length ? D.pred[D.pred.length - 1][0] : null, condTail: D.condTail || null, r2Overlap: D.r2Overlap || null, overlap: window.__tideOverlap || null, tailNote: window.__tideTailNote || null } : { err: window.__tideErr || null },
-  setDetailsOpen, detailsOpen, fillDetails
+  setDetailsOpen, detailsOpen, fillDetails, windAt, peakForecastWind, whenLabel
 };
 if (HEADLESS) {   // tools/fast/tide_archive/tide_r2_build.py: build one station's default chart and return the file contents
   window.TIDE.build = async (key) => { T.st = key; T.vl = 24; T.sd = 7; T.days = 9; T.from = ""; T.wind = false; D = null; window.__tideErr = null;
