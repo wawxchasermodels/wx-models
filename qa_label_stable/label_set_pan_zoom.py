@@ -73,34 +73,48 @@ JS_SNAP = """() => {
   return { view: S_.view || '', pid: S_.prod || new URLSearchParams(location.search).get('prod') || '', frames: out };
 }"""
 
-JS_PAN = """({k, zoom, dx, dy}) => {
-  if (typeof studioCamEnd === 'function') studioCamEnd(k);
-  const fr = { dx, dy, zoom };
-  if (typeof setFr === 'function') setFr(k, fr);
-  // clamp through crop, then render
-  const r = (typeof crop === 'function') ? crop(k, getFr(k)) : null;
-  if (r && r.bx != null) {
-    const f2 = getFr(k);
-    f2.dx = (r.bx - r.cx) * r.kk; f2.dy = (r.by - r.cy) * r.kk; f2.zoom = zoom;
-    setFr(k, f2);
-  }
-  if (typeof render === 'function') render(k);
-  return true;
-}"""
+async def set_zoom(pg, z):
+    await pg.evaluate("""(z) => {
+      const el = document.getElementById('zh');
+      if (!el) return false;
+      el.value = String(Math.round(z * 100));
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }""", z)
+    await pg.wait_for_timeout(200)
 
-async def wait_towns(pg, timeout=120000):
-    await pg.wait_for_function(JS_READY, timeout=timeout)
+async def reset_frame(pg):
+    btn = pg.locator("#fh button[data-a='reset']")
+    if await btn.count():
+        await btn.click(timeout=10000)
+        await pg.wait_for_timeout(200)
+
+async def pan_drag(pg, dx, dy):
+    """dx, dy are in frame pixels on the 16:9 1920-wide canvas."""
+    if not dx and not dy:
+        return
+    loc = pg.locator("#ch")
+    box = await loc.bounding_box()
+    if not box or box["width"] < 20:
+        return
+    scale = 1920 / box["width"]
+    cx = box["x"] + box["width"] / 2
+    cy = box["y"] + box["height"] / 2
+    await pg.mouse.move(cx, cy)
+    await pg.mouse.down()
+    await pg.mouse.move(cx + dx / scale, cy + dy / scale, steps=8)
+    await pg.mouse.up()
+    await pg.wait_for_timeout(250)
 
 async def shot(pg, path):
-    # horizontal frame if present, else full page
-    el = await pg.query_selector("canvas#fh, canvas[data-k='h'], #f-h canvas, .frame.h canvas")
-    if not el:
-        # try any studio frame canvas
-        el = await pg.query_selector("#fh, #frame-h canvas, canvas")
-    if el:
-        await el.screenshot(path=str(path), type="jpeg", quality=80)
+    loc = pg.locator("#ch")
+    if await loc.count():
+        await loc.screenshot(path=str(path), type="jpeg", quality=82)
     else:
-        await pg.screenshot(path=str(path), type="jpeg", quality=80, full_page=False)
+        await pg.screenshot(path=str(path), type="jpeg", quality=82, full_page=False)
+
+async def wait_towns(pg, timeout=90000):
+    await pg.wait_for_function(JS_READY, timeout=timeout)
 
 async def main():
     log = {"tag": TAG, "url": B, "cases": [], "fail": [], "pageerror": []}
@@ -119,9 +133,9 @@ async def main():
                 log["fail"].append(f"no run for {MODEL}")
                 await ctx.close(); continue
             # discover view ids once
-            await pg.goto(f"{B}/studio.html?run={run}&prod={PROD}&view=wa", wait_until="load", timeout=120000)
+            await pg.goto(f"{B}/studio.html?run={run}&prod={PROD}&view=wa", wait_until="load", timeout=90000)
             try:
-                await pg.wait_for_function("() => window.__studio || window.__studioTownSrc || (typeof last!=='undefined' && last)", timeout=120000)
+                await pg.wait_for_function("() => window.__studio || window.__studioTownSrc || (typeof last!=='undefined' && last)", timeout=90000)
                 await wait_towns(pg)
             except Exception as e:
                 log["fail"].append(f"studio load failed {W}x{H}: {e}")
@@ -134,11 +148,12 @@ async def main():
                     log["fail"].append(f"view {want} not in model ({vmap.get('_all')})")
                     continue
                 url = f"{B}/studio.html?run={run}&prod={PROD}&view={vid}"
-                await pg.goto(url, wait_until="load", timeout=120000)
+                print(f"LOAD {TAG} {want}({vid}) {W}x{H} {url}", flush=True)
+                await pg.goto(url, wait_until="load", timeout=90000)
                 try:
                     await wait_towns(pg)
                     await pg.evaluate("() => Promise.all(['600','700','800','italic 600'].map(w => document.fonts.load(w + ' 12px Montserrat')))")
-                    await pg.wait_for_timeout(800)
+                    await pg.wait_for_timeout(400)
                     if hasattr(pg, "evaluate"):
                         # force a paint after fonts
                         await pg.evaluate("() => { if (typeof render==='function') { render('h'); render('v'); } }")
@@ -151,11 +166,17 @@ async def main():
                     sets = {}
                     painted = {}
                     snaps = []
+                    await reset_frame(pg)
+                    await set_zoom(pg, z)
                     for name, dx, dy in PANS:
-                        await pg.evaluate(JS_PAN, {"k": "h", "zoom": z, "dx": dx, "dy": dy})
-                        await pg.wait_for_timeout(250)
-                        await pg.evaluate("() => { if (typeof studioCamEnd==='function') { studioCamEnd('h'); studioCamEnd('v'); } if (typeof render==='function') { render('h'); render('v'); } }")
-                        await pg.wait_for_timeout(200)
+                        if name == "origin":
+                            await reset_frame(pg)
+                            await set_zoom(pg, z)
+                        elif name == "back":
+                            await reset_frame(pg)
+                            await set_zoom(pg, z)
+                        else:
+                            await pan_drag(pg, dx, dy)
                         try:
                             snap = await pg.evaluate(JS_SNAP)
                         except Exception as e:
@@ -166,7 +187,7 @@ async def main():
                         key = tuple(fr.get("names") or [])
                         sets[name] = list(fr.get("names") or [])
                         painted[name] = list(fr.get("painted") or [])
-                        if name in ("origin", "east", "back") and z in (1.0, 1.5) and (W, H) == SIZES[0]:
+                        if name in ("origin", "east", "back") and z in (1.0, 1.5, 2.0) and (W, H) == SIZES[0]:
                             fn = OUT / f"{TAG}_{want}_z{z}_{name}_{W}x{H}.jpg"
                             await shot(pg, fn)
                     # compare membership
@@ -192,18 +213,18 @@ async def main():
                     status = "PASS" if not mism and not subset_bad else "FAIL"
                     if status == "FAIL":
                         log["fail"].append(f"{want} {W}x{H} z{z}: set changed across pans or painted not in set")
-                    print(f"{status} {TAG} {want}({vid}) {W}x{H} z{z} set={len(origin)} painted0={len(painted.get('origin') or [])} mism={len(mism)}")
+                    print(f"{status} {TAG} {want}({vid}) {W}x{H} z{z} set={len(origin)} painted0={len(painted.get('origin') or [])} mism={len(mism)}", flush=True)
                     if mism:
                         for m in mism[:3]:
-                            print("   ", m["pan"], "dropped", m["dropped"][:12], "added", m["added"][:12])
+                            print("   ", m["pan"], "dropped", m["dropped"][:12], "added", m["added"][:12], flush=True)
                     # reset camera
-                    await pg.evaluate(JS_PAN, {"k": "h", "zoom": 1, "dx": 0, "dy": 0})
+                    await reset_frame(pg)
             await ctx.close()
         await br.close()
     log["seconds"] = round(time.time() - t0, 1)
     log["result"] = "FAIL" if log["fail"] or log["pageerror"] else "PASS"
     (OUT / f"{TAG}_log.json").write_text(json.dumps(log, indent=2))
-    print("RESULT", log["result"], "fails", len(log["fail"]), "pageerrors", len(log["pageerror"]), "sec", log["seconds"])
+    print("RESULT", log["result"], "fails", len(log["fail"]), "pageerrors", len(log["pageerror"]), "sec", log["seconds"], flush=True)
     if log["result"] != "PASS":
         raise SystemExit(1)
 
