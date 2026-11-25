@@ -5,7 +5,7 @@
 // Here: data fill (v8 stepped palette, band edges, white 32F line), value numbers, title, summary lines and date line.
 // Shared pieces (kit loading, fill, labels, summary, save) are product-neutral so gusts / rain / snow / observed can plug in (Phase 2+).
 "use strict";
-const DATA = window.WX_DATA || "data/", KIT = "wamaps/kit/", $ = id => document.getElementById(id), Q = new URLSearchParams(location.search);
+const DATA = window.WX_DATA || "data/", KIT = "wamaps/kit/", TITLE_V = "20261125wdays", $ = id => document.getElementById(id), Q = new URLSearchParams(location.search);
 const WA = { man: null, runs: {}, fields: new Map(), kits: {}, imgs: {} };
 const VIEWS = [["full", "Washington"], ["west", "Western WA"], ["east", "Eastern WA"], ["passes", "Cascade passes"]];
 // 11-20-26 (Benjamin "add a pass view forecast map"): Cascade passes view = portrait frame on the crest (Snoqualmie, Stevens, White, Chinook, Blewett,
@@ -108,15 +108,15 @@ const GUST = (() => {
 const PRODUCTS = {
   low: { title: d => `${d.day} Predicted Low Temps`, sub: d => `Coldest Temps Midnight to 9 AM ${d.day} ${d.md}`, pal: TEMP, extreme: ["Coldest", true] },
   high: { title: d => `${d.day} Predicted High Temps`, sub: d => `Afternoon highs ${d.day} ${d.md}`, pal: TEMP, extreme: ["Warmest", false] },
-  precip: { title: () => "Total Precipitation", pal: RAIN, key: "Precip (in)", field: { nbm: "nq6", def: "apcp" }, word: "Wettest", none: "Little or no precipitation at labeled towns" },
-  gust: { title: w => `${w.day} Predicted Max Wind Gusts`, timg: w => `gust_${w.day}`, pal: GUST, key: "Gust (mph)", field: { def: "gust" }, word: "Windiest", none: "Calm at labeled towns", max: 1 },
-  snow: { title: () => "Total Snowfall", pal: SNOW, key: "Snow (in)", field: { nbm: "ns6", def: "asnow" }, word: "Snowiest", none: "Little or no snow at labeled spots" },
+  precip: { title: w => `${w.period} Total Precipitation`, timg: w => `precip_${w.period}`, pal: RAIN, key: "Precip (in)", field: { nbm: "nq6", def: "apcp" }, word: "Wettest", none: "Little or no precipitation at labeled towns" },
+  gust: { title: w => `${w.period} Possible Wind Gusts`, timg: w => `gust_${w.period}`, pal: GUST, key: "Gust (mph)", field: { def: "gust" }, word: "Windiest", none: "Calm at labeled towns", max: 1 },
+  snow: { title: w => `${w.period} Total Snowfall`, timg: w => `snow_${w.period}`, pal: SNOW, key: "Snow (in)", field: { nbm: "ns6", def: "asnow" }, word: "Snowiest", none: "Little or no snow at labeled spots" },
   // 11-09 HRRR extras on WA forecast maps (t2810u queue A): 12 h max 10 m wind, 24 h min/max t2m, snow depth change from 0", Kuchera.
   wind: { title: () => "12-Hour Max Wind", pal: GUST, key: "Wind (mph)", field: { def: "u10" }, word: "Windiest", none: "Calm at labeled towns", wind: 1, hours: 12, winPt: 1 },
   tmin24: { title: () => "24-Hour Low Temps", pal: TEMP, key: "Temp (°F)", field: { def: "t2m", eps: "mint" }, word: "Coldest", cold: 1, tminmax: "min", hours: 24, winPt: 1, clip0: 0 },
   tmax24: { title: () => "24-Hour High Temps", pal: TEMP, key: "Temp (°F)", field: { def: "t2m", eps: "maxt" }, word: "Warmest", tminmax: "max", hours: 24, winPt: 1, clip0: 0 },
-  snod: { title: () => "Snow Depth from 0\"", pal: SNOD, key: "Depth (in)", field: { def: "dsnod" }, word: "Snowiest", none: "Little or no snow-depth gain at labeled spots", dsnod: 1 },
-  kuchera: { title: () => "Kuchera Snowfall", pal: SNOW, key: "Snow (in)", field: { def: "kinc" }, word: "Snowiest", none: "Little or no snow at labeled spots", suminc: 1 },
+  snod: { title: w => `${w.period} Snow Depth from 0\"`, timg: w => `snod_${w.period}`, pal: SNOD, key: "Depth (in)", field: { def: "dsnod" }, word: "Snowiest", none: "Little or no snow-depth gain at labeled spots", dsnod: 1 },
+  kuchera: { title: w => `${w.period} Kuchera Snowfall`, timg: w => `kuchera_${w.period}`, pal: SNOW, key: "Snow (in)", field: { def: "kinc" }, word: "Snowiest", none: "Little or no snow at labeled spots", suminc: 1 },
 };
 // ---------------------------------------------------------------- data (same R2 layout / decoding as viewer.js)
 async function readJSON(url) { const r = await fetch(url, { cache: "no-cache" }); const text = await r.text(); if (!r.ok) throw new Error(url + ": HTTP " + r.status); try { return JSON.parse(text); } catch (e) { throw new Error(url + ": response is not JSON"); } }
@@ -179,7 +179,20 @@ function gustSteps(st, f0, f1, instantaneous) {
   if (!fs.length && st.length) { const nx = st.find(s => s.f >= f1) || st[st.length - 1]; fs.push(nx.f); }
   return fs;
 }
-function gustWindowLabel(w) { return `Max gust over ${ptHr(w.ms0)} to ${ptHr(w.ms1)} ${w.day} ${w.md}`; }
+// 11-25-26 (t3384u): period/max titles use the PT calendar day of the window start through the PT calendar day of the window end.
+// Single-day windows keep just that day. Hyphen, no spaces: "Wednesday-Thursday".
+function attachPeriod(w) {
+  const p0 = ptParts(w.ms0), p1 = ptParts(w.ms1);
+  w.day0 = p0.weekday; w.md0 = `${p0.month}-${p0.day}`;
+  w.day1 = p1.weekday; w.md1 = `${p1.month}-${p1.day}`;
+  w.period = w.day0 === w.day1 ? w.day0 : `${w.day0}-${w.day1}`;
+  if (!w.day) w.day = w.day0; if (!w.md) w.md = w.md0;
+  return w;
+}
+function gustWindowLabel(w) {
+  if (w.day0 && w.day1 && w.day0 !== w.day1) return `Max gust over ${ptHr(w.ms0)} ${w.day0} ${w.md0} to ${ptHr(w.ms1)} ${w.day1} ${w.md1}`;
+  return `Max gust over ${ptHr(w.ms0)} to ${ptHr(w.ms1)} ${w.day0 || w.day} ${w.md0 || w.md}`;
+}
 const ptLbl = ms => { const p = ptParts(ms); return `${p.weekday.slice(0, 3)} ${p.month}-${p.day} ${ptHr(ms)} PT`; };
 const utcLbl = ms => { const d = new Date(ms); return `${DAYS[d.getUTCDay()].slice(0, 3)} ${d.getUTCMonth() + 1}-${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}Z`; };
 async function totalField(m, c, kind, f0, f1) {
@@ -471,7 +484,7 @@ function drawTempKey(ctx, sc, pal, port, title) {
 }
 async function render(cv, c, kind, view, d) {
   const P = PRODUCTS[kind], [K, VK, F] = await Promise.all([kindKit(kind, view), viewKit(view), fieldFor(c, kind, d)]);
-  const [base, over, title, T] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${kind}_${d.day}.png`),
+  const [base, over, title, T] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${kind}_${d.day}.png?v=${TITLE_V}`),
     readJSON(KIT + view + "/totals.json")]);   // plain overlay + key drawn here (the -20 F key); totals.json = the key box
   const SC = 2;   // backing pixels: titles, town values and credits rasterize at 2x (Studio frames sample this 1:1)
   cv.width = K.W * SC; cv.height = K.H * SC; const ctx = cv.getContext("2d"); ctx.setTransform(SC, 0, 0, SC, 0, 0);
@@ -497,7 +510,7 @@ async function renderTotals(cv, m, c, kind, view, w) {
   const P = PRODUCTS[kind], pal = P.pal;
   const [K, VK, F, T, LB] = await Promise.all([kindKit("low", view), viewKit(view, lutOf(m)), totalField(m, c, kind, w.f0, w.f1),
     readJSON(KIT + view + "/totals.json"), m === "nbm" ? null : readJSON(KIT + view + `/lab_${lutOf(m)}.json?v=20261120euro9`)]);
-  const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${P.timg ? P.timg(w) : kind}.png`)]);
+  const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${P.timg ? P.timg(w) : kind}.png?v=${TITLE_V}`)]);
   const SC = 2;   // same 2x backing as the daily maps
   cv.width = K.W * SC; cv.height = K.H * SC; const ctx = cv.getContext("2d"); ctx.setTransform(SC, 0, 0, SC, 0, 0);
   ctx.drawImage(base, 0, 0); fillData(ctx, K, VK, F, pal); ctx.drawImage(over, 0, 0); ctx.drawImage(title, 0, 0);
@@ -651,7 +664,7 @@ async function setRun() {   // model / kind / view changed: run list for the mod
 }
 async function draw() {
   const my = ++S.busy; const tot = isTot(); let d = null, w = null;
-  if (tot) { const T = S.times || []; const a = T.find(t => ymdh(t.ms) === S.f0), b = T.find(t => ymdh(t.ms) === S.f1); if (!a || !b) { $("msg").textContent = "Loading times\u2026"; return; } w = { f0: a.f, f1: b.f, ms0: a.ms, ms1: b.ms }; const p = ptParts(a.ms); w.day = p.weekday; w.md = `${p.month}-${p.day}`; }
+  if (tot) { const T = S.times || []; const a = T.find(t => ymdh(t.ms) === S.f0), b = T.find(t => ymdh(t.ms) === S.f1); if (!a || !b) { $("msg").textContent = "Loading times\u2026"; return; } w = attachPeriod({ f0: a.f, f1: b.f, ms0: a.ms, ms1: b.ms }); }
   else { d = S.days.find(x => x.key === S.day); if (!d) { $("msg").textContent = "No data for this day in this run."; return; } }
   $("msg").textContent = "Drawing…"; const t0 = performance.now();
   const cv = document.createElement("canvas");

@@ -62,6 +62,21 @@ def _decode(blob):
                 out.append((v[s].copy(), la[s].copy(), lo[s].copy(), info))
     return out
 
+
+def period_gust_title(date, start, end):
+    """PT day range + 'Possible Wind Gusts' (Benjamin 11-25-26 t3384u).
+    A single-day window is just that day ('Wednesday Possible Wind Gusts');
+    a multi-day window is 'Wednesday-Thursday Possible Wind Gusts' (hyphen, no spaces).
+    An end that lands exactly at midnight PT counts as the day that just ended.
+    """
+    start_dt = dt.datetime(date.year, date.month, date.day, start, tzinfo=PT)
+    end_dt = dt.datetime(date.year, date.month, date.day, tzinfo=PT) + dt.timedelta(hours=end)
+    d0, d1 = start_dt.date(), end_dt.date()
+    if end_dt.hour == 0 and end_dt != start_dt:
+        d1 = (end_dt - dt.timedelta(seconds=1)).date()
+    lab = d0.strftime("%A") if d0 == d1 else "%s-%s" % (d0.strftime("%A"), d1.strftime("%A"))
+    return "%s Possible Wind Gusts" % lab
+
 def _window(date, start, end):
     ws = dt.datetime(date.year, date.month, date.day, start, tzinfo=PT).astimezone(UTC)
     we = dt.datetime(date.year, date.month, date.day, end, tzinfo=PT).astimezone(UTC)
@@ -900,7 +915,7 @@ def main(argv=None):
             subprocess.run([sys.executable, os.path.abspath(__file__), "--_fetch", m, a.date, str(a.start), str(a.end), a.cycle or "", npz, metaf] + (["uv"] if want_uv else []), check=True)
         z = np.load(npz); meta = json.load(open(metaf))
         run = dt.datetime.strptime(meta["run"], "%Y%m%d%HZ").replace(tzinfo=UTC); rl = run.astimezone(PT)
-        title = a.title or "%s Predicted Max Wind Gusts" % date.strftime("%A")
+        title = a.title or period_gust_title(date, a.start, a.end)
         sub = "Max gusts %s to %s %s %d-%d" % (_hr(a.start), _hr(a.end), date.strftime("%A"), date.month, date.day)
         if a.start == a.end and m in ("ecmwf", "eps") and meta.get("steps"):   # single hour: say which 3 h / 6 h max it really is
             g = list(range(3, 145, 3)) + list(range(150, 361, 6)); s0 = meta["steps"][0]

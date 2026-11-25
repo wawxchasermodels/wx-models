@@ -73,3 +73,6 @@ for view in os.environ.get("KIT_VIEWS", "full,west,east,passes").split(","):
         im.save(f"{d}/titles/{key}.png", optimize=True)
     K2["title_px"] = size; json.dump(K2, open(f"{d}/totals.json", "w"))
     print(view, "scale box", K2["scale"], "title px", size)
+# 11-25-26 (t3384u): period day-range titles after the undated precip/snow PNGs
+import build_period_titles
+build_period_titles.main()

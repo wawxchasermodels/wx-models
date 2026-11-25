@@ -52,6 +52,8 @@ assert.ok(!/Cayuse|Satus/.test(wamaps));
 assert.ok(wamaps.includes("jd > 1.6 * 3600e3"));
 assert.ok(wamaps.includes('["gust", "Max gust"]'));
 assert.strictEqual(gust.gustWindowLabel({ ms0: 0, ms1: 1, day: "Friday", md: "11-7" }), "Max gust over 2 PM to 11 PM Friday 11-7");
+assert.strictEqual(gust.gustWindowLabel({ ms0: 0, ms1: 1, day0: "Wednesday", md0: "11-25", day1: "Thursday", md1: "11-26" }), "Max gust over 2 PM Wednesday 11-25 to 11 PM Thursday 11-26");
+
 
 // Missing hours are skipped. NBM after F036 is 3-hourly but the gust is instantaneous, so a valid hour stays in the max.
 const hole = [{ f: 1 }, { f: 2 }, { f: 4 }, { f: 5 }];
@@ -240,6 +242,37 @@ assert.ok(!wamaps.includes("L.y - Math.round((L.font[1] || 32) * 0.5)"), "stale 
 const overlap = spawnSync("python3", [path.join(ROOT, "test_wafc_label_overlap.py")], { encoding: "utf8" });
 assert.strictEqual(overlap.status, 0, (overlap.stdout || "") + (overlap.stderr || ""));
 
+// 11-25-26 (t3384u): period/max titles are "Wednesday-Thursday Possible Wind Gusts"
+// (or just "Wednesday ..." on a single-day window). Same day-range rule on precip, snow,
+// kuchera, and snod. 12 h / 24 h products and lows/highs keep their wording.
+assert.ok(wamaps.includes("function attachPeriod"));
+assert.ok(wamaps.includes("${w.period} Possible Wind Gusts"));
+assert.ok(wamaps.includes("${w.period} Total Precipitation"));
+assert.ok(wamaps.includes("${w.period} Total Snowfall"));
+assert.ok(wamaps.includes("${w.period} Kuchera Snowfall"));
+assert.ok(wamaps.includes("${w.period} Snow Depth from 0\\\""));
+assert.ok(wamaps.includes("timg: w => `gust_${w.period}`"));
+assert.ok(!wamaps.includes("Predicted Max Wind Gusts"));
+assert.ok(wamaps.includes('title: () => "12-Hour Max Wind"'));
+assert.ok(wamaps.includes("${d.day} Predicted Low Temps"));
+const periodDays = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+for (const view of ["full", "west", "east", "passes"]) {
+  for (const kind of (view === "passes" ? ["gust", "precip", "snow"] : ["gust", "precip", "snow", "kuchera", "snod"])) {
+    const single = path.join(kit, view, "titles", kind + "_Wednesday.png");
+    const ranged = path.join(kit, view, "titles", kind + "_Wednesday-Thursday.png");
+    assert.ok(fs.existsSync(single), "missing title " + single);
+    assert.ok(fs.existsSync(ranged), "missing title " + ranged);
+    assert.ok(fs.statSync(single).size > 1000, "tiny title " + single);
+    assert.ok(fs.statSync(ranged).size > 1000, "tiny title " + ranged);
+  }
+}
+// a couple of wrap-around names (Sat-Tue) and every weekday single gust title
+for (const view of ["full", "west", "east", "passes"]) {
+  assert.ok(fs.existsSync(path.join(kit, view, "titles", "gust_Saturday-Tuesday.png")));
+  for (const day of periodDays) assert.ok(fs.existsSync(path.join(kit, view, "titles", "gust_" + day + ".png")));
+}
+
 console.log("wafc gusts + framing: ok");
+
 
 
