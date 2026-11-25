@@ -33,8 +33,9 @@ PANS = [
 ]
 
 JS_VIEWS = """(want) => {
-  const m = (window.last && last.cur && last.cur.run || '').split('/')[0];
-  const vs = Object.keys((((S.man || {}).models || {})[m] || {}).views || {});
+  const S_ = (typeof S !== 'undefined') ? S : {};
+  const m = ((S_.run || '') + '').split('/')[0] || (new URLSearchParams(location.search).get('run') || '').split('/')[0];
+  const vs = Object.keys((((S_.man || {}).models || {})[m] || {}).views || {});
   const aliases = { pnw: ['pnw','pnwt','pnwhr'], na: ['na','nam','conus','us','natl'] };
   const out = {};
   for (const w of want) {
@@ -68,7 +69,8 @@ JS_SNAP = """() => {
       nSrc: (src.items || []).filter(i => i.k === 't').length
     };
   }
-  return { view: (typeof S !== 'undefined' && S.view) || '', pid: (last && last.cur && last.cur.pid) || '', frames: out };
+  const S_ = (typeof S !== 'undefined') ? S : {};
+  return { view: S_.view || '', pid: S_.prod || new URLSearchParams(location.search).get('prod') || '', frames: out };
 }"""
 
 JS_PAN = """({k, zoom, dx, dy}) => {
@@ -154,7 +156,11 @@ async def main():
                         await pg.wait_for_timeout(250)
                         await pg.evaluate("() => { if (typeof studioCamEnd==='function') { studioCamEnd('h'); studioCamEnd('v'); } if (typeof render==='function') { render('h'); render('v'); } }")
                         await pg.wait_for_timeout(200)
-                        snap = await pg.evaluate(JS_SNAP)
+                        try:
+                            snap = await pg.evaluate(JS_SNAP)
+                        except Exception as e:
+                            log["fail"].append(f"{want} {W}x{H} z{z} {name} snap: {e}")
+                            continue
                         snaps.append({"pan": name, "dx": dx, "dy": dy, "snap": snap})
                         fr = (snap.get("frames") or {}).get("h") or {}
                         key = tuple(fr.get("names") or [])
