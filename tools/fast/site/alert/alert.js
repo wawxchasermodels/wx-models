@@ -264,6 +264,29 @@ const Alerts = (() => {
   function townOverlaps(a, b) {
     return !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]);
   }
+  // t3383u: zoom-bucket snapped scale, map-space (not viewport) coordinates for a stable label set.
+  function zoomSnap(z) { return Math.round((+z || 1) * 20) / 20; }
+  function camKkSnap(cam) {
+    const z = +cam.zoom || 1, zs = zoomSnap(z);
+    return cam.kk * (zs / z);
+  }
+  function worldXY(lon, lat, cam, kk) {
+    const dpr = cam.dpr || S.dpr || 1, k = kk != null ? kk : camKkSnap(cam);
+    const [sx, sy] = llToXY(lon, lat);
+    return [sx * dpr * k, sy * dpr * k];
+  }
+  function worldToFrame(wx, wy, cam, kk) {
+    const k = kk != null ? kk : cam.kk;
+    return [cam.W / 2 + wx * (cam.kk / k) - cam.cx * cam.kk, cam.H / 2 + wy * (cam.kk / k) - cam.cy * cam.kk];
+  }
+  function inAlertChrome(b, cam) {
+    if (!b) return false;
+    const topB = cam.avoidTop || 0, botB = cam.avoidBot != null ? cam.avoidBot : cam.H;
+    return b[1] < topB || b[3] > botB;
+  }
+  function offAlertFrame(b, cam) {
+    return !b || b[2] < 0 || b[3] < 0 || b[0] > cam.W || b[1] > cam.H;
+  }
 
   function pathGeom(g, ctx) {
     walkCoords(g, (ring) => {
@@ -346,86 +369,79 @@ const Alerts = (() => {
 
   // Towns are laid out in final frame pixels (t2499u). The shared alert bitmap has no labels, so each
   // frame's own zoom/pan keeps labels the same size and only spends the budget on towns inside that frame.
-  function layoutTowns(project, W, H, zoom, measure, prior, band) {
+  function layoutTowns(cam, measure, zSnap) {
+    // Declutter once in map / world coordinates at this zoom bucket. Off-screen and title-band
+    // towns stay in the set; paint hides them for that frame only (t3383u).
+    const zoom = zSnap != null ? zSnap : zoomSnap(cam.zoom || 1);
+    const kk = camKkSnap(Object.assign({}, cam, { zoom }));
     const budget = townBudget(zoom);
-    const style = townFrameStyle(Math.max(W, H));
+    const style = townFrameStyle(Math.max(cam.W, cam.H));
     const fs = style.fs, gap = style.gap, pad = style.pad;
     const vis = visibleAlerts();
     const geoms = vis.map((a) => a._geom).filter(Boolean);
     const edge = style.dotR + style.dotStroke;
-    const topB = band && band.top || 0, botB = band && band.bot != null ? band.bot : H;
-    const inView = (x, y) => x >= edge && y >= edge && x <= W - edge && y <= H - edge;
-    const inChrome = (b) => b && (b[1] < topB || b[3] > botB);
     const placed = [], items = [], seen = new Set();
     const hitsAny = (b) => placed.some((p) => townOverlaps(b, p));
-    // Prior geo-anchored placements keep their side offsets (t2557u): pan must not reshuffle winners.
-    for (const p of prior || []) {
-      if (!p || !p.n || seen.has(p.n)) continue;
-      const [sx, sy] = project(p.lon, p.lat);
-      if (sx < -80 || sy < -80 || sx > W + 80 || sy > H + 80) continue;
-      const tw = p.tw != null ? p.tw : measure(p.n, fs);
-      const ox = +p.ox || 0, oy = +p.oy || 0;
-      const tx = sx + ox, ty = sy + oy;
-      const dotBox = [sx - edge, sy - edge, sx + edge, sy + edge];
-      if (hitsAny(dotBox)) continue;
-      const label = !!p.label;
-      const b = label ? [tx - pad, ty - fs / 2 - pad, tx + tw + pad, ty + fs / 2 + pad] : null;
-      if (label && b && hitsAny(b)) {
-        placed.push(dotBox);
-        items.push({ n: p.n, lon: p.lon, lat: p.lat, sx, sy, tx: sx, ty: sy, tw, label: false, b: null, dotBox, ox: 0, oy: 0, tier: p.tier || 0, pri: p.pri || 0 });
-        seen.add(p.n);
-        continue;
-      }
-      placed.push(dotBox); if (b) placed.push(b);
-      items.push({ n: p.n, lon: p.lon, lat: p.lat, sx, sy, tx, ty, tw, label, b, dotBox, ox, oy, tier: p.tier || 0, pri: p.pri || 0 });
-      seen.add(p.n);
-    }
     const cand = [];
-    let offscreen = 0;
     for (const t of S.towns) {
-      if (seen.has(t.n)) continue;
       const force = MAIN_TOWNS.has(t.n) || COASTAL_TOWNS.has(t.n) || t.notable;
       if (!force && (t.tier || 0) > budget.maxTier) continue;
-      const [sx, sy] = project(t.lon, t.lat);
-      if (!inView(sx, sy)) { offscreen++; continue; }
+      const [wx, wy] = worldXY(t.lon, t.lat, cam, kk);
       const hit = geoms.length ? geoms.some((g) => pointInGeom(t.lon, t.lat, g)) : false;
-      cand.push({ t, hit, pri: townPriority(t), pop: t.pop || 0, sx, sy });
+      cand.push({ t, hit, pri: townPriority(t), pop: t.pop || 0, wx, wy });
     }
     cand.sort((a, b) => (a.pri - b.pri) || (b.pop - a.pop) || ((b.hit ? 1 : 0) - (a.hit ? 1 : 0)));
-    let attempts = seen.size;
+    let attempts = 0;
     for (const row of cand) {
       if (attempts >= budget.n) break;
       if (seen.has(row.t.n)) continue;
       seen.add(row.t.n);
       attempts++;
-      const t = row.t, sx = row.sx, sy = row.sy;
+      const t = row.t, wx = row.wx, wy = row.wy;
       const tw = measure(t.n, fs);
       const side = t.side || SIDE_PREF[t.n] || "right";
-      const dotBox = [sx - edge, sy - edge, sx + edge, sy + edge];
+      const dotBox = [wx - edge, wy - edge, wx + edge, wy + edge];
       const dotFree = !hitsAny(dotBox);
       const anchors = (side === "left"
-        ? [[sx - gap - tw, sy], [sx + gap, sy], [sx - tw / 2, sy - gap - fs], [sx - tw / 2, sy + gap + fs]]
-        : [[sx + gap, sy], [sx - gap - tw, sy], [sx - tw / 2, sy - gap - fs], [sx - tw / 2, sy + gap + fs]]
+        ? [[wx - gap - tw, wy], [wx + gap, wy], [wx - tw / 2, wy - gap - fs], [wx - tw / 2, wy + gap + fs]]
+        : [[wx + gap, wy], [wx - gap - tw, wy], [wx - tw / 2, wy - gap - fs], [wx - tw / 2, wy + gap + fs]]
       ).map(([tx, ty]) => ({ tx, ty, b: [tx - pad, ty - fs / 2 - pad, tx + tw + pad, ty + fs / 2 + pad] }));
       let spot = null;
       if (dotFree) {
         for (const a of anchors) {
-          const b = a.b;
-          if (b[0] < 2 || b[1] < 2 || b[2] > W - 2 || b[3] > H - 2 || inChrome(b)) continue;
-          if (townOverlaps(b, dotBox) || hitsAny(b)) continue;
+          if (townOverlaps(a.b, dotBox) || hitsAny(a.b)) continue;
           spot = a; break;
         }
       }
       if (spot) {
         placed.push(dotBox, spot.b);
-        items.push({ n: t.n, lon: t.lon, lat: t.lat, sx, sy, tx: spot.tx, ty: spot.ty, tw, label: true, b: spot.b, dotBox, ox: spot.tx - sx, oy: spot.ty - sy, tier: t.tier || 0, pri: row.pri });
+        items.push({ n: t.n, lon: t.lon, lat: t.lat, wx, wy, wtx: spot.tx, wty: spot.ty, tw, label: true, b: spot.b, dotBox, ox: spot.tx - wx, oy: spot.ty - wy, tier: t.tier || 0, pri: row.pri });
       } else if (dotFree) {
         placed.push(dotBox);
-        items.push({ n: t.n, lon: t.lon, lat: t.lat, sx, sy, tx: sx, ty: sy, tw, label: false, b: null, dotBox, ox: 0, oy: 0, tier: t.tier || 0, pri: row.pri });
+        items.push({ n: t.n, lon: t.lon, lat: t.lat, wx, wy, wtx: wx, wty: wy, tw, label: false, b: null, dotBox, ox: 0, oy: 0, tier: t.tier || 0, pri: row.pri });
       }
     }
-    return { style, items, inView: cand.length + (prior ? prior.length : 0), attempts, offscreen, labeled: items.filter((it) => it.label).length, dotted: items.length };
+    return { style, items, attempts, labeled: items.filter((it) => it.label).length, dotted: items.length, kk };
   }
+  function itemsToFrame(items, cam, style, kk) {
+    const k = kk != null ? kk : camKkSnap(cam);
+    const edge = style.dotR + style.dotStroke;
+    const pad = style.pad, fs = style.fs;
+    const out = [];
+    for (const p of items) {
+      const [sx, sy] = frameProject(cam)(p.lon, p.lat);
+      const tw = p.tw, ox = +p.ox || 0, oy = +p.oy || 0;
+      const tx = sx + ox, ty = sy + oy;
+      const dotBox = [sx - edge, sy - edge, sx + edge, sy + edge];
+      let label = !!p.label;
+      let b = label ? [tx - pad, ty - fs / 2 - pad, tx + tw + pad, ty + fs / 2 + pad] : null;
+      // Paint-time chrome only: keep membership even when the box is under the title or off-frame.
+      if (label && b && (inAlertChrome(b, cam) || offAlertFrame(b, cam))) { label = false; b = null; }
+      out.push({ n: p.n, lon: p.lon, lat: p.lat, sx, sy, tx: label ? tx : sx, ty: label ? ty : sy, tw, label, b, dotBox, ox: label ? ox : 0, oy: label ? oy : 0, tier: p.tier || 0, pri: p.pri || 0 });
+    }
+    return out;
+  }
+
   function paintTownItems(ctx, laid) {
     if (!ctx || !laid) return;
     const { fs, dotR, halo, dotStroke } = laid.style;
@@ -460,7 +476,10 @@ const Alerts = (() => {
       }
       return fs * 0.56 * String(name).length;
     };
-    const laid = layoutTowns(project, cam.W, cam.H, cam.zoom || 1, measure);
+    const zs = zoomSnap(cam.zoom || 1);
+    const world = layoutTowns(cam, measure, zs);
+    const items = itemsToFrame(world.items, cam, world.style, world.kk);
+    const laid = { style: world.style, items, labeled: items.filter((it) => it.label).length, dotted: items.length };
     paintTownItems(ctx, laid);
     return laid;
   }
@@ -1047,47 +1066,54 @@ const Alerts = (() => {
     ctx.stroke();
   }
   function layoutRoads(cam, towns, frameMaxOrMeasure, priorShields, addNew) {
-    const project = frameProject(cam);
     const frameMax = (typeof frameMaxOrMeasure === "number" && frameMaxOrMeasure > 0)
       ? frameMaxOrMeasure : Math.max(cam.W || 0, cam.H || 0);
     const roads = roadsForZoom(cam.zoom);
+    const kk = camKkSnap(cam);
+    const wproj = (lon, lat) => worldXY(lon, lat, cam, kk);
+    const fproj = frameProject(cam);
     const blocks = [];
-    if (towns && towns.items) for (const it of towns.items) { blocks.push(it.dotBox); if (it.b) blocks.push(it.b); }
+    if (addNew && towns && towns.items) {
+      const style = townFrameStyle(frameMax);
+      const edge = style.dotR + style.dotStroke, pad = style.pad, fs = style.fs;
+      for (const it of towns.items) {
+        const [wx, wy] = wproj(it.lon, it.lat);
+        blocks.push([wx - edge, wy - edge, wx + edge, wy + edge]);
+        if (it.label || it.ox || it.oy) {
+          const tx = wx + (+it.ox || 0), ty = wy + (+it.oy || 0), tw = it.tw || 0;
+          if (it.label !== false && tw) blocks.push([tx - pad, ty - fs / 2 - pad, tx + tw + pad, ty + fs / 2 + pad]);
+        }
+      }
+    }
     const hit = (b) => blocks.some((p) => townOverlaps(b, p));
     const shields = [];
     const lines = [];
-    for (const r of roads) lines.push({ r, xy: r.pts.map(([lon, lat]) => project(lon, lat)) });
-    // Keep geo-anchored shields from the prior layout so pan does not slide them along the road (t2557u).
+    for (const r of roads) lines.push({ r, xy: r.pts.map(([lon, lat]) => fproj(lon, lat)), wxy: r.pts.map(([lon, lat]) => wproj(lon, lat)) });
     const seenRef = new Set();
     for (const p of priorShields || []) {
       if (!p || p.label == null) continue;
       const box = shieldBox(p.cls, p.label, frameMax);
       if (!box) continue;
-      const [x, y] = project(p.lon, p.lat);
+      const [x, y] = fproj(p.lon, p.lat);
       const w = box.w, h = box.h;
       const b = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
-      if (x < -40 || y < -40 || x > cam.W + 40 || y > cam.H + 40) continue;
-      if (hit(b) || shields.some((s) => townOverlaps(b, s.b))) continue;
-      const sh = { x, y, b, label: p.label, cls: p.cls, lon: p.lon, lat: p.lat, w, h, img: box.img };
-      shields.push(sh); blocks.push(b); seenRef.add(p.cls + "|" + p.label);
+      shields.push({ x, y, b, label: p.label, cls: p.cls, lon: p.lon, lat: p.lat, w, h, img: box.img });
+      seenRef.add(p.cls + "|" + p.label);
     }
-    if (addNew !== false) for (const cls of ["interstate", "us", "state"]) for (const d of lines) if (d.r.cls === cls) {
+    if (addNew) for (const cls of ["interstate", "us", "state"]) for (const d of lines) if (d.r.cls === cls) {
       const key = cls + "|" + d.r.ref;
       if (seenRef.has(key)) continue;
       const box = shieldBox(cls, d.r.ref, frameMax);
-      if (!box) continue;
-      const inside = d.xy.filter(([x, y]) => x >= 8 && y >= 8 && x <= cam.W - 8 && y <= cam.H - 8);
-      if (inside.length < 2) continue;
-      const label = d.r.ref;
+      if (!box || !d.wxy.length) continue;
       const w = box.w, h = box.h;
-      // Same along-line candidates the page graphics try (0.5, 0.35, 0.65, ...).
-      const spots = [0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85].map((t) => inside[Math.min(inside.length - 1, Math.round((inside.length - 1) * t))]);
-      for (const [x, y] of spots) {
-        const b = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
-        if (b[0] < 2 || b[1] < 2 || b[2] > cam.W - 2 || b[3] > cam.H - 2) continue;
-        if (hit(b) || shields.some((s) => townOverlaps(b, s.b))) continue;
-        const [lon, lat] = frameUnproject(cam, x, y);
-        const sh = { x, y, b, label, cls, lon, lat, w, h, img: box.img };
+      const spots = [0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85].map((t) => {
+        const i = Math.min(d.wxy.length - 1, Math.round((d.wxy.length - 1) * t));
+        return { wx: d.wxy[i][0], wy: d.wxy[i][1], lon: d.r.pts[i][0], lat: d.r.pts[i][1] };
+      });
+      for (const sp of spots) {
+        const b = [sp.wx - w / 2, sp.wy - h / 2, sp.wx + w / 2, sp.wy + h / 2];
+        if (hit(b) || shields.some((s) => s.wb && townOverlaps(b, s.wb))) continue;
+        const sh = { x: sp.wx, y: sp.wy, b, wb: b, label: d.r.ref, cls, lon: sp.lon, lat: sp.lat, w, h, img: box.img };
         shields.push(sh); blocks.push(b); seenRef.add(key); break;
       }
     }
@@ -1110,7 +1136,15 @@ const Alerts = (() => {
       strokeRoad(ctx, d.xy, cam, coreW, col);
     }
     for (const s of laid.shields) {
-      if (s.img) ctx.drawImage(s.img, s.x - s.w / 2, s.y - s.h / 2, s.w, s.h);
+      // Translate-only path already has frame x/y. World-layout path needs a frame convert.
+      let x = s.x, y = s.y;
+      if (s.wb && s.lon != null) {
+        const [fx, fy] = frameProject(cam)(s.lon, s.lat);
+        x = fx; y = fy;
+      }
+      const b = [x - s.w / 2, y - s.h / 2, x + s.w / 2, y + s.h / 2];
+      if (offAlertFrame(b, cam) || inAlertChrome(b, cam)) continue;
+      if (s.img) ctx.drawImage(s.img, x - s.w / 2, y - s.h / 2, s.w, s.h);
     }
     ctx.restore();
     return laid;
@@ -1123,7 +1157,7 @@ const Alerts = (() => {
   }
   function labCacheKey(cam) {
     // Zoom + frame size + data — NOT pan (cx/cy). Same key ⇒ translate prior placements only.
-    const z = Math.round((+cam.zoom || 1) * 200) / 200;
+    const z = zoomSnap(cam.zoom || 1);
     const types = S.selectedTypes && S.selectedTypes.size ? [...S.selectedTypes].sort().join(",") : "ALL";
     return [z, cam.W | 0, cam.H | 0, S.loaded, types, S.towns.length, (S.roads || []).length].join("|");
   }
@@ -1140,55 +1174,35 @@ const Alerts = (() => {
   }
   function paintFrameScene(ctx, cam, opts) {
     paintFrameEdges(ctx, cam);
-    const project = frameProject(cam);
     const measure = (name, fs) => {
       if (ctx && ctx.measureText) { ctx.font = `700 ${fs}px Montserrat, system-ui, sans-serif`; return ctx.measureText(name).width; }
       return fs * 0.56 * String(name).length;
     };
     const key = labCacheKey(cam);
-    // Separate cameras must not invalidate each other when Studio draws both aspect ratios.
     const slot = cam.frame || `${cam.W}x${cam.H}`;
     if (!S.labCache) S.labCache = {};
     let cache = S.labCache[slot];
-    const settle = !!(opts && opts.settle) || !!(cache && cache.settleNext && cache.key === key);
-    if (cache) cache.settleNext = false;
     const same = cache && cache.key === key;
-    const priorTowns = same ? cache.towns : null;
-    const priorShields = same ? cache.shields : null;
+    const style = townFrameStyle(Math.max(cam.W, cam.H));
     let towns, roads;
-    if (same && !settle) {
-      // Pan frame: translate frozen placements only (zero relative jitter).
-      const style = townFrameStyle(Math.max(cam.W, cam.H));
-      const edge = style.dotR + style.dotStroke;
-      const pad = style.pad, fs = style.fs;
-      const items = [];
-      for (const p of priorTowns) {
-        const [sx, sy] = project(p.lon, p.lat);
-        const tw = p.tw, ox = +p.ox || 0, oy = +p.oy || 0;
-        const tx = sx + ox, ty = sy + oy;
-        const dotBox = [sx - edge, sy - edge, sx + edge, sy + edge];
-        let label = !!p.label;
-        let b = label ? [tx - pad, ty - fs / 2 - pad, tx + tw + pad, ty + fs / 2 + pad] : null;
-        const topB = cam.avoidTop || 0, botB = cam.avoidBot != null ? cam.avoidBot : cam.H;
-        if (label && b && (b[1] < topB || b[3] > botB || b[0] < 2 || b[2] > cam.W - 2)) { label = false; b = null; }
-        items.push({ n: p.n, lon: p.lon, lat: p.lat, sx, sy, tx: label ? tx : sx, ty: label ? ty : sy, tw, label, b, dotBox, ox: label ? ox : 0, oy: label ? oy : 0, tier: p.tier || 0, pri: p.pri || 0 });
-      }
+    if (same) {
+      // Pan / same zoom: translate the frozen set only. Do not re-select (t3383u).
+      const items = itemsToFrame(cache.towns, cam, style, cache.kk);
       towns = { style, items, labeled: items.filter((i) => i.label).length, dotted: items.length };
-      roads = paintFrameRoads(ctx, cam, towns, priorShields, false);
+      roads = paintFrameRoads(ctx, cam, towns, cache.shields, false);
     } else {
-      // Zoom/data change, first paint, or settle-after-drag (additive).
-      towns = S.towns.length
-        ? layoutTowns(project, cam.W, cam.H, cam.zoom || 1, measure, settle ? priorTowns : null, { top: cam.avoidTop || 0, bot: cam.avoidBot != null ? cam.avoidBot : cam.H })
-        : { items: [], style: townFrameStyle(Math.max(cam.W, cam.H)), labeled: 0 };
-      roads = paintFrameRoads(ctx, cam, towns, settle ? priorShields : null, true);
-      S.labCache[slot] = { key, towns: freezeTowns(towns.items), shields: freezeShields(roads && roads.shields) };
+      const zs = zoomSnap(cam.zoom || 1);
+      const world = S.towns.length ? layoutTowns(cam, measure, zs) : { items: [], style, labeled: 0, kk: camKkSnap(cam) };
+      const items = itemsToFrame(world.items, cam, world.style || style, world.kk);
+      towns = { style: world.style || style, items, labeled: items.filter((i) => i.label).length, dotted: items.length };
+      roads = paintFrameRoads(ctx, cam, { items: world.items }, null, true);
+      S.labCache[slot] = { key, kk: world.kk, towns: freezeTowns(world.items), shields: freezeShields(roads && roads.shields) };
     }
     paintTownItems(ctx, towns);
     return { towns, roads };
   }
   function settleFrameLabels(frame) {
-    // Next paintFrameScene call with settle:true adds labels for newly visible area without moving kept ones.
-    if (S.labCache && S.labCache[frame]) S.labCache[frame].settleNext = true;
+    // t3383u: no-op. Town and shield membership is fixed per zoom bucket; pan never adds labels.
   }
 
   function titleText() {

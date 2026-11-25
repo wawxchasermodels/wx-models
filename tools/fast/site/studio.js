@@ -1271,7 +1271,9 @@ function renderMg(k, frO) {
   window.__studio = (window.__studio || 0) + 1; window.__studioMg = (window.__studioMg || 0) + 1;
 }
 // Town names are left off the shared map bitmap in Studio (two frames, two crops). Each frame draws them
-// at backing scale and drops or nudges any label that would sit in the title/date band, the footer, or past the frame edge.
+// at backing scale. Membership is a fixed set per zoom bucket (world / map coordinates, not the current
+// viewport): panning never adds or removes towns. Labels that have left the frame or sit in the title /
+// color-bar band are only hidden for that paint, and come back when they are in the map again (t3383u).
 function paintStudioTowns(c, k, r, top, bot) {
   const src = window.__studioTownSrc;
   if (!src || !src.items || !src.items.length || !r || !r.sw || !r.rs) {
@@ -1292,19 +1294,16 @@ function paintStudioTowns(c, k, r, top, bot) {
     if (wp && wp[2] && wp[3] && kk) typ = Math.max(f.W / wp[2], f.H / wp[3]) / kk;
   }
   const toF = (figX, figY) => [(figX * rs - r.sx) * sc, (figY * rs - r.sy) * (f.H / r.sh)];
-  const margin = 8, hits = (b) => b[0] < margin || b[1] < top || b[2] > f.W - margin || b[3] > bot;
   const offFrame = (b) => b[2] < 0 || b[3] < 0 || b[0] > f.W || b[1] > f.H;
-  // 11-21 (Benjamin, town labels "all messed up"): a nudged name left its dot and number behind (Boise / Caldwell 54 px up, Cannon Beach
-  // 36 px up, a value with no name). Names are never moved off their dot now: name + its number are placed together where the map put
-  // them, or the whole town (name, number, dot) is left out of the frame when it collides.
-  const shifts = [[0, 0]];
+  const inChrome = (b) => b[1] < top || b[3] > bot;
   c.save();
-  const placed = [], overlap = (b) => placed.some((a) => b[0] < a[2] + 2 && b[2] > a[0] - 2 && b[1] < a[3] + 2 && b[3] > a[1] - 2);
-  const kept = new Map();
-  const srcKey = `${(typeof S !== "undefined" ? S.view : "")}|${(last && last.cur && last.cur.pid) || ""}|${src.LW}x${src.LH}|${src.items.length}`;
+  const placed = [], kept = new Map();
+  const frZ = Math.max(1, (typeof getFr === "function" ? (((getFr(k) || {}).zoom) || 1) : 1));
+  const zSnap = Math.round(frZ * 20) / 20;
+  const scaleSnap = kk * typ * (zSnap / frZ);
+  const srcKey = `${(typeof S !== "undefined" ? S.view : "")}|${(last && last.cur && last.cur.pid) || ""}|${src.LW}x${src.LH}|${src.items.length}|z${zSnap}|${f.W}x${f.H}|s${scaleSnap.toFixed(4)}`;
   const store = window.__studioTownKept || (window.__studioTownKept = {});
   const prev = (store[k] && store[k].key === srcKey) ? store[k] : null;
-  const moving = !!(window.__studioCamMoving && window.__studioCamMoving[k]);
   const nameSet = new Set(src.items.filter((t) => t.k === "t").map((t) => t.t));
   const dotGone = (it) => it.town && nameSet.has(it.town) && !kept.has(it.town);   // dot of a town whose name was left out
 
@@ -1335,85 +1334,76 @@ function paintStudioTowns(c, k, r, top, bot) {
     c.font = font; const tw = c.measureText(it.t).width, hh = fs * 0.55;
     return { font, tw, hh, base: [x0, y0 - hh, x0 + tw, y0 + hh * 0.75] };
   };
-
-  // t3237u: while the camera is moving, keep the last name set and its nudges; labels move with
-  // the map and are only clipped when they have left the frame. Collision waits until the move ends.
-  if (moving && prev && prev.names && prev.names.length) {
-    const byT = new Map(src.items.filter((it) => it.k === "t").map((it) => [it.t, it]));
-    for (const rec of prev.names) {
-      const it = byT.get(rec.t) || rec;
-      const [x0, y0] = toF(it.x * src.LW, it.y * src.LH), fs = it.size * dpi / 72 * kk * typ;
-      const { base } = nameBox(it, x0, y0, fs), b = [base[0] + rec.dx, base[1] + rec.dy, base[2] + rec.dx, base[3] + rec.dy];
-      if (offFrame(b)) continue;
-      kept.set(it.t, [rec.dx, rec.dy, b]); placed.push(b);
-      paintName(it, x0, y0, fs, rec.dx, rec.dy);
-    }
-    for (const it of src.items) if (it.k === "m" && !dotGone(it)) {
-      const [x, y] = toF(it.x * src.LW, it.y * src.LH);
-      if (x < -24 || y < -24 || x > f.W + 24 || y > f.H + 24) continue;
-      paintDot(it, x, y);
-    }
-    for (const n of src.nums || []) {
-      if (src.items.some((t) => t.k === "t" && t.t === n.name) && !kept.has(n.name)) continue;
-      const sh = kept.get(n.name), [x0, y0] = toF(n.x * src.LW, n.y * src.LH), dx = sh ? sh[0] : 0, dy = sh ? sh[1] : 0;
-      const fs = n.size * dpi / 72 * kk * typ; c.font = `800 ${fs}px Montserrat`;
-      const tw = c.measureText(n.text).width, hh = fs * 0.55, b = [x0 + dx, y0 + dy - hh, x0 + dx + tw, y0 + dy + hh * 0.75];
-      if (offFrame(b)) continue;
-      placed.push(b); paintNum(n, x0, y0, dx, dy);
-    }
-    c.restore();
-    window.__studioTownBoxes = placed;
-    return;
-  }
-
-  // Settled: keep previous names at their previous nudges when they still fit (t2557u-style
-  // hysteresis), then fill newly visible gaps. A kept label is not moved if its old nudge is clear.
-  const prevMap = new Map((prev && prev.names || []).map((rec) => [rec.t, rec]));
-  const numBox = (n) => {
-    const [x0, y0] = toF(n.x * src.LW, n.y * src.LH), fs = n.size * dpi / 72 * kk * typ; c.font = `800 ${fs}px Montserrat`;
-    const tw = c.measureText(n.text).width, hh = fs * 0.55; return [x0, y0 - hh, x0 + tw, y0 + hh * 0.75];
+  const numBoxAt = (n, x0, y0, dx, dy) => {
+    const fs = n.size * dpi / 72 * kk * typ; c.font = `800 ${fs}px Montserrat`;
+    const tw = c.measureText(n.text).width, hh = fs * 0.55;
+    return [x0 + dx, y0 + dy - hh, x0 + dx + tw, y0 + dy + hh * 0.75];
   };
-  const numOf = new Map((src.nums || []).map((n) => [n.name, n])), reserved = new Set();
-  const placeOne = (it, prefer) => {
+
+  // Collision in pan-independent map space, typography snapped to a 5 % zoom bucket.
+  const sxW = kk * (zSnap / frZ), syW = (rs * f.H / r.sh) * (zSnap / frZ);
+  const wxy = (figX, figY) => [figX * sxW, figY * syW];
+  const hitsW = (placedW, b) => placedW.some((a) => b[0] < a[2] + 2 && b[2] > a[0] - 2 && b[1] < a[3] + 2 && b[3] > a[1] - 2);
+  const pickZoomSet = () => {
+    const placedW = [], names = [], numOf = new Map((src.nums || []).map((n) => [n.name, n]));
+    for (const it of src.items) if (it.k === "t") {
+      const [x0, y0] = wxy(it.x * src.LW, it.y * src.LH);
+      const fs = it.size * dpi / 72 * scaleSnap;
+      c.font = `${it.style === "italic" ? "italic " : ""}${it.w || 600} ${fs}px Montserrat`;
+      const tw = c.measureText(it.t).width, hh = fs * 0.55;
+      const b = [x0, y0 - hh, x0 + tw, y0 + hh * 0.75];
+      const n = numOf.get(it.t);
+      let nb = null;
+      if (n) {
+        const [nx, ny] = wxy(n.x * src.LW, n.y * src.LH);
+        const nfs = n.size * dpi / 72 * scaleSnap; c.font = `800 ${nfs}px Montserrat`;
+        const ntw = c.measureText(n.text).width, nhh = nfs * 0.55;
+        nb = [nx, ny - nhh, nx + ntw, ny + nhh * 0.75];
+      }
+      if (hitsW(placedW, b) || (nb && hitsW(placedW, nb))) continue;
+      placedW.push(b); if (nb) placedW.push(nb);
+      names.push({ t: it.t, x: it.x, y: it.y, size: it.size, style: it.style, w: it.w, halo: it.halo, fill: it.fill, dx: 0, dy: 0 });
+    }
+    return names;
+  };
+
+  const names = (prev && prev.names && prev.names.length) ? prev.names : pickZoomSet();
+  const paintedNames = [];
+  const byT = new Map(src.items.filter((it) => it.k === "t").map((it) => [it.t, it]));
+  const numOf = new Map((src.nums || []).map((n) => [n.name, n]));
+  for (const rec of names) {
+    const it = byT.get(rec.t) || rec;
     const [x0, y0] = toF(it.x * src.LW, it.y * src.LH), fs = it.size * dpi / 72 * kk * typ;
-    const { base } = nameBox(it, x0, y0, fs), n = numOf.get(it.t), nb = n ? numBox(n) : null;
-    let shift = null;
-    for (const [dx, dy] of shifts) {
-      const b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
-      if (hits(b) || overlap(b) || (nb && (hits(nb) || overlap(nb)))) continue; shift = [dx, dy, b]; break;
-    }
-    if (!shift) return false;
-    kept.set(it.t, shift); placed.push(shift[2]); if (nb) { placed.push(nb); reserved.add(it.t); }
-    paintName(it, x0, y0, fs, shift[0], shift[1]);
-    return true;
-  };
-  for (const it of src.items) if (it.k === "t" && prevMap.has(it.t)) {
-    const rec = prevMap.get(it.t); placeOne(it, [rec.dx, rec.dy]);
+    const { base } = nameBox(it, x0, y0, fs), dx = rec.dx || 0, dy = rec.dy || 0;
+    const b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
+    const n = numOf.get(it.t);
+    const nb = n ? numBoxAt(n, ...toF(n.x * src.LW, n.y * src.LH), dx, dy) : null;
+    kept.set(it.t, [dx, dy, b]);
+    // Keep the name in the set even when it is off-screen or under the title; just do not draw it then.
+    if (offFrame(b) && (!nb || offFrame(nb))) continue;
+    if (inChrome(b) || (nb && inChrome(nb))) continue;
+    placed.push(b); if (nb && !offFrame(nb)) placed.push(nb);
+    paintName(it, x0, y0, fs, dx, dy);
+    paintedNames.push(it.t);
   }
-  for (const it of src.items) if (it.k === "t" && !kept.has(it.t)) placeOne(it, null);
   for (const it of src.items) if (it.k === "m" && !dotGone(it)) {
     const [x, y] = toF(it.x * src.LW, it.y * src.LH);
-    if (x < margin || y < top || x > f.W - margin || y > bot) continue;
+    if (x < -24 || y < -24 || x > f.W + 24 || y > f.H + 24) continue;
+    if (y < top || y > bot) continue;
     paintDot(it, x, y);
   }
   for (const n of src.nums || []) {
     if (src.items.some((t) => t.k === "t" && t.t === n.name) && !kept.has(n.name)) continue;
     const sh = kept.get(n.name), [x0, y0] = toF(n.x * src.LW, n.y * src.LH), dx = sh ? sh[0] : 0, dy = sh ? sh[1] : 0;
-    const fs = n.size * dpi / 72 * kk * typ; c.font = `800 ${fs}px Montserrat`;
-    const tw = c.measureText(n.text).width, hh = fs * 0.55, b = [x0 + dx, y0 + dy - hh, x0 + dx + tw, y0 + dy + hh * 0.75];
-    if (reserved.has(n.name)) { paintNum(n, x0, y0, dx, dy); continue; }   // box already reserved with its name
-    if (hits(b) || overlap(b)) continue;
+    const b = numBoxAt(n, x0, y0, dx, dy);
+    if (offFrame(b) || inChrome(b)) continue;
+    if (kept.has(n.name) && !placed.some((a) => a === (sh && sh[2]))) continue;  // name was hidden (chrome / off-frame): hold the number too
     placed.push(b); paintNum(n, x0, y0, dx, dy);
   }
   c.restore();
   window.__studioTownBoxes = placed;
-  store[k] = {
-    key: srcKey,
-    names: [...kept.entries()].map(([t, sh]) => {
-      const it = src.items.find((i) => i.k === "t" && i.t === t);
-      return it ? { t, x: it.x, y: it.y, size: it.size, style: it.style, w: it.w, halo: it.halo, fill: it.fill, dx: sh[0], dy: sh[1] } : null;
-    }).filter(Boolean)
-  };
+  store[k] = { key: srcKey, names };
+  window.__studioTownStable = Object.assign(window.__studioTownStable || {}, { [k]: { key: srcKey, names: names.map((n) => n.t).slice().sort(), z: zSnap, painted: paintedNames.slice().sort() } });
 }
 
 async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
@@ -1549,8 +1539,8 @@ function placeMem() {
 }
 addEventListener("resize", () => requestAnimationFrame(placeMem));
 window.onStudioDraw = (cv, cur, step, lite) => { try { pinBar(); placeMem(); } catch (e) { /* bar not ready */ } const first_ = !last; last = { cv, cur, step, lite: !!lite }; if (first_ && !CLEAN) setTimeout(() => { try { fitFrames(); } catch (e) { /* layout not ready */ } }, 300); /* 11-04: remember the Map layout once the map is up */ renderAll(); try { scrubSync(); } catch (e) { /* scrubber not built */ } if (lite) return; if (PLAY.on) PLAY.next(); if (!REC.on && typeof mpSync === "function") try { mpSync(); } catch (e) { /* panel not ready */ } };
-// t3237u: while a Studio frame is panned or zoomed, keep the last town-name set and
-// re-run collision only when the move ends (see paintStudioTowns).
+// t3383u: town membership is a zoom-bucket set (paintStudioTowns). These flags still mark a live
+// pan / zoom so other paths (Active Alerts settle, which is now a no-op) can tell a move ended.
 const camSettleT = { v: 0, h: 0 };
 window.__studioCamMoving = window.__studioCamMoving || { v: 0, h: 0 };
 function studioCamMove(k, settle) {
@@ -1586,11 +1576,7 @@ for (const k of ["v", "h"]) {
     const wasDrag = !!d;
     if (PD && PD.k === k) { PD = null; cv.classList.remove("pindrag"); mpInfo(); renderAll(); }
     d = null; cv.classList.remove("drag");
-    // After an Active Alerts pan, add labels for newly visible area without moving kept ones (t2557u).
-    if (wasDrag && ALERTM() && typeof Alerts !== "undefined") {
-      window.__alertSettle = window.__alertSettle || {}; window.__alertSettle[k] = 1;
-      if (Alerts.settleFrameLabels) Alerts.settleFrameLabels(k);
-    }
+    // t3383u: do not re-pick Active Alerts towns / shields after a pan. The set is zoom-stable.
     if (wasDrag) { studioCamEnd(k); render(k); }
   }; cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up); cv.addEventListener("lostpointercapture", (e) => { if (d && e.pointerId === d.id) up(e); });
   // 10-31 1:39 PM (Benjamin, iPhone): two-finger pinch zooms the frame (1-2.5x) about the fingers' midpoint; moving both fingers pans
@@ -2662,7 +2648,7 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
       if (!document.getElementById("alertp")) { const ap = document.createElement("div"); ap.id = "alertp"; ap.innerHTML = `<div id="alert-root"></div>`; pnl.appendChild(ap); }
       window.__alertLoad = window.__alertLoad || new Promise((ok, bad) => {
         if (!document.querySelector('link[href^="alert/alert.css"]')) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "alert/alert.css?v=20261106a4"; document.head.appendChild(l); }
-        const sc = document.createElement("script"); sc.src = "alert/alert.js?v=20261125upg1"; sc.onload = ok; sc.onerror = bad; document.body.appendChild(sc); });
+        const sc = document.createElement("script"); sc.src = "alert/alert.js?v=20261125lbl1"; sc.onload = ok; sc.onerror = bad; document.body.appendChild(sc); });
       MG.msg = "Loading alerts\u2026"; let asig = "";
       const agrab = () => { const S_ = typeof Alerts !== "undefined" && Alerts._state, cv_ = document.getElementById("al-canvas"); if (!S_ || !cv_ || !cv_.width) return;
         const sel = (S_.selectedTypes && S_.selectedTypes.size) ? [...S_.selectedTypes].sort().join(',') : 'ALL'; const sig = [S_.loaded, sel, S_.k, S_.cx, S_.cy, cv_.width, (S_.alerts || []).length, S_.sig || ""].join("|");
