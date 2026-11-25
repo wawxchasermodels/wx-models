@@ -534,9 +534,11 @@ const Alerts = (() => {
 
   // 11-23 (Benjamin t3343u/t3344u): NWS keeps cancelled notices in the active feed
   // (messageType is often still "Alert"; response AllClear, VTEC O.CAN., headline
-  // "has been cancelled"). Drop those so a cancelled warning cannot paint on top of
-  // a replacement advisory. expires is an update-by time, not event end — never
-  // drop an alert only because expires is in the past.
+  // "has been cancelled"). 11-25: the same feed also keeps upgraded or expired
+  // products (VTEC O.UPG. / O.EXP., headline "The … has been replaced"). Drop
+  // those so a replaced Winter Storm Watch cannot paint on top of the Warning.
+  // expires is an update-by time, not event end — never drop an alert only
+  // because expires is in the past.
   function isCancelledAlert(a) {
     const p = (a && a.properties) || {};
     if (p.messageType === "Cancel") return true;
@@ -544,9 +546,9 @@ const Alerts = (() => {
     const params = p.parameters || {};
     const raw = [].concat(p.VTEC || p.vtec || []).concat(params.VTEC || params.vtec || []);
     const vtec = raw.map((x) => String(x || "")).join(" ");
-    if (/\.CAN\./.test(vtec)) return true;
+    if (/\.(CAN|UPG|EXP)\./.test(vtec)) return true;
     const text = `${p.headline || ""} ${p.description || ""}`;
-    if (/has been cancelled|\bis cancelled\b/i.test(text)) return true;
+    if (/has been cancelled|\bis cancelled\b|The .+ has been replaced\b/i.test(text)) return true;
     return false;
   }
 

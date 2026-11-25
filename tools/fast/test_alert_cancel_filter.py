@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Fast regression: cancelled NWS AllClear / O.CAN. alerts are filtered out;
-active O.EXT. / O.NEW. alerts are kept. expires in the past is not a reason to drop.
+"""Fast regression: cancelled or superseded NWS alerts are filtered out
+(AllClear / O.CAN. / O.UPG. / O.EXP. / 'has been cancelled' / 'The … has been
+replaced'). Active O.EXT. / O.NEW. / O.CON. / O.EXA. alerts are kept. expires
+in the past is not a reason to drop.
 """
 from __future__ import annotations
 import json, re, subprocess, sys, urllib.request
@@ -29,10 +31,10 @@ def is_cancelled(alert):
             continue
         raw.extend(src if isinstance(src, list) else [src])
     vtec = " ".join(str(x or "") for x in raw)
-    if ".CAN." in vtec:
+    if re.search(r"\.(CAN|UPG|EXP)\.", vtec):
         return True
     text = f"{p.get('headline') or ''} {p.get('description') or ''}"
-    if re.search(r"has been cancelled|\bis cancelled\b", text, re.I):
+    if re.search(r"has been cancelled|\bis cancelled\b|The .+ has been replaced\b", text, re.I):
         return True
     return False
 
@@ -78,6 +80,32 @@ FIXTURES = [
     (feat("Winter Weather Advisory", messageType="Alert", response="Execute",
           parameters={"VTEC": []}, headline="Winter Weather Advisory in effect",
           expires="2020-01-01T00:00:00-08:00"), False, "old expires alone must not drop"),
+    # 11-25: NWS left the upgraded Whatcom/Skagit Cascades Watch in the active feed.
+    (feat("Winter Storm Watch", messageType="Alert", response="Monitor",
+          urgency="Past", certainty="Observed",
+          parameters={"VTEC": ["/O.UPG.KSEW.WS.A.0005.261126T0800Z-261127T0000Z/"]},
+          headline="The Winter Storm Watch has been replaced. Please see the latest information from NWS Seattle WA on this developing situation.",
+          expires="2026-11-24T22:14:37-08:00",
+          affectedZones=["https://api.weather.gov/zones/forecast/WAZ567"]), True, "WAZ567 upgraded Winter Storm Watch"),
+    (feat("Winter Storm Watch", messageType="Alert", response="Monitor",
+          parameters={"VTEC": []},
+          headline="The Winter Storm Watch has been replaced. Please see the latest information from NWS Seattle WA on this developing situation."),
+     True, "replaced headline without VTEC"),
+    (feat("Winter Weather Advisory", messageType="Alert", response="AllClear",
+          parameters={"VTEC": ["/O.EXP.KSEW.WW.Y.0008.261124T1200Z-261125T0000Z/"]},
+          headline="The Winter Weather Advisory has expired."), True, "VTEC O.EXP. expired advisory"),
+    # Replacement Warning must stay, even if the discussion mentions the old watch.
+    (feat("Winter Storm Warning", messageType="Update", response="Prepare",
+          urgency="Expected", certainty="Likely",
+          parameters={"VTEC": ["/O.CON.KSEW.WS.W.0005.261126T0300Z-261127T1200Z/"],
+                      "NWSheadline": ["WINTER STORM WARNING REMAINS IN EFFECT FROM 7 PM THIS EVENING TO 4 AM PST FRIDAY"]},
+          headline="Winter Storm Warning issued November 25 at 5:40AM PST until November 27 at 4:00AM PST by NWS Seattle WA",
+          description="* WHAT...Heavy snow expected.\n\nThis warning replaces the Winter Storm Watch.",
+          expires="2026-11-25T16:00:00-08:00",
+          affectedZones=["https://api.weather.gov/zones/forecast/WAZ567"]), False, "WAZ567 active O.CON. Warning kept"),
+    (feat("Winter Storm Watch", messageType="Alert", response="Prepare",
+          parameters={"VTEC": ["/O.EXA.KOTX.WS.A.0006.261126T0300Z-261127T1200Z/"]},
+          headline="Winter Storm Watch expanded to additional zones"), False, "active O.EXA. watch kept"),
 ]
 
 
@@ -130,11 +158,15 @@ def live_check() -> int:
             dropped_w += 1
         if "WAZ201" in zs and ev == "Coastal Flood Advisory" and not dropped:
             kept_adv += 1
-        if dropped is False and (p.get("response") == "AllClear" or ".CAN." in json.dumps(p.get("parameters") or {})):
+        params_s = json.dumps(p.get("parameters") or {})
+        hl = p.get("headline") or ""
+        ended = (p.get("response") == "AllClear" or any(tag in params_s for tag in (".CAN.", ".UPG.", ".EXP."))
+                 or re.search(r"The .+ has been replaced\b", hl, re.I))
+        if dropped is False and ended:
             kept_cancel += 1
-            print("would KEEP a cancelled record:", ev, p.get("response"), p.get("parameters"), file=sys.stderr)
+            print("would KEEP a cancelled/superseded record:", ev, p.get("response"), p.get("parameters"), hl, file=sys.stderr)
     if kept_cancel:
-        return fail(f"live feed: filter would keep {kept_cancel} AllClear/O.CAN. record(s)")
+        return fail(f"live feed: filter would keep {kept_cancel} AllClear/O.CAN./O.UPG./O.EXP. record(s)")
     print(f"test_alert_cancel_filter: live NWS ok (dropped WAZ201 warning={dropped_w}, kept WAZ201 advisory={kept_adv}, features={len(feats)})")
     return 0
 
@@ -149,10 +181,14 @@ def main():
         return fail("loadAlerts must filter with isCancelledAlert")
     if "messageType === \"Cancel\"" not in js or "response === \"AllClear\"" not in js:
         return fail("isCancelledAlert must check messageType Cancel and response AllClear")
-    if "/\\.CAN\\./.test(vtec)" not in js:
-        return fail("isCancelledAlert must match VTEC .CAN.")
+    if "/\\.(CAN|UPG|EXP)\\./.test(vtec)" not in js and "/\\.CAN\\./.test(vtec)" not in js:
+        return fail("isCancelledAlert must match VTEC .CAN. / .UPG. / .EXP.")
+    if "UPG" not in js or "EXP" not in js:
+        return fail("isCancelledAlert must match VTEC .UPG. and .EXP.")
     if "has been cancelled" not in js or "is cancelled" not in js:
         return fail("isCancelledAlert must match cancelled headline/description text")
+    if "has been replaced" not in js:
+        return fail("isCancelledAlert must match replaced headline text")
     # Never drop solely on expires.
     if re.search(r"isCancelledAlert[\s\S]*?\bexpires\b", js) and "never" not in js.lower():
         # The comment may mention expires; the function body must not test p.expires.
