@@ -2585,7 +2585,7 @@ function gustWind(run, pid, f) {   // {u, v} grids (kt) for the gust map at hour
   return p;
 }
 function drawGustBarbs(ctx, st, V, BW, zq) {
-  const B = { color: "#16181d", length: 5.6, lw: 0.75 };
+  const B = { color: "#16181d", length: 5.6, lw: 0.95 };   // site barb color + length; line a touch heavier than the 0.75 of the wind maps (busy color fill)
   const nx0 = V.barbs_across || 20, sp = st.W / (nx0 * zq);                 // regular grid, square cells, cell centers (nothing clipped at the edges)
   const nx = Math.floor(st.W / sp), ny = Math.floor(st.H / sp), ox = (st.W - nx * sp) / 2, oy = (st.H - ny * sp) / 2;
   const Lp = B.length * 3.21 * S.man.dpi / 72 / zq, lw = Math.max(0.7, pt(B.lw) / Math.sqrt(zq)), halo = Math.max(1.1, lw * 0.9);
