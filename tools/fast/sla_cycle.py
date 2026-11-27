@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """11-26 (Benjamin t3413u): fast-models job for the NOAA sea surface height anomaly ("sla", NOAA CoastWatch RADS NRT sea level anomaly, public).
-NOT WIRED YET: it writes R2 (runs/sla/, manifest.runs.sla) and needs the one-time static publish first (models.sla in the manifest, static/lut_sla_*,
-key_sla_*, base / towns / labels for nepac + npac) and Benjamin's OK for those R2 prefixes. Same shape as oisst_cycle.py: newest daily map out at
+Production daily job (Benjamin t3423u): writes only runs/sla/ and manifest.runs.sla (static layers must already be in R2). Same shape as oisst_cycle.py: newest daily map out at
 CoastWatch -> if R2 has no run for that 14-day window yet: sla.py builds it (14 x ~3 MB downloads) -> upload (images first, run.json last) -> manifest
 runs.sla = [that run] (ETag-checked) -> older sla runs deleted. Runs about 12:30 UTC daily (the file is posted about 11:30 UTC).
   sla_cycle.py"""
