@@ -33,7 +33,9 @@ def newest_day(today=None):
     d = (today or dt.datetime.now(dt.timezone.utc).date()) - dt.timedelta(days=1)
     for _ in range(7):
         for v in (1, 2, 0):
-            try: urllib.request.urlopen(urllib.request.Request(url(d, v), method="HEAD"), timeout=30); return d
+            try:   # CoastWatch answers HEAD 200 for files that are not there (soft 404 page): a GET (not read to the end) tells the truth
+                r = urllib.request.urlopen(url(d, v), timeout=30); ok = int(r.headers.get("Content-Length") or 0) > 1e6 and "html" not in (r.headers.get("Content-Type") or ""); r.close()
+                if ok: return d
             except Exception: pass
         d -= dt.timedelta(days=1)
     return None
