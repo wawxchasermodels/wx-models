@@ -202,9 +202,9 @@ async function totalField(m, c, kind, f0, f1) {
     if (!R_ || !R_.steps) throw new Error("run not loaded");
     if (PRODUCTS[kind].max) {   // gusts: max over the window (gustSteps). HRRR / NBM are instantaneous; IFS / EPS 10fg is a period max.
       const st = R_.steps.filter(s => s.ranges[fld]), fs = gustSteps(st, f0, f1, m === "hrrr" || m === "nbm");
-      const Fs = await Promise.all(fs.map(f => getField(rk, fld, f))), o = Float32Array.from(Fs[0].v);
-      for (const F of Fs.slice(1)) for (let k = 0; k < o.length; k++) if (F.v[k] > o[k]) o[k] = F.v[k];
-      return { v: o, w: Fs[0].w, h: Fs[0].h, n: fs.length, fs };
+      const Fs = await Promise.all(fs.map(f => getField(rk, fld, f))), o = Float32Array.from(Fs[0].v), ix = new Uint16Array(o.length);   // ix = which step of fs wins each cell (wind barbs read the 10 m wind there)
+      for (let i = 1; i < Fs.length; i++) { const F = Fs[i]; for (let k = 0; k < o.length; k++) if (F.v[k] > o[k]) { o[k] = F.v[k]; ix[k] = i; } }
+      return { v: o, w: Fs[0].w, h: Fs[0].h, n: fs.length, fs, ix };
     }
     if (PRODUCTS[kind].wind) {   // 10 m wind (u10/v10 stored in kt) maxed over the window, reported in mph
       const KT2MPH = 1.150779448, st = R_.steps.filter(s => s.ranges.u10 && s.ranges.v10), fs = gustSteps(st, f0, f1, true);
@@ -267,9 +267,96 @@ async function viewKit(view, mdl = "nbm") {
     return { lut, mask: m };
   })());
 }
+function viewWaMask(view) {   // Washington-only 1x mask (static kit asset, tools/fast/wamaps/build_wa_mask.py); cached per view
+  const k = "wa@" + view; if (WA.kits[k]) return WA.kits[k];
+  return (WA.kits[k] = loadImg(KIT + view + "/wa_mask.png?v=" + BARBS.V).then(mask => { const oc = new OffscreenCanvas(mask.width, mask.height), cx = oc.getContext("2d", { willReadFrequently: true }); cx.drawImage(mask, 0, 0);
+    const md = cx.getImageData(0, 0, mask.width, mask.height).data, m = new Uint8Array(mask.width * mask.height); for (let q = 0; q < m.length; q++) m[q] = md[q * 4]; return m; }));
+}
 async function kindKit(kind, view) {
   const k = kind + "_" + view; if (WA.kits[k]) return WA.kits[k];
   return (WA.kits[k] = fetch(KIT + view + "/" + kind + ".json").then(r => { if (!r.ok) throw new Error("kit " + r.status); return r.json(); }));
+}
+// ---------------------------------------------------------------- wind barbs on the gust maps (11-26-26, Benjamin t3413u)
+// Standard barbs of the 10 m wind (u10 / v10, earth-relative, stored in kt) at the step where each cell's gust peaks, i.e. the step that wins the window
+// max (totalField `ix`); shown in MPH like the gust numbers (half barb 5, full 10, pennant 50, rounded to 5; open circle = calm). The staff points to
+// where the wind blows FROM, feathers on the clockwise side (northern hemisphere, same as matplotlib / NWS plots). Models whose encoded runs carry
+// u10 + v10: HRRR, ECMWF 9 km, ECMWF 0.25 deg. NBM and the EPS mean carry no wind in their runs, so they draw no barbs (never borrowed from
+// another model). Washington only (wa_mask.png), spacing and size scale with the canvas, and a barb never touches a town name, a value, the key or the
+// bottom text rows (it moves a little or is skipped).
+const BARBS = { models: ["hrrr", "ifs9", "ifs"], views: ["full", "west", "east"], frac: 0.040, fracPort: 0.052, len: 0.62, angle: 62, alpha: 0.92, halo: 0.55, pad: 5, unit: "mph", V: "20261126barbs" };
+function barbGeom(q, gx, gy, sx, sy, LB) {   // q = speed in mph rounded to 5 (> 0); (sx, sy) = unit screen vector from the station toward the FROM side (y down)
+  const SP = LB * 0.17, FB = LB * 0.46, nx = -sy, ny = sx, a = BARBS.angle * Math.PI / 180, fx = Math.cos(a) * sx + Math.sin(a) * nx, fy = Math.cos(a) * sy + Math.sin(a) * ny;
+  const lines = [[gx, gy, gx + sx * LB, gy + sy * LB]], polys = [];
+  let n50 = Math.floor(q / 50), rem = q - n50 * 50; const n10 = Math.floor(rem / 10); rem -= n10 * 10; const n5 = rem >= 5 ? 1 : 0; let pos = LB;
+  for (let i = 0; i < n50; i++) { const b0 = [gx + sx * pos, gy + sy * pos], b1 = [gx + sx * (pos - SP * 1.25), gy + sy * (pos - SP * 1.25)], ap = [b0[0] + fx * FB * 0.95, b0[1] + fy * FB * 0.95]; polys.push([b0, ap, b1]); pos -= SP * 1.25 + SP * 0.55; }
+  for (let i = 0; i < n10; i++) { const x0 = gx + sx * pos, y0 = gy + sy * pos; lines.push([x0, y0, x0 + fx * FB, y0 + fy * FB]); pos -= SP; }
+  if (n5) { if (q < 10) pos -= SP; const x0 = gx + sx * pos, y0 = gy + sy * pos; lines.push([x0, y0, x0 + fx * FB * 0.5, y0 + fy * FB * 0.5]); }   // a lone half barb sits one step in from the tip
+  return { lines, polys };
+}
+function barbBox(g) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; const add = (x, y) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; };
+  for (const l of g.lines) { add(l[0], l[1]); add(l[2], l[3]); } for (const p of g.polys) for (const q of p) add(q[0], q[1]);
+  return { x0, y0, x1, y1 };
+}
+// can this model / view / run draw barbs? (run.json ranges: u10 + v10 present) -- cheap, no fetch
+function barbsAvail(m, kind, view, R_) { return kind === "gust" && BARBS.models.includes(m) && BARBS.views.includes(view) && !!R_ && !!R_.steps && R_.steps.some(s => s.ranges && s.ranges.u10 && s.ranges.v10); }
+async function barbWind(rk, F) {   // 10 m u / v at each cell's winning step, on the gust field's grid; null when any needed step lacks wind
+  if (F._barbWind) return F._barbWind;
+  return (F._barbWind = (async () => {
+    const R_ = WA.runs[rk]; if (!F.ix || !F.fs || !R_) return null;
+    const used = [...new Set(F.ix)];
+    for (const i of used) { const st = R_.steps.find(s => s.f === F.fs[i]); if (!st || !st.ranges || !st.ranges.u10 || !st.ranges.v10) return null; }
+    const U = {}, V = {};
+    await Promise.all(used.map(async i => { [U[i], V[i]] = await Promise.all([getField(rk, "u10", F.fs[i]), getField(rk, "v10", F.fs[i])]); }));
+    const u = new Float32Array(F.v.length), v = new Float32Array(F.v.length);
+    for (const i of used) if (U[i].w !== F.w || U[i].h !== F.h) return null;
+    for (let k = 0; k < u.length; k++) { const i = F.ix[k]; u[k] = U[i].v[k]; v[k] = V[i].v[k]; }
+    return { u: { v: u, w: F.w, h: F.h }, v: { v, w: F.w, h: F.h } };
+  })());
+}
+function gridAt(K, VK, x, y) {   // image px -> [fi, fj] (same LUT interpolation as fillData)
+  const L = VK.lut, S = K.stride, nx = K.nx, gy = y / S, gx = x / S, r0 = Math.max(0, Math.min(K.ny - 2, gy | 0)), c0 = Math.max(0, Math.min(nx - 2, gx | 0)), ty = gy - r0, tx = gx - c0;
+  const a = (r0 * nx + c0) * 2, b = a + 2, c = a + nx * 2, d = c + 2;
+  return [(L[a] * (1 - tx) + L[b] * tx) * (1 - ty) + (L[c] * (1 - tx) + L[d] * tx) * ty, (L[a + 1] * (1 - tx) + L[b + 1] * tx) * (1 - ty) + (L[c + 1] * (1 - tx) + L[d + 1] * tx) * ty];
+}
+// keep-out boxes (image px): every town name + value, the key / tag boxes, the bottom text rows
+function barbKeepOut(ctx, K, over, labelVals, T) {
+  const keep = [], nb = nameBoxesFor(over, K.labels), P_ = BARBS.pad;
+  nb.forEach(b => { if (b) keep.push({ x0: b.x0 - P_, y0: b.y0 - P_, x1: b.x1 + P_, y1: b.y1 + P_ }); });
+  for (const it of labelVals) { const ink = textInk(ctx, it.txt, it.L.font, it.L.sw), b = valueBox(it.L, it.L.y, ink); keep.push({ x0: b.x0 - P_, y0: b.y0 - P_, x1: b.x1 + P_, y1: b.y1 + P_ }); }
+  for (const b of (T.boxes || [])) keep.push({ x0: b[0], y0: b[2], x1: b[1], y1: b[3] });   // totals.json boxes are [x0, x1, y0, y1]
+  keep.push({ x0: 0, y0: K.H - 150, x1: 780, y1: K.H }, { x0: K.W - K.sum_maxw - 40, y0: K.H - 112, x1: K.W, y1: K.H });   // bottom-left date / run / credit stack, bottom-right summary rows
+  return keep;
+}
+function drawBarbs(ctx, K, VK, WAm, bw, keep, SC) {
+  const port = K.H > K.W, STEP = Math.round(K.W * (port ? BARBS.fracPort : BARBS.frac)), LB = Math.round(STEP * BARBS.len), LW = Math.max(3, LB * 0.085), PAD = BARBS.pad;
+  const placed = [], items = [];
+  const wa = (x, y) => x >= 0 && y >= 0 && x < K.W && y < K.H && WAm[(y | 0) * K.W + (x | 0)] > 127;
+  const hitAny = bb => keep.some(p => !(bb.x1 < p.x0 || bb.x0 > p.x1 || bb.y1 < p.y0 || bb.y0 > p.y1));
+  const OFFS = [[0, 0], [-0.3, 0], [0.3, 0], [0, -0.3], [0, 0.3], [-0.3, -0.3], [0.3, 0.3], [-0.3, 0.3], [0.3, -0.3]];
+  let nCalm = 0;
+  for (let r = 0, y0 = Math.round(STEP * 0.6); y0 < K.H - 30; y0 += STEP, r++) for (let x0 = Math.round(STEP * (r % 2 ? 0.5 : 1)); x0 < K.W - 16; x0 += STEP) {
+    for (const [ox, oy] of OFFS) {
+      const gx = x0 + ox * STEP, gy = y0 + oy * STEP;
+      if (!(gx >= 16 && gx < K.W - 16 && gy >= 16 && gy < K.H - 16) || !wa(gx, gy)) continue;
+      if (placed.some(p => Math.hypot(gx - p[0], gy - p[1]) < STEP * 0.78)) continue;
+      const [fi, fj] = gridAt(K, VK, gx, gy), ue = bil(bw.u, fi, fj), ve = bil(bw.v, fi, fj); if (!(ue === ue && ve === ve)) continue;
+      const kt = Math.hypot(ue, ve), q = Math.round(kt * 1.150779448 / 5) * 5;
+      if (q <= 0) { const bb = { x0: gx - 7 - PAD, y0: gy - 7 - PAD, x1: gx + 7 + PAD, y1: gy + 7 + PAD }; if (hitAny(bb)) continue; items.push({ calm: [gx, gy] }); placed.push([gx, gy]); nCalm++; break; }
+      const sx = -ue / kt, sy = ve / kt;   // FROM side on screen: east = +x, north = up (-y) in this web-mercator frame; the wind blows toward (ue, ve)
+      const g = barbGeom(q, gx, gy, sx, sy, LB), b = barbBox(g), bb = { x0: b.x0 - PAD, y0: b.y0 - PAD, x1: b.x1 + PAD, y1: b.y1 + PAD };
+      if (bb.x0 < 12 || bb.x1 > K.W - 12 || bb.y0 < 12 || bb.y1 > K.H - 12 || hitAny(bb)) continue;
+      items.push(g); placed.push([gx, gy]); break;
+    }
+  }
+  const layer = (col, extra) => { const oc = new OffscreenCanvas(K.W * SC, K.H * SC), c = oc.getContext("2d"); c.setTransform(SC, 0, 0, SC, 0, 0); c.lineCap = "butt"; c.lineJoin = "round"; c.fillStyle = c.strokeStyle = col; c.lineWidth = LW + extra;
+    c.beginPath(); for (const g of items) { if (g.calm) { c.moveTo(g.calm[0] + 5, g.calm[1]); c.arc(g.calm[0], g.calm[1], 5, 0, 7); continue; } for (const l of g.lines) { c.moveTo(l[0], l[1]); c.lineTo(l[2], l[3]); } } c.stroke();
+    if (!extra) { c.beginPath(); for (const g of items) if (!g.calm) for (const p of g.polys) { c.moveTo(p[0][0], p[0][1]); c.lineTo(p[1][0], p[1][1]); c.lineTo(p[2][0], p[2][1]); c.closePath(); } c.fill(); }
+    else { c.beginPath(); for (const g of items) if (!g.calm) for (const p of g.polys) { c.moveTo(p[0][0], p[0][1]); c.lineTo(p[1][0], p[1][1]); c.lineTo(p[2][0], p[2][1]); c.closePath(); } c.fill(); c.stroke(); }
+    return oc; };
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = BARBS.halo; ctx.drawImage(layer("#ffffff", 3.2), 0, 0); ctx.globalAlpha = BARBS.alpha; ctx.drawImage(layer("#000000", 0), 0, 0); ctx.restore();
+  return { n: items.length - nCalm, calm: nCalm, step: STEP, length: LB, unit: BARBS.unit };
 }
 // ---------------------------------------------------------------- drawing
 function fillData(ctx, K, VK, F, pal) {
@@ -513,7 +600,19 @@ async function renderTotals(cv, m, c, kind, view, w) {
   const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${P.timg ? P.timg(w) : kind}.png?v=${TITLE_V}`)]);
   const SC = 2;   // same 2x backing as the daily maps
   cv.width = K.W * SC; cv.height = K.H * SC; const ctx = cv.getContext("2d"); ctx.setTransform(SC, 0, 0, SC, 0, 0);
-  ctx.drawImage(base, 0, 0); fillData(ctx, K, VK, F, pal); ctx.drawImage(over, 0, 0); ctx.drawImage(title, 0, 0);
+  ctx.drawImage(base, 0, 0); fillData(ctx, K, VK, F, pal);
+  // 11-26-26 (t3413u): wind barbs on gust maps (HRRR / ECMWF 9 km / ECMWF 0.25), under the town names and values; a failure here never blocks the map
+  let barbInfo = null; const barbOK = barbsAvail(m, kind, view, WA.runs[rkey(m, c)]);
+  if (barbOK && S.barbs !== false) {
+    try {
+      const [bw, waM] = await Promise.all([barbWind(rkey(m, c), F), viewWaMask(view)]);
+      if (bw) {
+        const lv = []; K.labels.forEach((L, i) => { const [fi, fj] = LB ? LB[i] : [L.fi, L.fj], v = bil(F, fi, fj); if (v === v) lv.push({ L, txt: pal.fmt(P.clip0 === 0 ? v : Math.max(0, v)) }); });
+        barbInfo = drawBarbs(ctx, K, VK, waM, bw, barbKeepOut(ctx, K, over, lv, T), SC);
+      }
+    } catch (e) { console.warn("wind barbs skipped:", e && e.message || e); }
+  }
+  ctx.drawImage(over, 0, 0); ctx.drawImage(title, 0, 0);
   // scale (same box as the temp scale it replaces) + [model] tag (nbm_map: Montserrat 700 32 px, stroke 4, right-aligned at W-34, y 30)
   const sc = T.scale, n = pal.cols.length, bw = (sc.x1 - sc.x0) / n, port = K.H > K.W, tp = port ? 24 : 22;
   // swatch i spans kx[i]..kx[i+1]: equal widths, or pal.keyW (relative widths, gust key) when the palette has them
@@ -526,6 +625,11 @@ async function renderTotals(cv, m, c, kind, view, w) {
     if (x - tw / 2 < lastR + 6) continue; lastR = x + tw / 2; pilText(ctx, t, x, sc.y1 + 6, "mt", ["", tp, 700], 3, "#fff"); }
   if (port) pilText(ctx, P.key, sc.x0, sc.y0 - 10, "ls", ["", 28, 800], 4, "#fff"); else pilText(ctx, P.key, sc.x0 - 14, sc.y1 + 1, "rs", ["", 26, 800], 4, "#fff"); }
   pilText(ctx, SRC[m].tag, K.W - 34, 30, "rt", ["", 32, 700], 4, "#fff");
+  if (barbInfo) {   // units note beside the key title (portrait: right of "Gust (mph)" above the bar; landscape: right of the bar)
+    const note = `Barbs: 10 m wind, ${BARBS.unit}`;
+    if (port) { ctx.font = "800 28px Montserrat"; pilText(ctx, note, sc.x0 + ctx.measureText(P.key).width + 34, sc.y0 - 10, "ls", ["", 28, 800], 4, "#fff"); }
+    else pilText(ctx, note, sc.x1 + 22, sc.y1 + 1, "ls", ["", 26, 800], 4, "#fff");
+  }
   // town values
   const vals = {}, tv = {}, drawn = [];
   K.labels.forEach((L, i) => {
@@ -567,12 +671,12 @@ async function renderTotals(cv, m, c, kind, view, w) {
   if (ml) { up = dt.font[1] - 6 + 10;
     pilText(ctx, ml, dt.x, dt.y - dt.font[1] - 10, "ls", ["", dt.font[1] - 6, dt.font[2] || 800], 4, "#fff"); }
   wamCredit(ctx, K, m, up);
-  return { title: P.title(w), sub, l1, l2, vals, steps: [w.f0, w.f1], n: F.n };
+  return { title: P.title(w), sub, l1, l2, vals, steps: [w.f0, w.f1], n: F.n, barbs: barbInfo, barbsAvail: barbOK };
 }
 // ---------------------------------------------------------------- page
 const MODELS_T = ["nbm", "ifs9", "ifs", "eps", "hrrr"];
 const S = { c: null, kind: KINDS.some(k => k[0] === Q.get("kind")) ? Q.get("kind") : "low", view: VIEWS.some(v => v[0] === Q.get("view")) ? Q.get("view") : "full",
-            day: Q.get("day"), m: MODELS_T.includes(Q.get("model")) ? Q.get("model") : "nbm", f0: Q.get("from"), f1: Q.get("to"), busy: 0 };
+            day: Q.get("day"), m: MODELS_T.includes(Q.get("model")) ? Q.get("model") : "nbm", f0: Q.get("from"), f1: Q.get("to"), busy: 0, barbs: Q.get("barbs") !== "0" };
 const fillSel = (sel, opts, cur) => { sel.innerHTML = opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join(""); };
 const isTot = () => TOTALS.has(S.kind);
 function setDays() {
@@ -669,7 +773,7 @@ async function draw() {
   $("msg").textContent = "Drawing…"; const t0 = performance.now();
   const cv = document.createElement("canvas");
   try { const info = tot ? await renderTotals(cv, S.m, S.c, S.kind, S.view, w) : await render(cv, S.c, S.kind, S.view, d); if (my !== S.busy) return;
-    const old = $("map"); cv.id = "map"; old.replaceWith(cv); S.info = info; fit();
+    const old = $("map"); cv.id = "map"; old.replaceWith(cv); S.info = info; fit(); $("bblab").style.display = tot && info.barbsAvail ? "" : "none"; $("barbs").checked = S.barbs !== false;
     const R_ = WA.runs[rkey(S.m, S.c)];
     if (!R_) { $("msg").textContent = "Loading run\u2026"; return; }
     const how = !tot ? (S.kind === "low" ? "min of " + info.steps.length + " t2m steps" : "NBM 12 h max")
@@ -679,7 +783,7 @@ async function draw() {
     $("msg").textContent = `${R_.runline} · ${how} · ${Math.round(performance.now() - t0)} ms`;
     const u = new URL(location); u.searchParams.set("kind", S.kind); u.searchParams.set("view", S.view); u.searchParams.set("run", S.c);
     for (const k of ["day", "model", "from", "to"]) u.searchParams.delete(k);
-    u.searchParams.set("model", S.m);
+    u.searchParams.set("model", S.m); if (S.barbs === false) u.searchParams.set("barbs", "0"); else u.searchParams.delete("barbs");
     if (tot) { u.searchParams.set("from", S.f0); u.searchParams.set("to", S.f1); } else u.searchParams.set("day", S.day);
     try { history.replaceState(null, "", u); } catch (e) {}
     window.__drawn = (window.__drawn || 0) + 1;
@@ -693,7 +797,7 @@ function fit() {   // whole map in the window (phones: full width)
 function save() {
   const cv = $("map"), v = VIEWS.find(x => x[0] === S.view)[1].replace(/ /g, "-");
   let name;
-  if (isTot()) { const kn = ({ precip: "Precip", gust: "Gusts", snow: "Snow", wind: "MaxWind", tmin24: "MinTemp", tmax24: "MaxTemp", snod: "SnowDepth", kuchera: "Kuchera" })[S.kind] || S.kind;
+  if (isTot()) { const kn = (S.kind === "gust" && S.info && S.info.barbs ? "GustsBarbs" : null) || ({ precip: "Precip", gust: "Gusts", snow: "Snow", wind: "MaxWind", tmin24: "MinTemp", tmax24: "MaxTemp", snod: "SnowDepth", kuchera: "Kuchera" })[S.kind] || S.kind;
     name = `${v}_${kn}_${S.f0.slice(4, 8)}-${S.f0.slice(8)}Z_to_${S.f1.slice(4, 8)}-${S.f1.slice(8)}Z_${SRC[S.m].name.replace(/[ °.]/g, "")}_${S.c.slice(8)}Z.jpg`; }
   else { const d = S.days.find(x => x.key === S.day); name = `${v}_${S.kind === "low" ? "Lows" : "Highs"}_${d.day}-${d.md}_NBM_${S.c.slice(8)}Z.jpg`; }
   cv.toBlob(async b => {
@@ -718,6 +822,7 @@ async function boot() {
   $("to").onchange = e => { S.f1 = e.target.value; S.want = null; draw(); };
   $("day").onchange = e => { S.day = e.target.value; draw(); };
   $("view").onchange = async e => { S.view = e.target.value; await setRun(); draw(); };   // setRun refills the model and Map lists for the view
+  $("barbs").onchange = e => { S.barbs = e.target.checked; draw(); };
   $("save").onclick = save;
   const mq = matchMedia("(max-width: 700px)"), ph = () => { document.body.classList.toggle("phone", mq.matches); fit(); };
   ph(); (mq.addEventListener ? mq.addEventListener("change", ph) : mq.addListener(ph)); addEventListener("resize", fit);
