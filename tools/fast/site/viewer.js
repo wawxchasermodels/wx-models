@@ -2557,7 +2557,11 @@ function gustBarbsOK(run, pid) {
 }
 function barbUI(ok) { const l = $("barblab"); if (l) l.hidden = !ok; const c = $("barbtog"); if (c && c.checked !== S.barbs) c.checked = S.barbs; }
 function barbZq() {   // barb density step: 1 at 1x; zooming in adds barbs (finer grid) so the on-screen spacing and barb size stay about the same
-  if (Q.get("studio") || Q.get("embed") || Q.get("clean")) return 1;
+  if (Q.get("embed")) return 1;
+  if (Q.get("studio")) {   // Studio crops the figure to its frame: zoomed-in cameras (Washington Wide, Coast) get a finer grid so the barbs stay the size they are on the regular Washington frame
+    let z = 1; try { const V = VIEWS()[S.view] || rrfsMenuViews()[S.view]; if (window.__studioBarbZq && V) z = +window.__studioBarbZq(V, S.run) || 1; } catch (e) { z = 1; }
+    return Math.min(4, Math.max(1, Math.round(z * 2) / 2));
+  }
   const k = Z.k || 1; return Math.min(4, Math.max(1, Math.round(k * 2) / 2));
 }
 function gustWind(run, pid, f) {   // {u, v} grids (kt) for the gust map at hour f; cached with the product

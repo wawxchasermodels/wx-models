@@ -155,6 +155,8 @@ function mapBase(k, V, run) {   // 11-21: Map mode's camera for any view V (also
   const pan = waPanelFromState(t), k0 = Math.max(f.W / pan.w, f.H / pan.h) / Math.sqrt(WAWIDE_AREA);
   return { cx: pan.x + pan.w / 2, cy: pan.y + pan.h / 2, k0 };
 }
+// 11-26 (t3417u): wind barbs on the gust maps ask how much more the 16:9 frame magnifies this view than a plain panel cover-fit (1 for normal views, > 1 for Wide / Coast)
+window.__studioBarbZq = (V, run) => { const f = F.h, [px, py, pw, ph] = V.panel; return mapBase("h", V, run).k0 / Math.max(f.W / pw, f.H / ph); };
 window.__wawideCam = () => {
   try {
     if (!last || !last.cur) return { ready: false };
