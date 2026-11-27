@@ -66,6 +66,10 @@ MODELS = {   # grid "lcc" = HRRR 3 km, "ll" = 0.25 deg global (lat 90 -> -90, lo
     # 11-03 (Benjamin t2169u, waves tab): NOAA OISST v2.1 daily sea surface temperature anomaly (NCEI, public domain), regridded from its
     # 0.125-offset 0.25 deg grid to the GFS 0.25 deg grid (same crop / layers); one "run" = the newest 14 daily analyses (tools/fast/oisst.py)
     "oisst": dict(grid="ll", views=GLOBAL_VIEWS, cycles=(0,), steps=list(range(0, 14 * 24, 24)), keep=1, grid_from="gfs", note="daily analyses, newest 14 days"),
+    # 11-26 (Benjamin t3413u): NOAA CoastWatch / NESDIS-STAR multi-mission altimeter sea level anomaly (RADS NRT SLA, 0.25 deg, public), regridded to the GFS
+    # 0.25 deg grid like OISST. Waves tab, next to the SST anomaly. Views where a 0.25 deg altimetry grid reads well: NE Pacific, North Pacific, West
+    # Coast, Pacific NW (no Washington / Puget Sound / BC frames: 1-2 grid cells across the whole coast). One "run" = the newest 14 daily maps (tools/fast/sla.py)
+    "sla": dict(grid="ll", views=("nepac", "npac", "wc", "pnw"), cycles=(0,), steps=list(range(0, 14 * 24, 24)), keep=1, grid_from="gfs", note="daily maps, newest 14 days"),
 }
 MINFO = {"rrfsna": dict(name="NOAA RRFS", site="RRFS NA", res="13 km", noaa=True),
          "aens": dict(name="ECMWF AIFS Ensemble", site="AIFS ENS", res="0.25\u00b0 \u00b7 50 members", credit_as="aifs"),
@@ -73,7 +77,8 @@ MINFO = {"rrfsna": dict(name="NOAA RRFS", site="RRFS NA", res="13 km", noaa=True
          "eps": dict(name="ECMWF Ensemble", site="ECMWF EPS", res="0.25\u00b0 \u00b7 50 members", credit_as="ifs"),
          "ifs9": dict(name="ECMWF IFS", site="ECMWF 9 km", res="9 km (0.1\u00b0)", credit_as="ifs"),
          "gfsw": dict(name="NOAA WaveWatch III", site="NOAA WW3", res="0.25\u00b0", noaa=True),
-         "oisst": dict(name="NOAA OISST v2.1", site="NOAA OISST", res="0.25\u00b0 daily", noaa=True)}
+         "oisst": dict(name="NOAA OISST v2.1", site="NOAA OISST", res="0.25\u00b0 daily", noaa=True),
+         "sla": dict(name="NOAA Sea Level Anomaly", site="NOAA Sea Height", res="0.25\u00b0 daily", noaa=True)}
 def as_model(m): return MODELS.get(m, {}).get("as_model", m)   # ifs9 = IFS (same fields / products / units), only the files differ
 def minfo(m):
     import menu_maps as M
@@ -805,6 +810,11 @@ def extra_views(TM, ccrs):
     TM.VIEWS.setdefault("lm", dict(label="Lower Mainland", size=(16, 9.5), proj=lcb(-122.35, 49.2), ll=(-123.45, -121.25, 48.86, 49.6), box=(-124.3, -120.4, 48.5, 49.95)))
     TM.VIEWS.setdefault("newa", dict(label="NE WA mountains", size=(16, 11.5), proj=lcb(-118.55, 48.3), ll=(-120.15, -116.95, 47.6, 49.0), box=(-121.0, -116.1, 47.2, 49.4)))
     TM.VIEWS.setdefault("passes", dict(label="Cascade Passes", size=(16, 15), proj=lcc(-121.2), ll=(-123.9, -118.5, 46.2, 49.05), box=(-125, -117.5, 45.4, 49.8)))
+    # 11-26 (t3413u) sea surface height anomaly frames (model "sla"): NE Pacific and North Pacific, plus the wave-only West Coast frame (same camera as
+    # wave_views.py) so the SSH maps can use it without the wave-only flag. Mercator like the site's PNW / West Coast frames.
+    TM.VIEWS.setdefault("nepac", dict(label="NE Pacific", size=(16, 10.5), proj=ccrs.Mercator(central_longitude=-139), ll=(-173.0, -108.0, 26.0, 58.0), box=(-177.0, -104.0, 22.0, 62.0)))
+    TM.VIEWS.setdefault("npac", dict(label="North Pacific", size=(16, 10.5), proj=ccrs.Mercator(central_longitude=-177), ll=(140.0, 244.0, 8.0, 62.0), box=(136.0, 248.0, 4.0, 66.0)))
+    TM.VIEWS.setdefault("wc", dict(label="West Coast", size=(16, 10.5), proj=ccrs.Mercator(central_longitude=-134), ll=(-152.0, -116.0, 31.8, 49.8), box=(-155.0, -113.0, 30.0, 51.5)))
 WA_LIKE = ("wa", "wwa", "ewa", "passes", "puget", "bc", "lm", "newa")
 # Southern BC / Lower Mainland towns (old site's precip_map.py BC lists, lat-lon order), placed ahead of the WA towns
 _BC = [("Vancouver", 49.2827, -123.1207), ("Victoria", 48.4284, -123.3656), ("Abbotsford", 49.0504, -122.3045), ("Nanaimo", 49.1659, -123.9401),
@@ -1143,6 +1153,11 @@ def static(m, out, views_only=None, x2_only=False):
     SSTA_L = [x / 2 for x in range(-14, 15)]   # -7 .. +7 F every 0.5
     CM["ssta"] = M.ramp(SSTA_L, [(-7, "#2b0a5e"), (-5, "#2c3f9e"), (-3, "#3f86c6"), (-1.5, "#9cc9e6"), (-0.25, "#eef3f7"), (0.25, "#f7f1ea"),
                                  (1.5, "#f6c08a"), (3, "#ec7f3c"), (5, "#c8282d"), (7, "#6e0f2b")])
+    # 11-26 (t3413u): sea surface height anomaly in inches, the SST anomaly's 28 colors on -14 .. +14 in (1 in bins; 2 in = 1 F step of the SST scale),
+    # so the two ocean anomaly maps read the same way (blues below normal, oranges / reds above)
+    SSHA_L = list(range(-14, 15))
+    CM["ssha"] = M.ramp(SSHA_L, [(2 * x, c) for x, c in [(-7, "#2b0a5e"), (-5, "#2c3f9e"), (-3, "#3f86c6"), (-1.5, "#9cc9e6"), (-0.25, "#eef3f7"), (0.25, "#f7f1ea"),
+                                                          (1.5, "#f6c08a"), (3, "#ec7f3c"), (5, "#c8282d"), (7, "#6e0f2b")]])
     SWP_L = [0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 25]
     CM["swper"] = M.ramp(SWP_L, [(0, "#d9dde6"), (4, "#9fb3cf"), (6, "#5b8cc4"), (8, "#2f9fb0"), (10, "#3cb371"), (12, "#b5d334"), (14, "#f2c12e"),
                                  (16, "#ef7d2d"), (18, "#d7303a"), (20, "#a3215e"), (25, "#5a1570")])
@@ -1347,6 +1362,11 @@ def static(m, out, views_only=None, x2_only=False):
                      tickfmt=True, **table(SSTA_L, CM["ssta"], "both"), min_show=-8.0, dec=1,
                      extra="NOAA OISST v2.1 daily analysis vs its 1991-2020 normal for the date  \u00b7  {lo} to {hi}\u00b0F in view", pct=[0.5, 99.5],
                      towns="names", only=("oisst",)),
+        # 11-26 (t3413u): NOAA CoastWatch multi-mission altimeter sea level anomaly (RADS NRT SLA), inches (hover also shows cm); land / no data is below min_show
+        "ssha": dict(title="Sea Surface Height Anomaly", fields=["ssha"], key="Sea height anomaly (in)", ticks=list(range(-14, 15, 2)),
+                     tickfmt=True, **table(SSHA_L, CM["ssha"], "both"), min_show=-15.0, dec=1,
+                     extra="altimetry vs the 1993-2012 mean sea surface  \u00b7  {lo} to {hi} inches in view",
+                     pct=[0.5, 99.5], towns="names", only=("sla",)),
         "wavemax": dict(title="Estimated Max Wave Height", fields=["swh"], fill="hmax", key="Max wave (ft)", ticks=WVX_T, tickfmt=True, keyver="_85w", kw=WVX_KW,
                         **table(WVX_L, CM["wavemax"], "max"), extra="1.86 x significant height (largest of ~1000 waves, Rayleigh; as the old site)"
                         "  \u00b7  up to {hi} ft in view", pct=[0, 99.9], only=("ifs",)),
@@ -1460,6 +1480,7 @@ def static(m, out, views_only=None, x2_only=False):
         prods = {k: v for k, v in prods.items() if set(v["fields"]) <= set(GFSW_FIELDS)}
         if "waves" in prods: prods["waves"]["extra"] = "arrows = primary wave direction  \u00b7  up to {hi} ft in view"
     if m == "oisst": prods = {k: v for k, v in prods.items() if k == "ssta"}
+    if m == "sla": prods = {k: v for k, v in prods.items() if k == "ssha"}
     if m == "ifs9":   # 9 km: no waves (0.25 deg only) and no anomalies (would need 0.1 deg climatology files: more R2 space)
         prods = {k: v for k, v in prods.items() if not v.get("clim") and not set(v["fields"]) & IFS9_SKIP}
     if m == "nbm":   # National Blend: its own period fields (1/6 h precip, 6 h snow, 3 h thunder, 12 h max/min)

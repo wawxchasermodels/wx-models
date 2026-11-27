@@ -1197,7 +1197,7 @@ function cmpHeadTitle() {
   const a = CMP.view.L, b = CMP.view.R, ta = a && a.title, tb = b && b.title;
   if (ta && tb && ta === tb) return ta; if (ta && tb) return "Compare"; return ta || tb || "Compare";
 }
-function cmpBadgeText(v) { if (!v || !v.step) return ""; return v.model === "oisst" && v.step.badge ? v.step.badge[0] : "F+" + v.step.f; }
+function cmpBadgeText(v) { if (!v || !v.step) return ""; return (v.model === "oisst" || v.model === "sla") && v.step.badge ? v.step.badge[0] : "F+" + v.step.f; }
 function cmpDrawPanel(c, k, src, box) {
   const cap = k === "v" ? 40 : 34; c.fillStyle = "rgba(17,19,22,0.92)"; c.fillRect(box.x, box.y, box.w, cap);
   c.font = `700 ${k === "v" ? 22 : 20}px Montserrat`; c.fillStyle = "#fff"; c.textBaseline = "middle";
@@ -1429,7 +1429,7 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   const site = m === "aensm" ? `AIFS ENS member ${S.mem}` : m === "epsm" ? `EPS member ${S.mem}` : (S.man.models[m] || {}).site || m, R_ = S.runs[cur.run], x = f.pad; let y = k === "v" ? 120 : 34;   // 11-03: member number in the pill
   c = ovLayer(f);   // header + bottom text / bars: off-screen layer, put on the frame with the soft falloff (ovPut)
   c.save(); sharpShadow(c, k); const pw = pill(c, x, y, site.toUpperCase(), Math.round(f.run * 0.95), "#2f8cff", "#fff");
-  c.font = `600 ${f.run}px Montserrat`; c.fillStyle = "#c9ced8"; c.fillText(m === "oisst" ? "daily analysis" : `${cur.run.split("/")[1].slice(8)}Z run`, x + pw + 14, y + f.run * 1.08);
+  c.font = `600 ${f.run}px Montserrat`; c.fillStyle = "#c9ced8"; c.fillText(m === "oisst" ? "daily analysis" : m === "sla" ? "daily map" : `${cur.run.split("/")[1].slice(8)}Z run`, x + pw + 14, y + f.run * 1.08);
   y += f.run * 1.55 + f.title * 1.02;
   c.font = `800 ${f.title}px Montserrat`; c.fillStyle = "#fff";
   const pTitle = (typeof prodTitle === "function" ? prodTitle(cur.pid, P.title) : P.title);
@@ -1447,7 +1447,7 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
     f.hdr = [x - 12, (k === "v" ? 120 : 34) - 12, x + hw + 16, headBot + 14]; }
   // F+ badge (top right) — hidden on vertical 9:16 (t2495u) and on horizontal 16:9 (t2567u); OISST date badge kept
   let by = k === "v" ? 120 : 34, badgeBot = by;
-  if (k !== "v" && m === "oisst" && step.badge) {
+  if (k !== "v" && (m === "oisst" || m === "sla") && step.badge) {
     c.font = `800 ${Math.round(f.valid * 1.1)}px Montserrat`; const bt = step.badge[0], bw = c.measureText(bt).width + 40, bx = badgeRight(k) - bw;
     c.fillStyle = "rgba(17,19,22,0.85)"; c.strokeStyle = "rgba(255,255,255,0.35)"; c.lineWidth = 2; c.beginPath(); c.roundRect ? c.roundRect(bx, by, bw, f.valid * 1.9, 14) : c.rect(bx, by, bw, f.valid * 1.9); c.fill(); noShadow(c); c.stroke(); sharpShadow(c, k);
     c.fillStyle = "#fff"; c.textAlign = "center"; c.fillText(bt, bx + bw / 2, by + f.valid * 1.32); c.textAlign = "left";
@@ -2106,7 +2106,7 @@ function brSync() { if (!$s("brcard")) return; $s("brcard").checked = BR.card; $
 // MP4 with the panel's settings (hours by forecast hour, speed, zoom, mode / pins of each view, preset; "Auto storm track" finds
 // the storm per map) and packs them in one .zip (stored, MP4s don't compress). Result: window.__batchResult.
 const BX = { on: false, cancel: false };
-const MORDER = ["hrrr", "rrfs", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens", "aensm", "epsm", "gfsw", "oisst"];
+const MORDER = ["hrrr", "rrfs", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens", "aensm", "epsm", "gfsw", "oisst", "sla"];
 // 11-03 (WW3 swell-period labels under the 16:9 color bar): map line labels whose spot lands in the bottom color bar / credit band of
 // either frame are not drawn (the viewer asks while painting; the lines themselves stay)
 window.studioLabelHidden = (x, y, ex = 0, ey = 0) => {   // ex / ey: the label's half width / height in map px (11-03 t2254u)

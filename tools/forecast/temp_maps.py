@@ -397,6 +397,7 @@ def _hits(bb, others, pad=1.5):
 REGION_TOWNS = {   # view: (min population per tier, newest-to-oldest), max labels
     "pnwhr": ((250000, 60000, 15000), 60),
     "pnwt": ((250000, 60000, 20000), 55),
+    "nepac": ((1000000, 350000), 14),   # 11-26 (t3413u): ocean frames of the sea height anomaly (model sla): a few big coastal cities for orientation
 }
 REGION_REQUESTED = ("Seattle", "Portland", "Spokane", "Victoria", "Bellingham", "Port Angeles", "Forks", "Neah Bay",
                     "Port Townsend", "Oak Harbor", "Mount Vernon", "Arlington", "Sumas", "Olympia", "Shelton", "Aberdeen",
