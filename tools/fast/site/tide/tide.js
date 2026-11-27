@@ -632,8 +632,10 @@ function fromSnapshot(j, key, R) {   // null unless the file is exactly this sta
   return d;
 }
 // 11-18 (Benjamin "Fix the custom-date Conditional now"): a custom From / Days view (not the default the file was built for) still
-// takes the Conditional from the precomputed file for every time the file covers, painted as soon as the file arrives; only the
-// days after the file ends come from the live calculation. Those tail days show "Loading conditional…" and never hold up the rest.
+// takes the Conditional from the precomputed file for every time the file covers, painted as soon as the file arrives.
+// 11-26: only the days the file does not cover are fetched live (later days after the file, or earlier days before it).
+// A fresh file that covers the whole custom range follows the default view's NOAA-friendly refresh (obs top-up if > 15 min,
+// full live only if the file is older than R2_STALE). Tail days show "Loading conditional…" and never hold up the rest.
 async function snapFile(key) {
   const url = `${TIDE_R2}${encodeURIComponent(key)}.json`, pre = window.__tideR2Pre;
   if (pre && pre.url === url && !pre.used) { pre.used = true; const j = await pre.p; if (j) return j; }
@@ -647,10 +649,51 @@ function overlapFromSnap(j, key, R) {   // null unless the file is this station 
   const cOff = inR(condOff), cOn = inR(condOn);
   if (!cOff.length || cOff.length !== cOn.length) return null;
   const sameVer = j.vl === T.vl, sameStats = sameVer && j.sd === T.sd;
-  return { gen: j.gen_now, generated: j.generated_at, fresh: Date.now() - j.gen_now <= R2_STALE, fileEnd: condOff[condOff.length - 1][0],
-    condEnd: cOff[cOff.length - 1][0], condOff: cOff, condOn: cOn, pred: near(pred), obs: near(decS(x.obs)),
+  return { gen: j.gen_now, generated: j.generated_at, fresh: Date.now() - j.gen_now <= R2_STALE, fileStart: j.R.start != null ? j.R.start : condOff[0][0], fileEnd: condOff[condOff.length - 1][0],
+    condEnd: cOff[cOff.length - 1][0], condStart: cOff[0][0], condOff: cOff, condOn: cOn, pred: near(pred), obs: near(decS(x.obs)),
     ver: sameVer && x.ver ? decVer(x.ver).filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR) : null, stats: sameStats ? x.stats || null : null,
     partsAt: (t) => (j.parts && j.parts[String(t)]) || {}, x, windTest: j.windTest };
+}
+function mergePts(a, b) {
+  const m = new Map(a || []);
+  for (const p of (b || [])) m.set(p[0], p[1]);
+  return [...m.entries()].sort((x, y) => x[0] - y[0]);
+}
+async function coopsWindows(product, st, windows, extra) {
+  const w = (windows || []).filter((x) => x && x[1] > x[0]);
+  if (!w.length) return [];
+  const parts = await Promise.all(w.map(([b, e]) => coops(product, st, b, e, extra)));
+  let out = [];
+  for (const p of parts) out = mergePts(out, p);
+  return out;
+}
+// Extend the precomputed Conditional past the file using official predictions for later
+// days plus the change in forecast pressure and SST from the last precomputed time.
+// The leftover held in the file is kept (it was built with the full lookback), so the
+// overlap is untouched and the tail starts exactly at the last overlapping value.
+function continueCond(ov, tailPred, fcP, sst, sstFc, t0c) {
+  const cut = ov.condEnd;
+  const pCut = interp(ov.pred, cut) ?? (tailPred && interp(tailPred, cut));
+  const off0 = interp(ov.condOff, cut), on0 = interp(ov.condOn, cut);
+  if (pCut == null || off0 == null || on0 == null) return { condOff: [], condOn: [] };
+  const residOff0 = off0 - pCut, residOn0 = on0 - pCut;
+  const pFcPts = (fcP && fcP.pts) || [];
+  const ibAt = (t) => holdLast(pFcPts, t);
+  const ibCut = ibAt(cut);
+  const W = (sst && sst.W != null && isFinite(sst.W)) ? +sst.W : ((sst && sst.k && (sst.ssta != null || sst.ssta30 != null)) ? sst.k * (sst.ssta != null ? sst.ssta : sst.ssta30) : 0);
+  const kSst = (sst && isFinite(sst.k)) ? +sst.k : 0;
+  const tRef = t0c != null ? t0c : cut;
+  const Wat = (t) => W + kSst * sstFcDelta(sstFc, tRef, t);
+  const Wcut = Wat(cut);
+  const condOff = [], condOn = [];
+  for (const [t, v] of (tailPred || [])) {
+    if (t <= cut) continue;
+    const dib = (ibFt(ibAt(t)) || 0) - (ibFt(ibCut) || 0);
+    const dW = Wat(t) - Wcut;
+    condOff.push([t, v + residOff0 + dib + dW]);
+    condOn.push([t, v + residOn0 + dib + dW]);
+  }
+  return { condOff, condOn };
 }
 async function topUpLatestObs(key, my) {
   // Non-blocking: splice the newest observed hours into the already-drawn R2 chart.
@@ -741,19 +784,75 @@ async function load() {
       }
     }
   }
+  const sameView = !!(D && D.final && D.st === key && D.R.start === R.start && D.R.end === R.end && D.vl === T.vl && D.sd === T.sd);
+  const name = (STATIONS.find((s) => s[0] === key) || [key, key])[1];
+  let ov = null, tailDead = false, tailTimer = null;
+  let fetchPlan = "live";
+  const isDefaultView = (T.vl === 24 && T.sd === 7 && T.days === 9 && !T.from);
+  const paintOv = (o, extra) => {
+    const x = o.x, needTail = R.end - o.condEnd > HR;
+    const condOff = o.condOff, condOn = o.condOn, cond = T.wind ? condOn : condOff;
+    const d = Object.assign({}, x, {
+      st: key, R, now, pred: o.pred, obs: o.obs, cond, condRaw: cond, condOff, condOn,
+      partsAt: o.partsAt, ver: o.ver || [], stats: o.stats || null,
+      vl: T.vl, sd: T.sd, windOn: !!T.wind, method: "stofs-free" + (T.wind ? "+wind" : ""),
+      flood: x.flood, floods: x.floods || [], floodSkip: x.floodSkip || [],
+      cyc: x.cyc || null, stofsEnd: x.stofsEnd || null, windCycle: x.windCycle || null,
+      condTail: needTail && !(extra && extra.final) ? "loading" : null,
+      condFrom: needTail && !(extra && extra.final) ? o.condEnd : null,
+      r2Overlap: { fresh: o.fresh, condEnd: o.condEnd, generated: o.generated },
+    }, extra || {});
+    D = d; setMsg(""); note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1;
+  };
+  // 11-26: custom views read the precomputed file first, then fetch only uncovered days.
+  if (!HEADLESS && !isDefaultView) {
+    let snap = null;
+    try { snap = await snapFile(key); } catch (e) { snap = null; }
+    if (my !== seq) return;
+    ov = overlapFromSnap(snap, key, R);
+    window.__tideOverlap = ov ? { used: true, fresh: ov.fresh, condEnd: new Date(ov.condEnd).toISOString(), fileEnd: new Date(ov.fileEnd).toISOString(), fileStart: new Date(ov.fileStart).toISOString(), generated: ov.generated, n: ov.condOff.length } : { used: false };
+    if (ov && ov.fresh) {
+      const needHead = R.start < ov.fileStart - HR;
+      const needTail = R.end - ov.condEnd > HR;
+      fetchPlan = needHead && needTail ? "head-tail" : needHead ? "head" : needTail ? "tail" : "r2-full";
+      if (needTail) tailTimer = setTimeout(() => { tailDead = true; if (my === seq && D && D.condTail === "loading") { D.condTail = "none"; draw(); } }, 30000);
+      paintOv(ov, fetchPlan === "r2-full" ? { final: true, stage: "r2o", condTail: null, condFrom: null } : { final: false, stage: "r2o" });
+      if (fetchPlan === "r2-full") {
+        window.__tideFetch = { plan: "r2-full", noaaPred: false, noaaObs: false, predWindows: [], obsWindows: [] };
+        window.__tideDrawn++;
+        const age = Date.now() - ov.gen;
+        if (age > R2_FRESH) void topUpLatestObs(key, my);
+        return;
+      }
+    }
+  }
   // 11-17 speed (Benjamin t3206u): every request still starts at once, but the chart no longer waits for the slowest one.
   // Paint 1: official + observed as soon as NOAA answers. Paint 2: the Conditional (wind surge off) once its inputs are in.
   // Final: the 1.8 MB STOFS file, GFS and the archive; the same calculation as before runs on the complete inputs, so the
   // finished chart is identical. window.__tideDrawn still counts finished loads only (Studio and the guards wait on it);
   // window.__tidePaint counts every paint.
-  const pPred = coops("predictions", predRef, b0, eP, "&datum=MLLW&interval=6");
-  const pObs = coops("water_level", resSt || sidOf(key), b0, Math.min(R.end, now) + H6, "&datum=MLLW");
-  const pResPred = (resSt && resSt !== predRef) ? coops("predictions", resSt, b0, Math.min(R.end, now) + H6, "&datum=MLLW&interval=6") : Promise.resolve(null);
-  const pMd = proxy ? Promise.resolve({ shef: "", flood: null, floods: [], floodSkip: [] }) : meta(sidOf(key));
+  // 11-26: custom views with a fresh overlap only request the uncovered windows (later days, and earlier days if needed).
+  const predWindows = [], obsWindows = [];
+  const obsEndFull = Math.min(R.end, now) + H6;
+  if (fetchPlan === "tail") predWindows.push([ov.condEnd - HR, eP]);
+  else if (fetchPlan === "head") { predWindows.push([b0, ov.fileStart + HR]); obsWindows.push([b0, Math.min(ov.fileStart + HR, now) + H6]); }
+  else if (fetchPlan === "head-tail") { predWindows.push([b0, ov.fileStart + HR], [ov.condEnd - HR, eP]); obsWindows.push([b0, Math.min(ov.fileStart + HR, now) + H6]); }
+  else { predWindows.push([b0, eP]); obsWindows.push([b0, obsEndFull]); }
+  window.__tideFetch = { plan: fetchPlan, noaaPred: predWindows.length > 0, noaaObs: obsWindows.length > 0, predWindows, obsWindows };
+  const pPred = coopsWindows("predictions", predRef, predWindows, "&datum=MLLW&interval=6");
+  const pObs = obsWindows.length ? coopsWindows("water_level", resSt || sidOf(key), obsWindows, "&datum=MLLW") : Promise.resolve([]);
+  const pResPred = (resSt && resSt !== predRef && obsWindows.length) ? coopsWindows("predictions", resSt, obsWindows, "&datum=MLLW&interval=6") : Promise.resolve(null);
+  const fromFile = !!(ov && ov.fresh && fetchPlan !== "live");
+  const pMd = proxy ? Promise.resolve({ shef: "", flood: null, floods: [], floodSkip: [] })
+    : (fromFile ? Promise.resolve({ shef: ov.x.shef || "", flood: ov.x.flood, floods: ov.x.floods || [], floodSkip: ov.x.floodSkip || [] }) : meta(sidOf(key)));
   const pCyc = stofsCycle(now).catch(() => null);
-  const pPr = proxy ? Promise.resolve(null) : pressure(sidOf(key));
-  const pArch = archive(locId, Math.min(R.start, now - T.sd * DAY) - 61 * HR, Math.min(R.end, now)).catch(() => ({ issues: [], calib: null }));
-  const pObsP = obsPressureSeries(locId, b0, now + HR, proxy ? { neighborsOnly: true } : null).catch(() => ({ pts: [], src: null }));
+  const pPr = (proxy || fromFile) ? Promise.resolve(fromFile ? (ov.x.pr || null) : null) : pressure(sidOf(key));
+  const pArch = (fromFile && fetchPlan === "tail")
+    ? Promise.resolve({ issues: [], calib: ov.x.calibBg || ov.x.calib || null })
+    : archive(locId, Math.min(R.start, now - T.sd * DAY) - 61 * HR, Math.min(R.end, now)).catch(() => ({ issues: [], calib: null }));
+  const pObsP = (fromFile && fetchPlan === "tail")
+    ? Promise.resolve({ pts: [], src: null })
+    : obsPressureSeries(locId, b0, now + HR, proxy ? { neighborsOnly: true } : null).catch(() => ({ pts: [], src: null }));
   const pFcP = forecastPressure(locId).catch(() => ({ pts: [], src: null }));
   const pGfsP = gfsPressure(locId).catch(() => []);
   const pSst = sstTerm(locId, now).catch(() => ({ dT: 0, W: 0, src: "none" }));
@@ -761,8 +860,6 @@ async function load() {
   const pSstFc = sstFcTerm(locId, now).catch(() => null);
   const settled = (p) => { const box = { done: false, v: undefined }; p.then((v) => { box.done = true; box.v = v; }, () => {}); return box; };
   const sMd = settled(pMd), sArch = settled(pArch), sPr = settled(pPr);
-  const name = (STATIONS.find((s) => s[0] === key) || [key, key])[1];
-  const sameView = !!(D && D.final && D.st === key && D.R.start === R.start && D.R.end === R.end && D.vl === T.vl && D.sd === T.sd);
   const compute = (pred, obs, md, cyc, pr, arch, obsP, fcP, gfsP, sst, sstFc, sto, cycHasAnom) => {
       if (sst && sst.src !== "none") sst.fc = sstFc; else sstFc = null;
       // Benjamin t3018u: the chart and stats show the RAW Conditional; the daily calibration is archived in the background only.
@@ -861,7 +958,7 @@ async function load() {
   };
   const paint = (d) => { D = d; setMsg(""); note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1; };
   // Custom view: precomputed Conditional for the overlap (see overlapFromSnap). Default view and the headless build never get here with a file.
-  let ov = null, live = null, tailDead = false, tailTimer = null;
+  let live = null;
   const withOv = (d) => {
     if (!ov || !d) return d;
     const cut = ov.condEnd, tl = (a) => (a || []).filter((p) => p[0] > cut), o = Object.assign({}, d);
@@ -878,26 +975,28 @@ async function load() {
     return o;
   };
   const paintLive = (d) => { live = d; paint(withOv(d)); };
-  if (!HEADLESS && !(T.vl === 24 && T.sd === 7 && T.days === 9 && !T.from)) {
-    snapFile(key).then((j) => overlapFromSnap(j, key, R)).catch(() => null).then((o) => {
-      if (my !== seq) return;
-      window.__tideOverlap = o ? { used: true, fresh: o.fresh, condEnd: new Date(o.condEnd).toISOString(), fileEnd: new Date(o.fileEnd).toISOString(), generated: o.generated, n: o.condOff.length } : { used: false };
-      if (!o) return;
-      ov = o;
-      if (R.end - o.condEnd > HR) tailTimer = setTimeout(() => { tailDead = true; if (my === seq && D && D.condTail === "loading") { D.condTail = "none"; draw(); } }, 30000);
-      if (live) { if (!live.final || !(live.cond && live.cond.length) || o.fresh) paint(withOv(live)); return; }
-      if (sameView) return;   // the chart already on screen keeps its line until the refresh finishes
-      const x = o.x, md = sMd.done ? sMd.v : null;
-      paint(withOv(Object.assign({}, x, { st: key, R, now, pred: o.pred, obs: o.obs, cond: [], condRaw: [], condOff: null, condOn: null, partsAt: null,
-        ver: [], stats: null, vl: T.vl, sd: T.sd, cyc: null, stofsEnd: null, windCycle: null, method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind,
-        flood: md ? md.flood : x.flood, floods: md ? md.floods || [] : x.floods || [], floodSkip: md ? md.floodSkip || [] : x.floodSkip || [], final: false, stage: "r2o" })));
-    });
-  }
   try {
     const [refPred, obsRaw, resPred] = await Promise.all([pPred, pObs, pResPred]);
     if (my !== seq) return;
     let pred, obs;
-    if (proxy) {
+    if (ov && ov.fresh && fetchPlan !== "live") {
+      if (proxy) {
+        const tailPred = (refPred && refPred.length) ? applyPredOffsets(refPred, proxy.off) : [];
+        pred = mergePts(ov.pred, tailPred);
+        obs = ov.obs.slice();
+        if (obsRaw && obsRaw.length) {
+          const ptPred = (resSt === predRef) ? refPred : (resPred || []);
+          if (ptPred && ptPred.length) {
+            const more = [];
+            for (const [tt, v] of obsRaw) {
+              const pPT = interp(ptPred, tt), pLoc = interp(pred, tt);
+              if (pPT != null && pLoc != null) more.push([tt, pLoc + (v - pPT)]);
+            }
+            obs = mergePts(obs, more);
+          }
+        }
+      } else { pred = mergePts(ov.pred, refPred); obs = mergePts(ov.obs, obsRaw); }
+    } else if (proxy) {
       pred = applyPredOffsets(refPred, proxy.off);
       if (!pred.length) throw new Error("no official predictions for this station");
       const ptPred = (resSt === predRef) ? refPred : (resPred || []);
@@ -918,6 +1017,44 @@ async function load() {
         cond: [], condRaw: [], condOff: null, condOn: null, partsAt: null, sst: null, fcP: null, obsP: null, calib: null, calibBg: null, ver: [], stats: null, vl: T.vl, sd: T.sd, nIssues: 0, nArchive: 0,
         rNow: null, rSlow: null, bias: 0, cyc: null, stofsEnd: null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: sPr.done ? sPr.v : null, tObs,
         method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle: null, aifs: null, stage: 1, proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null });
+    }
+    // Fresh custom overlap: official later days from NOAA, Conditional tail continued from the file
+    // (same leftover as the precomputed chart). Overlapping values stay the file's.
+    if (ov && ov.fresh && fetchPlan !== "live") {
+      const [md, pr, obsP, fcP, sst, sstFc] = await Promise.all([pMd, pPr, pObsP, pFcP, pSst, pSstFc]);
+      if (my !== seq) return;
+      const ext = (fetchPlan === "head") ? { condOff: [], condOn: [] } : continueCond(ov, pred, fcP, sst, sstFc, (ov.x && ov.x.tObs) || now);
+      if (sst && sst.src !== "none") sst.fc = sstFc;
+      let ver = ov.ver || [];
+      if (fetchPlan === "head" || fetchPlan === "head-tail") {
+        const arch = await pArch;
+        if (arch && arch.issues && arch.issues.length) {
+          const tPast = Math.min(R.end, obs.length ? obs[obs.length - 1][0] : now);
+          const verAll = verified(pred, arch.issues, T.vl, tPast, Math.min(R.start, now - T.sd * DAY) - HR);
+          const head = verAll.filter((p) => p[0] >= R.start - HR && p[0] < ov.fileStart);
+          ver = head.concat(ver);
+        }
+      }
+      const d = {
+        st: key, sid: st, name, R, now,
+        pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
+        obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
+        cond: T.wind ? ext.condOn : ext.condOff, condRaw: T.wind ? ext.condOn : ext.condOff,
+        condOff: ext.condOff, condOn: ext.condOn, partsAt: ov.partsAt, sst, fcP, obsP,
+        calib: null, calibBg: (ov.x && ov.x.calibBg) || null, ver, stats: ov.stats || null,
+        vl: T.vl, sd: T.sd, nIssues: 0, nArchive: 0,
+        rNow: ov.x && ov.x.rNow, rSlow: ov.x && ov.x.rSlow, bias: ov.x && ov.x.bias,
+        cyc: (ov.x && ov.x.cyc) || null, stofsEnd: (ov.x && ov.x.stofsEnd) || null,
+        flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr,
+        tObs: obs.length ? obs[obs.length - 1][0] : (ov.x && ov.x.tObs) || null,
+        method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle: (ov.x && ov.x.windCycle) || null,
+        aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency },
+        proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null,
+        final: true, stage: 3
+      };
+      if (tailTimer) clearTimeout(tailTimer);
+      paintLive(d); window.__tideDrawn++;
+      return;
     }
     // Paint 2: Conditional (wind surge off needs no STOFS / GFS); the archive is used if it is already in
     const [md, pr, obsP, fcP, sst, sstFc] = await Promise.all([pMd, pPr, pObsP, pFcP, pSst, pSstFc]);
