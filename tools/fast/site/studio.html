@@ -259,6 +259,7 @@ body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}bo
   <div id="tabs" role="tablist" aria-label="Product groups"></div>
   <label>Product <select id="prod"></select></label>
   <label>View <select id="view"></select></label>
+  <label id="barblab" hidden title="Wind barbs: the model's 10 m wind in knots (flag 50, barb 10, half 5)"><input type="checkbox" id="barbtog" checked> Barbs</label>
   <span id="stepctl"><button id="prev">&lsaquo;</button><button id="play">Play</button><button id="next">&rsaquo;</button>
   <input id="step" type="range" min="0" max="0" value="0"><span id="loadnote" title="This run is still coming in; new hours appear here automatically"></span></span>
   <button id="save" title="Save this map as a picture">Save image</button>
@@ -315,7 +316,7 @@ body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}bo
   if (q.get("from") && !q.get("f")) q.set("f", q.get("from"));
   history.replaceState(null, "", location.pathname + "?" + q.toString()); })();
 </script>
-<script src="viewer.js?v=20261127gfloor1"></script>
+<script src="viewer.js?v=20261128gbarbs"></script>
 <script src="stormfind.js?v=20261109crop"></script>
 <script src="studio.js?v=20261126ssha1"></script>
 <script src="reqbox.js?v=20261103m"></script>

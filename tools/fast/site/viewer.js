@@ -36,9 +36,17 @@ try { const q0 = new URLSearchParams(location.search), sv0 = localStorage.getIte
   if (sv0 && !/studio\.html$/.test(location.pathname) && !location.hash && !["run", "model", "prod", "view", "f", "valid", "obs", "mg", "embed", "id", "slim", "studio"].some(k => q0.has(k))) history.replaceState(null, "", location.pathname + sv0); } catch (e) { /* private mode */ }
 const Q = new URLSearchParams(location.search);
 const DAILY_M = ["oisst", "sla"];   // one-map-a-day ocean models (a "run" = the newest 14 daily maps)
+// 11-26-26 (Benjamin t3417u): wind barbs on the model gust maps. Toggle is ON by default; ?barbs=0 turns it off for a page, and the
+// choice made with the checkbox is kept in this browser (not in Studio clean / OBS or Compare frames, which always follow the URL).
+function barbsPref() {
+  if (Q.get("barbs") === "0") return false; if (Q.get("barbs") === "1") return true;
+  if (Q.get("clean") || Q.get("embed")) return true;
+  try { return localStorage.getItem("vw:barbs") !== "0"; } catch (e) { return true; }
+}
 const DATA = window.WX_DATA || "data/";   // "/d/" on the hosted fast page (Pages Function -> R2)
 const S = { man: null, runs: {}, view: Q.get("view") || "wa", prod: Q.get("prod") || "t2m", run: null, i: 0,
-            fields: new Map(), derived: new Map(), statics: {}, pix: {}, timings: [] };
+            fields: new Map(), derived: new Map(), statics: {}, pix: {}, timings: [],
+            barbs: barbsPref(), bwc: new Map(), bzq: null };
 window.__S = S;
 
 const pt = v => v * S.man.dpi / 72;                 // points -> canvas px (same as matplotlib at the encoder dpi)
@@ -307,7 +315,7 @@ function thinOverlay(im, typ, key) {
 let sharpTimer = null;
 function schedSharp() {
   clearTimeout(sharpTimer); sharpTimer = setTimeout(() => { const cv = $("map");
-    if (cv && cv._lw && window.__drawn && !S.dragging && wantRS(cv._lw, cv._lh) !== (cv._rs || 1)) draw(); }, 200);
+    if (cv && cv._lw && window.__drawn && !S.dragging && (wantRS(cv._lw, cv._lh) !== (cv._rs || 1) || (S.bzq !== null && barbZq() !== S.bzq))) draw(); }, 200);
 }
 // 10-31 6:44 PM (Benjamin: "Scrubbing through the model hours on the studio view is not smooth on the phone version"): Studio keeps
 // its map bitmap at RS 3 (4800 x 3150) for sharp 1920 px frames, and the light drag frame was drawn at that size too (~0.5-1 s
@@ -610,6 +618,7 @@ async function boot() {
   placeSteps(); addEventListener("resize", fitPhone); window.visualViewport && visualViewport.addEventListener("resize", fitPhone); (mq.addEventListener ? mq.addEventListener("change", placeSteps) : mq.addListener(placeSteps));
   setupPointer(); $("share") && ($("share").onclick = share); $("save") && ($("save").onclick = saveImage);
   $("obsbtn") && ($("obsbtn").onclick = obsOpen);
+  if ($("barbtog")) { $("barbtog").checked = S.barbs; $("barbtog").onchange = e => { S.barbs = e.target.checked; try { if (!Q.get("clean") && !Q.get("embed")) localStorage.setItem("vw:barbs", S.barbs ? "1" : "0"); } catch (err) { /* private mode */ } draw(); }; }
   $("mgbtn") && ($("mgbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("mg") : mgOpen("town"))); $("pfbtn") && ($("pfbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("pass") : mgOpen("pass")));
   $("prod").onchange = e => { S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; draw(); };
   $("view").onchange = async e => { S.view = e.target.value; resetZoom();
@@ -1515,6 +1524,7 @@ async function render(lite) {
   const step = Rrun.steps[S.i], f = step.f;
   let st, D, key;
   const gfP = loadRrfsGapfill(run, vid, pid, f), ggP = loadGfsFill(run, vid, pid, f).catch(() => null);
+  const bwOK = gustBarbsOK(run, pid), bwP = bwOK && S.barbs && !lite ? gustWind(run, pid, f).catch(() => null) : null;   // lite (slider drag): only winds already loaded
   try { [st, D, key] = await Promise.all([viewStatic(vid), productFields(run, pid, f), getKey(pid, vid)]); }
   catch (e) {
     if (seq !== drawSeq) return;
@@ -1564,6 +1574,7 @@ async function render(lite) {
   S.gapfill = !!GF;
   let GG = null; try { GG = await ggP; } catch (e) { GG = null; }
   if (seq !== drawSeq || S.run !== run || S.view !== vid) return;
+  let BW = null; if (bwOK && S.barbs) { BW = bwP ? await bwP : S.bwc.get(`${rk(run)}/${pid}/${f}`) || null; if (seq !== drawSeq || S.run !== run || S.view !== vid) return; }   // wind for the gust barbs (awaited before drawing starts)
   S.gfsFilled = GG ? GG.run : null; S.isoSmp = null;
   const smpG0 = P.fill === "prt" ? sampleNN : (P.mask_edge || pid === "ssta" || pid === "ssha") && P.min_show !== undefined ? (st_, F_, k_) => sampleMask(st_, F_, k_, P.min_show) : sample;   // GFS: as the GFS map samples it
   const smp1 = !GF ? smp0 : (st_, F_, k_) => sampleRrfsGap(smp0, st_, F_, GF.st, GF.D.fill, k_, GF.gny, P.fill === "prt");
@@ -1636,6 +1647,8 @@ async function render(lite) {
   const coastAvoid = WAVE_PIDS.test(pid) && MD().grid === "ll" && P.isobars && P.isobars.shadow_lab ? () => coastTaken(st, D, P, V, LW, LH) : null;
   if (P.isobars && D.iso) drawIsobars(ctx, st, D, P, gk, V, coastAvoid);
   if (P.barbs) drawBarbs(ctx, st, D, P, V);
+  S.bzq = null; barbUI(bwOK);
+  if (BW) { S.bzq = barbZq(); drawGustBarbs(ctx, st, V, BW, S.bzq); }
   S.lowPanel = null;
   if (P.lows || P.spag) drawEns(ctx, st, D, P, V, gk);
   if ((P.hl || (P.isobars && (P.isobars.field || "mslp") === "mslp")) && D.iso && !P.lows) drawHL(ctx, st, D, V, gk, P);   // every MSLP-isobar map (incl. MSLP + wind), not the ensemble-lows map
@@ -1701,6 +1714,7 @@ async function render(lite) {
   const pc = p => fin.length ? fin[Math.min(fin.length - 1, Math.max(0, Math.round(p / 100 * (fin.length - 1))))] : NaN;
   let extra = (P.isobars && !D.iso && P.extra_noh ? P.extra_noh : P.extra).replace("{lo}", pc(P.pct[0]).toFixed(P.dec || 0)).replace("{hi}", pc(P.pct[1]).toFixed(P.dec || 0));
   if (pid === "gust10" && run.startsWith("eps/") && f <= 144 && f % 3 === 0) extra = extra.replace("in the 6 h ending", "in the 3 h ending");   // 10-31 EPS 3-hourly to F+144
+  if (BW) extra += "  \u00b7  barbs in kt";
   const coastNow = coastShown(V);
   if (!coastNow) header(ctx, V, prodTitle(pid, P.title), prodValid(pid, P.title, step.valid_line), `${S.runs[run].runline}  \u00b7  ${V.label}  \u00b7  ${extra}`, step.badge);
   S.peak = GUST_PIDS.test(pid) ? drawPeak(ctx, st, vals) : null;
@@ -1781,7 +1795,7 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
   const steps = S.runs[run].steps, order = [];
   for (let d = 1; d < steps.length; d++) order.push((i + d) % steps.length);
   if (S.pre) S.pre.cancel = true; const job = S.pre = { cancel: false };
-  let k = 0; const next = () => { if (job.cancel || k >= order.length) return; const f = steps[order[k++]].f; productFields(run, pid, f).then(next, next); };
+  let k = 0; const next = () => { if (job.cancel || k >= order.length) return; const f = steps[order[k++]].f; productFields(run, pid, f).then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null)).then(next, next); };
   for (let c = 0; c < 3; c++) next();
 }
 
@@ -2528,6 +2542,70 @@ function paintIsobars(ctx, I, all, labels) {
   }
 }
 function isoLabFont(I) { return I && I.lab_pt ? `800 ${pt(I.lab_pt)}px Montserrat` : `700 ${pt(10)}px Montserrat`; }
+
+
+// ---- Wind barbs on the model gust maps (11-26-26, Benjamin t3417u) -------------------------------------------------------------
+// The model's own 10 m wind (u10 / v10, kt, earth-relative; already in the encoded runs, no new data): HRRR, RRFS (3 km + 13 km NA),
+// GFS, ECMWF 0.25 and ECMWF 9 km. Valid-hour gust map: the wind at the valid hour. 6 / 12 / 24 h max and peak-so-far: the wind at the
+// hour each point's max gust happened (the same step the color fill takes its max from). Runs without u10 / v10 (NBM, EPS and its
+// 90th percentile, EPS mean-lows) draw no barbs and hide the toggle. Standard barbs (flag 50, barb 10, half 5, rounded to 5 kt, open circle
+// = calm), same size / color / line weight as the site's other wind maps, on a regular grid (no label avoidance: Benjamin t3418u).
+const GUST_BARB_PIDS = /^(gust(6|10|12|24|max))$/;
+function gustBarbsOK(run, pid) {
+  if (!GUST_BARB_PIDS.test(pid) || Q.get("barbs") === "none") return false;
+  const R_ = S.runs[run], fl = R_ && R_.fields; return !!(fl && fl.includes("u10") && fl.includes("v10") && fl.includes("gust")) && !isMemRun(run);
+}
+function barbUI(ok) { const l = $("barblab"); if (l) l.hidden = !ok; const c = $("barbtog"); if (c && c.checked !== S.barbs) c.checked = S.barbs; }
+function barbZq() {   // barb density step: 1 at 1x; zooming in adds barbs (finer grid) so the on-screen spacing and barb size stay about the same
+  if (Q.get("studio") || Q.get("embed") || Q.get("clean")) return 1;
+  const k = Z.k || 1; return Math.min(4, Math.max(1, Math.round(k * 2) / 2));
+}
+function gustWind(run, pid, f) {   // {u, v} grids (kt) for the gust map at hour f; cached with the product
+  const key = `${rk(run)}/${pid}/${f}`, c = S.bwc.get(key); if (c) return Promise.resolve(c);
+  const dk = key + "/bw"; if (S.derived.has(dk)) return S.derived.get(dk);
+  const p = (async () => {
+    const R_ = S.runs[run], P = PRODS()[pid], out = {};
+    if (!P.window) {   // valid hour (gust10)
+      const [u, v] = await Promise.all([getField(run, "u10", f), getField(run, "v10", f)]); out.u = u.v; out.v = v.v; out.how = "valid";
+    } else {
+      const fs = R_.steps.map(x => x.f).filter(x => x > f - P.window && x <= f && (!P.wstep || (f - x) % P.wstep === 0));
+      const [G, U, V_] = await Promise.all([0, 1, 2].map(i => Promise.all(fs.map(x => getField(run, ["gust", "u10", "v10"][i], x).then(r => r.v, () => null)))));
+      let o = null, uu = null, vv = null;
+      for (let j = 0; j < fs.length; j++) {
+        const g = G[j], u = U[j], v = V_[j]; if (!g || !u || !v) continue;
+        if (!o) { o = new Float32Array(g); uu = new Float32Array(u); vv = new Float32Array(v); continue; }
+        for (let k = 0; k < o.length; k++) if (g[k] > o[k]) { o[k] = g[k]; uu[k] = u[k]; vv[k] = v[k]; }
+      }
+      if (!o) throw new Error("nodata:u10"); out.u = uu; out.v = vv; out.how = "atmax";
+    }
+    S.bwc.set(key, out); if (S.bwc.size > 400) S.bwc.delete(S.bwc.keys().next().value);
+    return out;
+  })();
+  S.derived.set(dk, p); p.catch(() => S.derived.delete(dk));
+  return p;
+}
+function drawGustBarbs(ctx, st, V, BW, zq) {
+  const B = { color: "#16181d", length: 5.6, lw: 0.75 };
+  const nx0 = V.barbs_across || 20, sp = st.W / (nx0 * zq);                 // regular grid, square cells, cell centers (nothing clipped at the edges)
+  const nx = Math.floor(st.W / sp), ny = Math.floor(st.H / sp), ox = (st.W - nx * sp) / 2, oy = (st.H - ny * sp) / 2;
+  const Lp = B.length * 3.21 * S.man.dpi / 72 / zq, lw = Math.max(0.7, pt(B.lw) / Math.sqrt(zq)), halo = Math.max(1.1, lw * 0.9);
+  const u = BW.u, v = BW.v, lutA = st.lut, L = V;
+  const items = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const x = ox + (i + 0.5) * sp, y = oy + (j + 0.5) * sp, xi = Math.min(st.W - 1, Math.round(x)), yi = Math.min(st.H - 1, Math.round(y)), k = yi * st.W + xi;
+    const uu = sample(st, u, k), vv = sample(st, v, k); if (!isFinite(uu) || !isFinite(vv)) continue;
+    const li = Math.min(L.nx - 1, Math.round(xi / L.stride)), lj = Math.min(L.ny - 1, Math.round(yi / L.stride)), a = lutA[(lj * L.nx + li) * 3 + 2];
+    const nX = Math.cos(a), nY = -Math.sin(a), eX = nY, eY = -nX;            // north (y up) and east in panel px: same rotation as drawBarbs
+    items.push([st.x0 + x, st.y0 + y, uu * eX + vv * nX, uu * eY + vv * nY, Math.hypot(uu, vv)]);
+  }
+  ctx.save(); ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = lw + 2 * halo * 0.5;
+  for (const [X, Y, wx, wy, s] of items) barb(ctx, X, Y, wx, wy, s, Lp);   // light halo first, then the dark barb (reads on the dark purple and the pale fill)
+  ctx.strokeStyle = B.color; ctx.fillStyle = B.color; ctx.lineWidth = lw; ctx.lineJoin = "miter"; ctx.lineCap = "butt";
+  for (const [X, Y, wx, wy, s] of items) barb(ctx, X, Y, wx, wy, s, Lp);
+  ctx.restore();
+  window.__gustBarbs = { n: items.length, nx, ny, spacing_px: +sp.toFixed(1), length_px: +Lp.toFixed(1), zq, how: BW.how };
+}
 
 function drawBarbs(ctx, st, D, P, V) {   // matplotlib barbs (length 5.6 pt, 5 kt rounding, flags 50 / barbs 10 / half 5)
   const B = P.barbs, nx = V.barbs_across, ny = Math.max(4, Math.round(nx * st.H / st.W)), Lp = B.length * 3.21 * S.man.dpi / 72;   // matplotlib barb units: 5.6 -> 25 px at 100 dpi (measured)
