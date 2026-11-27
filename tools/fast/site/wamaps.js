@@ -100,9 +100,10 @@ const GUST = (() => {
   // (2.5 mph shade = half a 5 mph step, 80+ one step) so the labels sit evenly spaced and never get skipped for colliding.
   const keyW = E.map((e, k) => k === E.length - 1 ? 5 : E[k + 1] - e);
   const P = mkTotPal(E, cols, labs, v => String(Math.round(v)), " mph"); P.edgeF = 0.55; P.grp = grp; P.keyW = keyW;
-  // anchor band from the rounded mph (as before), then its upper half step when the raw value reaches the midpoint
-  P.band = v => { const r = Math.floor(v + 0.5); if (!(r >= 0)) return r < 0 ? 0 : -1; let i = 0; while (i < A.length - 1 && r >= A[i + 1]) i++;
-    return i === A.length - 1 ? E.length - 1 : 2 * i + (v >= (A[i] + A[i + 1]) / 2 ? 1 : 0); };
+  // t3424u: color uses the raw mph on half-open edges (not rounded-then-higher-bin). Gust labels use gustFmt (floor).
+  // 12 h max wind (same palette) keeps ordinary nearest rounding.
+  P.band = v => { if (!(v >= 0)) return v < 0 ? 0 : -1; let i = 0; while (i < E.length - 1 && v >= E[i + 1]) i++; return Math.min(i, cols.length - 1); };
+  P.gustFmt = v => String(Math.floor(v + 1e-6));
   P.valColor = t => t >= 58 ? "rgb(255,72,60)" : t >= 40 ? "rgb(255,196,64)" : "#fff"; return P;
 })();
 const PRODUCTS = {
@@ -507,7 +508,7 @@ async function render(cv, c, kind, view, d) {
   return { title: P.title(d), sub: P.sub(d), l1, l2, vals, steps: d.steps };
 }
 async function renderTotals(cv, m, c, kind, view, w) {
-  const P = PRODUCTS[kind], pal = P.pal;
+  const P = PRODUCTS[kind], pal = P.pal, nfmt = P.max ? (pal.gustFmt || (v => String(Math.floor(v + 1e-6)))) : pal.fmt;
   const [K, VK, F, T, LB] = await Promise.all([kindKit("low", view), viewKit(view, lutOf(m)), totalField(m, c, kind, w.f0, w.f1),
     readJSON(KIT + view + "/totals.json"), m === "nbm" ? null : readJSON(KIT + view + `/lab_${lutOf(m)}.json?v=20261120euro9`)]);
   const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${P.timg ? P.timg(w) : kind}.png?v=${TITLE_V}`)]);
@@ -531,8 +532,8 @@ async function renderTotals(cv, m, c, kind, view, w) {
   K.labels.forEach((L, i) => {
     const [fi, fj] = LB ? LB[i] : [L.fi, L.fj], v = bil(F, fi, fj); if (v !== v) return;
     const x = P.clip0 === 0 ? v : Math.max(0, v); if (L.wa) vals[L.name] = x;
-    if (L.wa && (kind === "snow" || kind === "kuchera" || kind === "snod" || !L.pass_)) tv[L.name] = +pal.fmt(x);
-    const txt = pal.fmt(x);
+    if (L.wa && (kind === "snow" || kind === "kuchera" || kind === "snod" || !L.pass_)) tv[L.name] = +nfmt(x);
+    const txt = nfmt(x);
     let vy = L.y, ink = null;
     if (DEC_TOTALS.has(kind)) {
       if (!K._nameBoxes) K._nameBoxes = nameBoxesFor(over, K.labels);
@@ -550,7 +551,7 @@ async function renderTotals(cv, m, c, kind, view, w) {
   const fitPx = (txt, px) => { while (px > 20) { ctx.font = `800 ${px}px Montserrat`; if (ctx.measureText(txt).width <= smax) break; px -= 2; } return px; };
   const mx = Math.max(...Object.values(tv));
   const mkL2 = fits => (P.none && !(mx > 0)) ? P.none : extremeLine(Object.fromEntries(Object.entries(tv).map(([k, v]) => [k, v])), K.pops, P.word, !!P.cold, fits)
-    .replace(/ ([\d.-]+)$/, (q, v) => ` ${pal.fmt(+v)}${pal.unit}`);
+    .replace(/ ([\d.-]+)$/, (q, v) => ` ${nfmt(+v)}${pal.unit}`);
   const R_ = WA.runs[rkey(m, c)], ri = Date.parse(R_.init), rp = ptParts(ri);
   let sub = P.max ? gustWindowLabel(w)
     : P.winPt ? `${P.tminmax === "min" ? "Min" : P.tminmax === "max" ? "Max" : "Max"} over ${ptHr(w.ms0)} to ${ptHr(w.ms1)} ${w.day} ${w.md}`
@@ -558,8 +559,8 @@ async function renderTotals(cv, m, c, kind, view, w) {
   let ml = (P.max || P.winPt) ? `${SRC[m].res || SRC[m].name}, ${c.slice(8)}Z run ${rp.month}-${rp.day} (${ptHr(ri)} PT)` : null;
   let BR = bottomRow(ctx, K, sub, mkL2, smax);
   if (!BR.fits && !ml && sub.includes(" \u00b7 ")) { const i = sub.lastIndexOf(" \u00b7 "); ml = sub.slice(i + 3); sub = sub.slice(0, i); BR = bottomRow(ctx, K, sub, mkL2, smax); }   // run name moves up a row
-  const l2 = BR.l2, rv = {}; for (const k in vals) rv[k] = +pal.fmt(vals[k]);
-  const l1 = summaryLine1(K, rv, v => pal.fmt(v), pal.unit), [s2, s1] = K.summary;
+  const l2 = BR.l2, rv = {}; for (const k in vals) rv[k] = +nfmt(vals[k]);
+  const l1 = summaryLine1(K, rv, v => nfmt(v), pal.unit), [s2, s1] = K.summary;
   pilText(ctx, l2, s2.x, s2.y, "rs", ["", BR.px, 800], 4, "#fff");
   pilText(ctx, l1, s1.x, s1.y, "rs", ["", fitPx(l1, K.sum_px[0]), 800], 4, "#fff");
   const dt = K.date[0]; pilText(ctx, sub, dt.x, dt.y, "ls", BR.dfont, 4, "#fff");

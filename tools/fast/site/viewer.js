@@ -1785,7 +1785,14 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
   for (let c = 0; c < 3; c++) next();
 }
 
+// Gust display integers (t3424u, same 11-08 caution rule as obs gust maps): floor of the
+// true mph so 31.2 and 31.8 both show 31, never 32. A 1e-6 pad keeps 32.0000002 from becoming 31.
+// Window / pixel maxima are taken on the raw field first, then this is applied. Temps and other
+// fields keep ordinary nearest rounding.
+function gustInt(v) { return Math.floor(v + 1e-6); }
+function isGustProd(P, pid) { return !!(pid && /^(gust(6|10|12|24|max)|egust90)$/.test(pid)) || !!(P && /gust/i.test((P.key || "") + " " + (P.title || ""))); }
 function fmtVal(P, v) {   // temp_maps fmt_int / fmt_vis
+  if (isGustProd(P)) return String(gustInt(v));
   if (P.fmt === "in2") return v < 0.005 ? "0" : v.toFixed(2);
   if (P.fmt === "in1s") return Math.abs(v) < 0.05 ? "0" : (v > 0 ? "+" : "") + (Math.abs(v) < 10 ? v.toFixed(1) : v.toFixed(0));
   if (P.fmt === "in1") return v < 0.05 ? "0" : v < 10 ? v.toFixed(1) : v.toFixed(0);
@@ -2045,7 +2052,7 @@ function readout(ev) {
   const x = Math.round(X - C.st.x0), y = Math.round(Y - C.st.y0);
   if (x < 0 || y < 0 || x >= C.st.W || y >= C.st.H) { tip.hidden = true; return; }
   const k = y * C.st.W + x; let v = C.vals[k]; if (!isFinite(v)) { tip.hidden = true; return; }
-  let s = (C.P.fmt ? fmtVal(C.P, v) : C.P.dec ? v.toFixed(C.P.dec) : String(Math.round(v))) + (UNITS[C.pid] || "");
+  let s = (isGustProd(C.P, C.pid) ? String(gustInt(v)) : C.P.fmt ? fmtVal(C.P, v) : C.P.dec ? v.toFixed(C.P.dec) : String(Math.round(v))) + (UNITS[C.pid] || "");
   if (C.pid === "ssha") s += ` (${v * 2.54 >= 0 ? "+" : ""}${(v * 2.54).toFixed(1)} cm)`;   // 11-26 (t3413u): sea height anomaly in inches, cm beside it
   if (C.pid === "ptype") { const c = Math.round(v), t = ["Rain", "Snow", "Sleet / mix", "Freezing rain"][c >> 4], b = c & 15;
     s = c < 1 || !t || !b ? "No precip" : `${t} \u00b7 ${["", "< 0.01", "0.01-0.02", "0.02-0.05", "0.05-0.1", "0.1-0.2", "0.2-0.4", "0.4+", "0.4+"][b] || ""} in/h`; }
@@ -2287,7 +2294,7 @@ const GUST_PIDS = /^(gust(6|10|12|24|max)|egust90)$/;
 function drawPeak(ctx, st, vals) {
   let hi = -Infinity; for (let k = 0; k < vals.length; k++) { const v = vals[k]; if (v > hi) hi = v; }
   if (!isFinite(hi)) return null;
-  const v = Math.round(hi), s = `Peak gust: ${v} mph`, pad = pt(5), fs = pt(16);
+  const v = gustInt(hi), s = `Peak gust: ${v} mph`, pad = pt(5), fs = pt(16);
   ctx.font = `800 ${fs}px Montserrat`; const w = ctx.measureText(s).width + 2 * pad, h = fs + 2 * pad;
   const x = st.x0 + st.W - w - pt(5), y = st.y0 + st.H - h - pt(5);
   ctx.fillStyle = "rgba(20,22,28,0.82)"; ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = pt(0.8);
@@ -3095,7 +3102,7 @@ const PASS_ELEV = { Snoqualmie: 3022, Stevens: 4061, White: 4500, Chinook: 5430,
 async function passTable(body, D) {
   const passes = D.points.filter(p => p.k === "pass"); if (!passes.length) { body.innerHTML = `<div class="mg-msg">No passes in this model's views.</div>`; return; }
   const T0 = mgTown(D, passes[0].n), fmax = T0.f[T0.f.length - 1], wins = [[0, 24], [24, 48], [48, 72]].filter(w => fmax > w[0]).map(([a, b]) => [a, Math.min(b, fmax)]);
-  const f1 = x => x == null ? "\u2013" : x.toFixed(1), f2 = x => x == null ? "\u2013" : x.toFixed(2), r0 = x => x == null ? "\u2013" : Math.round(x);
+  const f1 = x => x == null ? "\u2013" : x.toFixed(1), f2 = x => x == null ? "\u2013" : x.toFixed(2), r0 = x => x == null ? "\u2013" : Math.round(x), g0 = x => x == null ? "\u2013" : String(gustInt(x));
   const ft = x => x == null || !isFinite(x) ? "\u2013" : (Math.round(x / 100) * 100).toLocaleString("en-US");
   const hdr = wins.map(([a, b]) => `${fmtPT(new Date(Date.parse(T0.t[0]) + (a - T0.f[0]) * 36e5).toISOString(), { weekday: "short", hour: "numeric" })}\u2013${fmtPT(new Date(Date.parse(T0.t[0]) + (b - T0.f[0]) * 36e5).toISOString(), { weekday: "short", hour: "numeric" })}`);
   const span = Math.min(fmax, 48), runAt = MG.run;
@@ -3117,7 +3124,7 @@ async function passTable(body, D) {
   for (const p of passes) { const T = mgTown(D, p.n), sn = wins.map(([a, b]) => snowWin(T, a, b)), el = PASS_ELEV[p.n], fz = frzOf(p);
     const col = x => x == null ? "" : x >= 12 ? ' class="s3"' : x >= 6 ? ' class="s2"' : x >= 1 ? ' class="s1"' : "";
     const fzc = fz != null && el && fz <= el ? ' class="fzb"' : "";
-    h += `<tr data-n="${p.n}"><td>${p.n}<br><small class="el">${el ? el.toLocaleString("en-US") + " ft" : ""}</small></td><td${fzc}>${ft(fz)}</td>${sn.map(x => `<td${col(x)}>${f1(x)}</td>`).join("")}${T0.kuch ? wins.map(([a, b]) => { const x = sumWin(T, T.kuch, a, b); return `<td${col(x)}>${f1(x)}</td>`; }).join("") : ""}<td>${r0(ext(T, T.t2m, -1, span, Math.min))}</td><td>${r0(ext(T, T.t2m, -1, span, Math.max))}</td><td>${f2(pcpWin(T, -1, span))}</td><td>${r0(ext(T, T.gust, -1, span, Math.max))}</td></tr>`; }
+    h += `<tr data-n="${p.n}"><td>${p.n}<br><small class="el">${el ? el.toLocaleString("en-US") + " ft" : ""}</small></td><td${fzc}>${ft(fz)}</td>${sn.map(x => `<td${col(x)}>${f1(x)}</td>`).join("")}${T0.kuch ? wins.map(([a, b]) => { const x = sumWin(T, T.kuch, a, b); return `<td${col(x)}>${f1(x)}</td>`; }).join("") : ""}<td>${r0(ext(T, T.t2m, -1, span, Math.min))}</td><td>${r0(ext(T, T.t2m, -1, span, Math.max))}</td><td>${f2(pcpWin(T, -1, span))}</td><td>${g0(ext(T, T.gust, -1, span, Math.max))}</td></tr>`; }
   body.innerHTML = h + "</tbody></table></div>";
   body.querySelectorAll("tr[data-n]").forEach(tr => tr.onclick = () => { MG.town = tr.dataset.n; const r = MG.run; mgOpen("town"); MG.run = r; $("mgrun").value = r; mgDraw(); });
 }

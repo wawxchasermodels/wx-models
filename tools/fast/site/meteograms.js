@@ -697,7 +697,7 @@ async function build(sec, prod, town) {
     // EPS 3-hourly steps to F+144: gust = max of the last 1 h (to F+90, 10fg) or 3 h (F+93-144, 10fg3); a 6 h column = the larger of its two steps (11-02 note)
     const g6 = (a, i) => { const j = S0.f.indexOf(S0.f[i] - 3); return j >= 0 && fin(a[j]) && fin(a[i]) ? Math.max(a[i], a[j]) : a[i]; };
     return Object.assign(base, { fig: "grid", g: gridSpec(sec, name, run, "Max Wind Gust: Each Member + Mean", "mph", sec.id === "eps" ? "Max 10 m gust in each 6 h cell. To F+90 ECMWF gives each 3 h step only its last hour, so a cell covers 2 of its 6 hours; F+96 on: all 6 h" : `Max 10 m gust in the 6 h ending at each time; ${sec.label} has no hourly output`,
-      ii.map((i) => [dayLab(S0.x[i]), hourLab(S0.x[i])]), S0.m.map((a) => ii.map((i) => g6(a, i))), (v) => v.toFixed(0), GL, GC, R && ii.map((i) => refGust6(R, S0.x[i])), R) }); }
+      ii.map((i) => [dayLab(S0.x[i]), hourLab(S0.x[i])]), S0.m.map((a) => ii.map((i) => g6(a, i))), (v) => String(Math.floor(v + 1e-6)), GL, GC, R && ii.map((i) => refGust6(R, S0.x[i])), R) }); }
   if (k === "snowens") { const S0 = get("sf", id, SNOW_HOURS); if (!S0) return memEmpty(sec, "Snow totals by member"); const A = withZero(S0, c);
     return Object.assign(base, { fig: "snowens", g: { title: `${name}  \u00b7  Snow Totals by Member`, sub: `${run}  \u00b7  0-${A.f[A.f.length - 1]} h`, credit, x: A.x, f: A.f, A: A.m,
       ref: R ? A.x.map((x) => refVal(R, "snowTot", x, t0)) : null, refRun: R && R.c, refDesc: R && refDesc(R),
