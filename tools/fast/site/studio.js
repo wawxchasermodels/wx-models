@@ -1295,7 +1295,13 @@ function paintStudioTowns(c, k, r, top, bot) {
   }
   const toF = (figX, figY) => [(figX * rs - r.sx) * sc, (figY * rs - r.sy) * (f.H / r.sh)];
   const offFrame = (b) => b[2] < 0 || b[3] < 0 || b[0] > f.W || b[1] > f.H;
-  const inChrome = (b) => b[1] < top || b[3] > bot;
+  // 11-28: top chrome is the header box (and F+/logo badge if present), not a
+  // full-width band. A full-width headBot cutoff hid Harts / Wash/Rainy / Sherman
+  // on default 16:9 Washington-wide even though they sit to the right of the title.
+  const hitsBox = (b, box) => box && b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1];
+  const topBox = [f.hdr ? f.hdr[0] : 0, 0, f.hdr ? f.hdr[2] : f.W, top];
+  const inChrome = (b) => hitsBox(b, topBox) || hitsBox(b, f.badge) || b[3] > bot;
+  const markInChrome = (x, y) => hitsBox([x, y, x, y], topBox) || hitsBox([x, y, x, y], f.badge) || y > bot;
   c.save();
   const placed = [], kept = new Map();
   const frZ = Math.max(1, (typeof getFr === "function" ? (((getFr(k) || {}).zoom) || 1) : 1));
@@ -1389,7 +1395,7 @@ function paintStudioTowns(c, k, r, top, bot) {
   for (const it of src.items) if (it.k === "m" && !dotGone(it)) {
     const [x, y] = toF(it.x * src.LW, it.y * src.LH);
     if (x < -24 || y < -24 || x > f.W + 24 || y > f.H + 24) continue;
-    if (y < top || y > bot) continue;
+    if (markInChrome(x, y)) continue;
     paintDot(it, x, y);
   }
   for (const n of src.nums || []) {
@@ -2328,12 +2334,14 @@ function fitFrames() {
   }
   let topMap = cvh.getBoundingClientRect().top + scrollY;
   let shdH = SHD.map((e) => e.getBoundingClientRect().height);
+  const barEl = document.getElementById("bar");
+  let mapBarH = barEl ? barEl.getBoundingClientRect().height : 0;
   // 11-04 (t2340u, smaller windows): opened straight into a mode, the Map bar's menus measure narrower (one row instead of two), so the
   // real Map layout (drawn map, full bar) is remembered per window size and reused by the other modes.
   const FK = "studio:mapfit:" + innerWidth + "x" + innerHeight;
-  if (!MODES.length && last) try { localStorage.setItem(FK, JSON.stringify({ wv, wh, topMap, shdH, sy: scrollY })); } catch (e) { /* private */ }
+  if (!MODES.length && last) try { localStorage.setItem(FK, JSON.stringify({ wv, wh, topMap, shdH, mapBarH, sy: scrollY })); } catch (e) { /* private */ }
   else if (MODES.length) { let c = null; try { c = JSON.parse(localStorage.getItem(FK) || "null"); } catch (e) { c = null; }
-    if (c && c.wv > 0 && c.wh > 0) { wv = c.wv; wh = c.wh; topMap = c.topMap; shdH = c.shdH;
+    if (c && c.wv > 0 && c.wh > 0) { wv = c.wv; wh = c.wh; topMap = c.topMap; shdH = c.shdH; if (c.mapBarH > 0) mapBarH = c.mapBarH;
       fv.style.width = wv + "px"; fh.style.width = wh + "px"; cvv.style.width = wv + "px"; cvv.style.height = wv * 16 / 9 + "px"; cvh.style.width = wh + "px"; cvh.style.height = wh * 9 / 16 + "px"; } }
   for (const c of MODES) bd.classList.add(c);
   if (cmpFrame && !CMPM() && cmpFrame.style.display) cmpFrame.style.display = "";   // 11-20 t3264u: Compare menus no longer stay up after leaving Compare (cmpFitPanel sets display:block)
@@ -2346,6 +2354,16 @@ function fitFrames() {
     edge(document.getElementById("bar"));   // Compare keeps ‹ Play › (#stepctl is display:contents)
     bd.style.setProperty("--sbarw", Math.ceil(r + 14) + "px");
     panelFrames(true);
+    // 11-28: pre-cap the mode panel to the Map bar's height so late content
+    // (Active Alerts chip rows) cannot push the frames down ~75–135 px before
+    // the next fitFrames. Same cap the d<0 path already applies after the fact
+    // (t3350u). Cap is the Map bar, not the whole gap down to the frames
+    // (that looser cap still allowed an ~80 px dip).
+    if (mapBarH > 0) {
+      pnl.style.maxHeight = Math.max(56, mapBarH) + "px";
+      pnl.style.overflowY = "auto";
+      pnl.style.touchAction = "pan-y";
+    }
     if (CMPM()) cmpFitPanel();   // MUST size Compare before measuring its top offset (not after setting the margin)
     // Observations status + Refresh under the 16:9 frame when Map's layout leaves room there (below the drag hint, above the footer)
     const ft = document.querySelector("footer.lic"), ftH = ft ? ft.getBoundingClientRect().height : 0;
