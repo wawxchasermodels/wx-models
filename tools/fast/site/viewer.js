@@ -114,7 +114,7 @@ function fieldRS(LW, LH) {
 // Town label placements (crisp text). Only URLs that exist are fetched, so a view never logs 404s: the encoder's own file when the
 // manifest names one (views[vid].labels, written by fast_encode next to the towns PNG), else the copy shipped with the site in
 // slayers/static/ (SITE_LABELS lists them), else none (the baked towns PNG is drawn as before).
-const SITE_LABELS = new Set(["bc", "ewa", "lm", "newa", "passes", "pnwhr", "pnwhr_s2", "pnwt", "pnwt_v2", "puget", "wa", "wawide_s2", "wc", "wwa"]);
+const SITE_LABELS = new Set(["bc", "ewa", "lm", "newa", "passes", "pnwhr", "pnwhr_s2", "pnwt", "pnwt_v2", "puget", "wa", "wawide_s2", "wawide_lcc", "wc", "wwa"]);
 // 11-21-26 (Benjamin t3298u "the town labels are all messed up"): a label file only fits one placement of number slots. The encoder
 // writes one shared static/labels_<view>.json (the last model encoded wins: RRFS NA's West Coast placement was being drawn over the
 // global models' West Coast numbers), and export_town_labels.py had written Pacific NW tight v2 from the wrong placement (the plain
@@ -224,7 +224,7 @@ function townFit(st, V, vid, D) {
   const inData = (x, y) => { const xi = Math.round(x) - st.x0, yi = Math.round(y) - st.y0; if (xi < 0 || yi < 0 || xi >= st.W || yi >= st.H) return false;
     const id = st.idx[yi * st.W + xi]; return id >= 0 && !(D && D.fill && !isFinite(D.fill[id])); };
   let pick = null;
-  for (const c of cands) { const f = townFitOne(c.items, V.towns, LW, LH, dpi, inData); f.url = c.url; f.items0 = c.items;
+  for (const c of cands) { const items = extraPassLabels(vid, c.items); const f = townFitOne(items, V.towns, LW, LH, dpi, inData); f.url = c.url; f.items0 = items;
     if (!pick || f.bad.length < pick.bad.length) pick = f; if (!f.bad.length) break; }
   // a clean file is drawn exactly as baked; a repaired one keeps only the names that line up and the dots those towns claim
   const items = pick.bad.length ? pick.items0.filter(i => i.k === "t" ? !pick.dropNames.has(i.t) : i.k !== "m" || pick.claimed.has(i)) : pick.items0;
@@ -473,6 +473,28 @@ function prodValid(pid, title, line) {
   return s.replace(/\s*[\u00b7|,;]\s*$/g, "").replace(/\s{2,}/g, " ").trim();
 }
 window.prodTitle = prodTitle; window.prodValid = prodValid; window.is12hHiLo = is12hHiLo;
+
+// 11-28 (Benjamin t3441u): extra pass readouts on the regular Washington view (Harts, Loup Loup,
+// Wash/Rainy on SR 20) merged from slayers/static/wa_pass_extras.json so they do not wait on a
+// re-encode. Studio Washington (wide) uses wawide_s2.json instead.
+let WA_PASS_EXTRAS = null;
+function applyWaPassExtras(man, ex) {
+  if (!ex || !ex.models) return man;
+  for (const [m, slots] of Object.entries(ex.models)) {
+    const V = ((man.models || {})[m] || {}).views || {};
+    if (!V.wa || !slots || !slots.length) continue;
+    const have = new Set((V.wa.towns || []).map(t => t.name));
+    const add = slots.filter(s => !have.has(s.name));
+    if (add.length) V.wa = Object.assign({}, V.wa, { towns: (V.wa.towns || []).concat(add) });
+  }
+  return man;
+}
+function extraPassLabels(vid, items) {
+  if (vid !== "wa" || !WA_PASS_EXTRAS || !WA_PASS_EXTRAS.items) return items;
+  const have = new Set((items || []).filter(i => i.k === "t").map(i => i.t));
+  const add = WA_PASS_EXTRAS.items.filter(i => i.k !== "t" || !have.has(i.t));
+  return add.length ? (items || []).concat(add) : items;
+}
 function addStudioViews(man, sv) {
   // 10-31 7:55 PM (Benjamin: "city labels on the new washington wide are way too big"): the global models now get a real view
   // made for Studio (tools/fast/studio_views.py -> static/studio_views.json, not in manifest.json): its own basemap and town layer
@@ -536,16 +558,18 @@ async function boot() {
   // 10-29: manifest, fonts and the shown run's run.json in parallel; other runs load when picked
   PV = await fetch("pdata/manifest_pv.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).catch(() => null);
   if (PV) PV.re = new RegExp(`^(runs/(${Object.keys(PV.models).join("|")})/|static/(x2/)?(lut|key)_(${Object.keys(PV.models).join("|")})_${PV.static_re ? "|" + PV.static_re : ""})`);   // 11-26: static_re = extra preview-only static files (base / towns / labels of views only a preview model has)
-  const [man, sv, vf, wv, ap] = await Promise.all([readJSON(DATA + "manifest.json", { cache: "no-cache" }).then(pvMerge),
+  const [man, sv, vf, wv, ap, px] = await Promise.all([readJSON(DATA + "manifest.json", { cache: "no-cache" }).then(pvMerge),
                                    fetch(DATA + "static/studio_views.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
                                    fetch(DATA + "static/view_fixes.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
                                    fetch(DATA + "static/wave_views.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
                                    fetch("slayers/static/town_airports.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
+                                   fetch("slayers/static/wa_pass_extras.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
                                    document.fonts.load("800 20px Montserrat"), document.fonts.load("500 12px Montserrat"),
                                    Q.get("studio") ? fetch("slayers/static/wawide_s2.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null).then(j => { WAWIDE_S2 = j; }) : null]);
   if (ap && ap.towns) TOWN_AIRPORTS = ap.towns;
+  WA_PASS_EXTRAS = px;
   if (PV && PV.studio && sv) Object.assign(sv.models || (sv.models = {}), PV.studio);   // 11-03 preview supplement: Studio wide view
-  S.man = addStudioViews(waveViews(viewFixes(mergeRunsX(man), vf), wv), sv);
+  S.man = addStudioViews(waveViews(viewFixes(applyWaPassExtras(mergeRunsX(man), WA_PASS_EXTRAS), vf), wv), sv);
   // runs: "model/cycle", newest first per model; models in a fixed order
   const order = ["hrrr", "rrfs", "rrfsna", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens", "aensm", "epsm", "gfsw", "oisst", "sla"].filter(m => S.man.models[m] && (S.man.runs[m] || []).length);
   const all = []; for (const m of order) for (const c of [...S.man.runs[m]].reverse()) all.push(`${m}/${c}`);
