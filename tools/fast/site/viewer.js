@@ -45,6 +45,7 @@ function barbsPref() {
 }
 const DATA = window.WX_DATA || "data/";   // "/d/" on the hosted fast page (Pages Function -> R2)
 const S = { man: null, runs: {}, view: Q.get("view") || "wa", prod: Q.get("prod") || "t2m", run: null, i: 0,
+            wantView: Q.get("view") || "wa",   // 11-28 (t3432u): last view the user picked; retried when the product or model changes
             fields: new Map(), derived: new Map(), statics: {}, pix: {}, timings: [],
             barbs: barbsPref(), bwc: new Map(), bzq: null };
 window.__S = S;
@@ -620,8 +621,8 @@ async function boot() {
   $("obsbtn") && ($("obsbtn").onclick = obsOpen);
   if ($("barbtog")) { $("barbtog").checked = S.barbs; $("barbtog").onchange = e => { S.barbs = e.target.checked; try { if (!Q.get("clean") && !Q.get("embed")) localStorage.setItem("vw:barbs", S.barbs ? "1" : "0"); } catch (err) { /* private mode */ } draw(); }; }
   $("mgbtn") && ($("mgbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("mg") : mgOpen("town"))); $("pfbtn") && ($("pfbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("pass") : mgOpen("pass")));
-  $("prod").onchange = e => { S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; draw(); };
-  $("view").onchange = async e => { S.view = e.target.value; resetZoom();
+  $("prod").onchange = e => { S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; setLists(); draw(); };
+  $("view").onchange = async e => { S.view = e.target.value; S.wantView = S.view; resetZoom();
     try { if (await ensureRrfsGrid(S.view)) setLists(); } catch (err) { showErr(err); return; }
     draw(); };
   const sl = $("step"), endDrag = () => { if (S.dragging) { S.dragging = false; draw(); } };
@@ -701,7 +702,7 @@ async function onCompareMsg(e) {
   if (d.run && d.run !== S.run) { try { await loadRun(d.run); S.run = d.run; $("run").value = d.run; } catch (err) { return; } }
   const P = PRODS(), has = new Set(S.runs[S.run].fields);
   if (d.prod && P[d.prod] && P[d.prod].fields.every(x => has.has(x))) { S.prod = d.prod; S.tab = null; }
-  if (d.view) { await ensureRrfsGrid(d.view); if (rrfsMenuViews()[d.view]) S.view = d.view; }
+  if (d.view) { await ensureRrfsGrid(d.view); if (rrfsMenuViews()[d.view]) { S.view = d.view; S.wantView = d.view; } }
   else if (alignRrfsViewToRun()) { /* keep the compare frame on the run it was given */ }
   setLists();
   const lead = typeof d.i === "number";   // shared slider (compare page): this frame leads, so its new state is passed on to the other map
@@ -868,10 +869,9 @@ function alignRrfsViewToRun() {
   // Honor an explicit run pick: if the current view is not on that grid, fall
   // back to a native camera instead of bouncing the Runs menu to the mate.
   if (!rrfsMate((S.run || "").split("/")[0])) return false;
-  if ((VIEWS() || {})[S.view]) return false;
-  const native = VIEWS() || {}, m = (S.run || "").split("/")[0];
-  const next = m === "rrfsna" ? (native.pnw || native.na || Object.keys(native)[0])
-                              : (native.wa || Object.keys(native)[0]);
+  const native = VIEWS() || {};
+  if (viewAllowed(native, S.view, WAVE_PIDS.test(S.prod))) return false;
+  const next = pickPersistentView(S.wantView || S.view, native, WAVE_PIDS.test(S.prod), S.view);
   if (!next || next === S.view) return false;
   S.view = next; return true;
 }
@@ -1070,6 +1070,38 @@ const OCEAN = ["gfsw", "oisst", "sla"], WAVE_TAB = TABS.find(t => t[0] === "wav"
 const hasWaves = m => { const P = allProds(S.man.models[m] || {}); return WAVE_TAB.some(k => P[k]); };
 const runInTab = (r, tab) => { const m = r.split("/")[0]; if (Q.get("embed")) return true; return tab === "wav" ? hasWaves(m) : !OCEAN.includes(m); };
 S.lastTab = {};
+
+// 11-28 (t3432u): keep the chosen view when the product or model changes. Only fall back when
+// that view is not on the new model / product, and then to the nearest equivalent (Pacific NW
+// high-res <-> tight <-> wide, Washington wide <-> Washington, Coast <-> Western WA, sea-height
+// NE / North Pacific <-> NA / PNW), not "wa" or the first key in the object. The last view the
+// user picked (S.wantView) is retried first so switching away and back restores it.
+const VIEW_ALTS = {
+  pnwhr: ["pnwt", "pnw", "wa"], pnwt: ["pnwhr", "pnw", "wa"], pnw: ["pnwt", "pnwhr", "wa"],
+  wawide: ["wa"], wa: ["wawide", "pnwt", "pnwhr", "pnw"],
+  coast: ["wwa", "pnwt", "pnwhr", "pnw", "wc", "wa"], wc: ["coast", "pnw", "pnwt", "pnwhr", "nepac", "na"],
+  na: ["npac", "nepac", "pnw", "pnwt", "pnwhr"], npac: ["na", "nepac", "pnw"], nepac: ["npac", "pnw", "wc", "na"],
+  bc: ["lm", "pnwt", "pnwhr", "pnw"], lm: ["bc", "puget", "wa"],
+  puget: ["wwa", "wa"], wwa: ["coast", "wa", "puget"], ewa: ["wa", "pnw"],
+  passes: ["wa", "pnw"], newa: ["ewa", "wa", "pnw"]
+};
+const VIEW_SAFE = ["wa", "wawide", "pnwt", "pnwhr", "pnw", "wwa", "puget", "nepac"];
+function viewAllowed(V, id, wavy) { const v = V && V[id]; return !!(v && (!v.waveOnly || wavy)); }
+function pickPersistentView(want, V, wavy, cur) {
+  const tryId = id => viewAllowed(V, id, wavy) ? id : null;
+  if (tryId(want)) return want;
+  if (cur && cur !== want && tryId(cur)) return cur;
+  const seen = new Set(), q = [];
+  const push = id => { if (id && !seen.has(id)) { seen.add(id); q.push(id); } };
+  (VIEW_ALTS[want] || []).forEach(push);
+  if (cur) (VIEW_ALTS[cur] || []).forEach(push);
+  VIEW_SAFE.forEach(push);
+  ["na", "npac", "nepac", "pnw", "wc", "pnwt", "puget", "wa", "wwa", "ewa", "passes", "newa", "lm", "bc", "pnwhr", "wawide", "coast"].forEach(push);
+  Object.keys(V || {}).forEach(push);
+  for (const id of q) { const hit = tryId(id); if (hit) return hit; }
+  return want;
+}
+
 function setLists() {   // products this run carries (all their fields present), views this model has
   const R_ = S.runs[S.run], has = new Set(R_.fields), P = PRODS(), V = rrfsMenuViews();
   const prods = Object.entries(P).filter(([k, p]) => p.fields.every(f => has.has(f)));
@@ -1105,8 +1137,8 @@ function setLists() {   // products this run carries (all their fields present),
     if (!b || b.dataset.t === S.tab) return;
     const t = tabs.find(x => x[0] === b.dataset.t), keep = S.lastTab[t[0]];
     S.tab = t[0]; S.prod = t[2].some(([k]) => k === keep) ? keep : t[2][0][0]; setLists(); draw(); };
-  if (!V[S.view]) S.view = V.wa ? "wa" : Object.keys(V)[0];
-  const wavy = WAVE_PIDS.test(S.prod); if (V[S.view].waveOnly && !wavy) S.view = V.pnw ? "pnw" : "wa";
+  const wavy = WAVE_PIDS.test(S.prod);
+  S.view = pickPersistentView(S.wantView || S.view, V, wavy, S.view);
   fill($("prod"), tabs.find(t => t[0] === cur)[2].map(([k, p]) => [k, prodTitle(k, p.title)]), S.prod);
   fill($("view"), Object.entries(V).filter(([k, v]) => !v.waveOnly || wavy).map(([k, v]) => [k, v.label]), S.view);
   $("step").max = R_.steps.length - 1; S.i = Math.min(S.i, R_.steps.length - 1);
