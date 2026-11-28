@@ -1,10 +1,14 @@
-"""OR/ID zone list for the Studio Active Alerts map (queue C, 2026-11-09).
+"""OR/ID zone list for the Studio / site Active Alerts map.
 
-Counties: OR counties bordering WA, ID counties bordering WA, and Oregon
-coast counties (Lane and Douglas: coastal forecast zones only, not the
-full inland county UGC). Forecast zones come from the NWS zone-county
-correlation file (bp16ap26.dbx, effective 16 Apr 2026). Facebook posting
-watchers are unchanged.
+Western Oregon (Benjamin 2026-11-28): every NWS zone and county west of the
+Cascade crest — coast, Coast Range, Willamette Valley, Cascade west slopes
+and foothills, and SW Oregon including the Rogue and Umpqua valleys — plus
+Oregon coastal marine zones. Existing Washington-border counties in eastern
+Oregon and Idaho panhandle / Palouse counties stay on the map. East-of-crest
+Oregon (Klamath Basin, Central Oregon / Bend, Baker, Malheur, etc.) stays
+off unless it was already included as a Washington-border county.
+
+Facebook posting watchers are unchanged.
 """
 # Oregon counties bordering Washington (west to east along the Columbia).
 OR_BORDER = [
@@ -19,7 +23,8 @@ OR_BORDER = [
     ("ORC059", "Umatilla", "41059"),
     ("ORC063", "Wallowa", "41063"),
 ]
-# Oregon coast counties. Lane and Douglas are coastal-portion only (no ORC039 / ORC019).
+
+# Oregon coast counties (full county UGCs). Lane and Douglas are in OR_WEST.
 OR_COAST = [
     ("ORC007", "Clatsop", "41007"),  # also a border county
     ("ORC057", "Tillamook", "41057"),
@@ -27,6 +32,22 @@ OR_COAST = [
     ("ORC011", "Coos", "41011"),
     ("ORC015", "Curry", "41015"),
 ]
+
+# Rest of western Oregon: Willamette Valley, west-slope Cascades, Rogue / Umpqua.
+OR_WEST = [
+    ("ORC067", "Washington", "41067"),
+    ("ORC071", "Yamhill", "41071"),
+    ("ORC005", "Clackamas", "41005"),
+    ("ORC053", "Polk", "41053"),
+    ("ORC047", "Marion", "41047"),
+    ("ORC003", "Benton", "41003"),
+    ("ORC043", "Linn", "41043"),
+    ("ORC039", "Lane", "41039"),
+    ("ORC019", "Douglas", "41019"),
+    ("ORC033", "Josephine", "41033"),
+    ("ORC029", "Jackson", "41029"),
+]
+
 # Idaho counties bordering Washington (north to south along the panhandle).
 ID_BORDER = [
     ("IDC021", "Boundary", "16021"),
@@ -37,8 +58,7 @@ ID_BORDER = [
     ("IDC069", "Nez Perce", "16069"),
 ]
 
-# Forecast zones from bp16ap26.dbx for the counties above, excluding inland
-# Lane (ORZ118/125/128) and inland Douglas (ORZ023/025/027).
+# Forecast zones from NWS (PQR 101-128, MFR west-of-crest, plus existing PDT border).
 FORECAST_ZONES = [
     # PQR coast + coast range + lower Columbia / Portland / Gorge
     "ORZ101",  # Clatsop County Coast
@@ -49,17 +69,27 @@ FORECAST_ZONES = [
     "ORZ106",  # North Oregon Coast Range
     "ORZ107",  # Central Oregon Coast Range
     "ORZ108",  # Lower Columbia River
-    "ORZ109",  # Tualatin Valley (Multnomah)
+    "ORZ109",  # Tualatin Valley
     "ORZ110",  # West Hills and Chehalem Mountains
     "ORZ111",  # Inner Portland Metro
     "ORZ112",  # East Portland Metro
     "ORZ113",  # Outer Southeast Portland Metro
+    "ORZ114",  # West Central Willamette Valley
+    "ORZ115",  # East Central Willamette Valley
+    "ORZ116",  # Benton County Lowlands
+    "ORZ117",  # Linn County Lowlands
+    "ORZ118",  # Lane County Lowlands (Eugene)
     "ORZ119",  # West Columbia River Gorge of Oregon above 500 ft
     "ORZ120",  # West Columbia River Gorge I-84 Corridor
     "ORZ121",  # Upper Hood River Valley
     "ORZ122",  # Central Columbia River Gorge I-84 Corridor
+    "ORZ123",  # Clackamas County Cascade Foothills
+    "ORZ124",  # Cascade Foothills of Marion and Linn Counties
+    "ORZ125",  # Lane County Cascade Foothills
     "ORZ126",  # North Oregon Cascades
-    # PDT border / gorge / basin / Blues / Wallowa
+    "ORZ127",  # Cascades of Marion and Linn Counties
+    "ORZ128",  # Cascades of Lane County
+    # PDT border / gorge / basin / Blues / Wallowa (already on the map)
     "ORZ041",  # East Columbia River Gorge
     "ORZ044",  # Lower Columbia Basin of Oregon
     "ORZ050",  # Wallowa County
@@ -70,10 +100,15 @@ FORECAST_ZONES = [
     "ORZ508",  # Foothills of the Southern Blue Mountains of Oregon
     "ORZ509",  # East Slopes of the Oregon Cascades
     "ORZ510",  # North Central Oregon
-    # MFR south coast (not inland Douglas ORZ023/025/027)
+    # MFR south coast, Umpqua, Rogue, and southern Cascades / Siskiyous
     "ORZ021",  # South Central Oregon Coast (Coos, Curry, Douglas coastal)
     "ORZ022",  # Curry County Coast
+    "ORZ023",  # Central Douglas County (Umpqua / Roseburg)
     "ORZ024",  # Eastern Curry County and Josephine County
+    "ORZ025",  # Eastern Douglas County Foothills
+    "ORZ026",  # Jackson County (Rogue Valley / Medford)
+    "ORZ027",  # South Central Oregon Cascades
+    "ORZ028",  # Siskiyou Mountains and Southern Oregon Cascades
     # Idaho panhandle / Palouse / Lewiston
     "IDZ001",  # Northern Panhandle
     "IDZ002",  # Coeur d'Alene Area
@@ -96,10 +131,23 @@ MARINE_ZONES = [
     "PZZ376",  # Cape Blanco to Point St. George 10-60 nm
 ]
 
-# Inland zones that must NOT be added (Lane/Douglas interior).
-EXCLUDED_FORECAST = {"ORZ118", "ORZ125", "ORZ128", "ORZ023", "ORZ025", "ORZ027"}
+# East of the Cascade crest (and far-east Oregon) — do not add. Border PDT
+# zones already in FORECAST_ZONES are not listed here.
+EXCLUDED_FORECAST = {
+    "ORZ029",  # Klamath Basin
+    "ORZ030",  # Northern and Eastern Klamath County and Western Lake County
+    "ORZ031",  # Central and Eastern Lake County
+    "ORZ049",  # Grande Ronde Valley
+    "ORZ061",  # Harney County
+    "ORZ062",  # Baker County
+    "ORZ063",  # Malheur County
+    "ORZ064",  # Oregon Lower Treasure Valley
+    "ORZ506",  # Ochoco-John Day Highlands
+    "ORZ511",  # Central Oregon (Bend / Redmond)
+}
 
 # Few main towns for the new areas (collision layout still applies).
+# Do not add "Newport" — that name is already the town in Washington.
 NEW_TOWNS = [
     {"n": "Portland", "lat": 45.5152, "lon": -122.6784, "pop": 652503, "notable": True, "tier": 0},
     {"n": "Astoria", "lat": 46.1879, "lon": -123.8313, "pop": 10181, "notable": True, "tier": 0},
@@ -111,6 +159,17 @@ NEW_TOWNS = [
     {"n": "Florence", "lat": 43.9826, "lon": -124.0998, "pop": 9396, "notable": True, "tier": 1},
     {"n": "Coos Bay", "lat": 43.3665, "lon": -124.2179, "pop": 15985, "notable": True, "tier": 0},
     {"n": "Brookings", "lat": 42.0526, "lon": -124.2839, "pop": 6744, "notable": True, "tier": 1},
+    {"n": "Salem", "lat": 44.9429, "lon": -123.0351, "pop": 175535, "notable": True, "tier": 0},
+    {"n": "Eugene", "lat": 44.0521, "lon": -123.0868, "pop": 176654, "notable": True, "tier": 0},
+    {"n": "Hillsboro", "lat": 45.5229, "lon": -122.9898, "pop": 106447, "notable": True, "tier": 0},
+    {"n": "Medford", "lat": 42.3265, "lon": -122.8756, "pop": 85824, "notable": True, "tier": 0},
+    {"n": "Corvallis", "lat": 44.5646, "lon": -123.2620, "pop": 59922, "notable": True, "tier": 0},
+    {"n": "Albany", "lat": 44.6365, "lon": -123.1059, "pop": 56472, "notable": True, "tier": 0},
+    {"n": "Grants Pass", "lat": 42.4390, "lon": -123.3284, "pop": 39189, "notable": True, "tier": 0},
+    {"n": "Oregon City", "lat": 45.3573, "lon": -122.6068, "pop": 37572, "notable": True, "tier": 1},
+    {"n": "McMinnville", "lat": 45.2101, "lon": -123.1987, "pop": 34319, "notable": True, "tier": 1},
+    {"n": "Roseburg", "lat": 43.2165, "lon": -123.3417, "pop": 23683, "notable": True, "tier": 0},
+    {"n": "Ashland", "lat": 42.1946, "lon": -122.7095, "pop": 21360, "notable": True, "tier": 1},
     {"n": "Coeur d'Alene", "lat": 47.6777, "lon": -116.7805, "pop": 54628, "notable": True, "tier": 0},
     {"n": "Sandpoint", "lat": 48.2766, "lon": -116.5535, "pop": 9864, "notable": True, "tier": 0},
     {"n": "Moscow", "lat": 46.7324, "lon": -117.0002, "pop": 25435, "notable": True, "tier": 0},
@@ -118,13 +177,15 @@ NEW_TOWNS = [
 ]
 
 MAIN_ORID = {"Portland", "Astoria", "Hood River", "The Dalles", "Pendleton",
-             "Coos Bay", "Coeur d'Alene", "Sandpoint", "Moscow", "Lewiston"}
+             "Coos Bay", "Salem", "Eugene", "Medford", "Hillsboro",
+             "Corvallis", "Roseburg", "Grants Pass",
+             "Coeur d'Alene", "Sandpoint", "Moscow", "Lewiston"}
 COASTAL_ORID = {"Astoria", "Tillamook", "Lincoln City", "Florence", "Coos Bay", "Brookings"}
 
 
 def county_ids():
     seen, out = set(), []
-    for row in OR_BORDER + OR_COAST + ID_BORDER:
+    for row in OR_BORDER + OR_COAST + OR_WEST + ID_BORDER:
         if row[0] not in seen:
             seen.add(row[0]); out.append(row)
     return out

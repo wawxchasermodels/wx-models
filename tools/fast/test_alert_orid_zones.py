@@ -46,7 +46,7 @@ def main():
         return fail("zone pack missing " + ", ".join(missing))
     leaked = sorted(have & EXCLUDED_FORECAST)
     if leaked:
-        return fail("inland Lane/Douglas zones should not be in the pack: " + ", ".join(leaked))
+        return fail("east-of-crest Oregon zones should not be in the pack: " + ", ".join(leaked))
     for zid in ("WAZ001", "WAC033", "PZZ251", "PZZ271"):
         if zid not in have:
             return fail("lost existing WA zone " + zid)
@@ -77,7 +77,7 @@ def main():
         return fail("basemap context missing a Montana state outline")
 
     studio = STUDIO.read_text()
-    if "alert/alert.js?v=20261125lbl1" not in studio:
+    if "alert/alert.js?v=20261128orwest" not in studio:
         return fail("studio.js must load the new alert.js token")
     if "const CHUNK = 40" not in js:
         return fail("alert.js PZZ fetch must use a chunk large enough for the 24 marine zones")
@@ -100,10 +100,18 @@ def main():
         return any(z in have for z in zone_list)
     if not kept(["ORZ101"]):
         return fail("Clatsop coast forecast zone should match")
-    if kept(["ORZ118"]):
-        return fail("Lane County Lowlands (Eugene) must not match")
-    if kept(["ORC039"]):
-        return fail("full Lane County UGC must not match")
+    if not kept(["ORZ118", "ORC039"]):
+        return fail("Lane County Lowlands / Lane County (Eugene) should match")
+    if not kept(["ORZ023", "ORC019"]):
+        return fail("Central Douglas / Douglas County (Roseburg / Umpqua) should match")
+    if not kept(["ORZ026", "ORC029"]):
+        return fail("Jackson County (Medford / Rogue Valley) should match")
+    if not kept(["ORZ114", "ORZ115", "ORC047"]):
+        return fail("Willamette Valley (Salem / Marion) should match")
+    if not kept(["ORZ027", "ORZ028", "ORC033"]):
+        return fail("SW Oregon Cascades / Siskiyous / Josephine should match")
+    if kept(["ORZ029", "ORZ511", "ORZ049"]):
+        return fail("east-of-crest Oregon (Klamath, Bend, Grande Ronde) must not match")
     if not kept(["IDC055", "IDZ002"]):
         return fail("Kootenai / Coeur d'Alene should match")
     if not kept(["PZZ252", "PZZ350"]):
@@ -112,8 +120,8 @@ def main():
         return fail("King County WA should still match")
     if any(str(z).startswith(("MTC", "MTZ")) for z in have):
         return fail("Montana must not be in the alert zone pack")
-    if "ORZ118" in have or "ORC039" in have:
-        return fail("inland Lane must stay out of the alert zone pack")
+    if "ORZ029" in have or "ORZ511" in have:
+        return fail("Klamath Basin / Central Oregon must stay out of the alert zone pack")
     if 'const AREAS = ["WA", "OR", "ID"]' not in js:
         return fail("AREAS must stay WA, OR, ID (no Montana fetch)")
     if "basemap_wa.json?v=20261109cnty" not in js:

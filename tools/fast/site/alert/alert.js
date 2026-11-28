@@ -1,5 +1,5 @@
-/* Active Alerts map for Studio (WA land + PZZ marine, plus bordering OR/ID counties
-   and the Oregon coast). Dark basemap, auto-fit, UNIFORM-SCALE Web Mercator (no lon/lat squish). */
+/* Active Alerts map for Studio (WA land + PZZ marine, all of western Oregon west of
+   the Cascade crest, plus bordering OR/ID counties). Dark basemap, auto-fit, UNIFORM-SCALE Web Mercator (no lon/lat squish). */
 "use strict";
 const Alerts = (() => {
   const AREAS = ["WA", "OR", "ID"];
@@ -230,6 +230,7 @@ const Alerts = (() => {
     "Mount Vernon", "Ellensburg", "Port Angeles", "Bellevue", "Kent", "Renton",
     "Kennewick", "Richland", "Pasco", "Bremerton", "Pullman",
     "Portland", "Astoria", "Hood River", "The Dalles", "Pendleton", "Coos Bay",
+    "Salem", "Eugene", "Medford", "Hillsboro", "Corvallis", "Roseburg", "Grants Pass",
     "Coeur d'Alene", "Sandpoint", "Moscow", "Lewiston"
   ]);
   const COASTAL_TOWNS = new Set([
@@ -600,7 +601,7 @@ const Alerts = (() => {
         data = await loadJSON("alert/active_wa.json");
         status("Using cached snapshot (live NWS unavailable)");
       }
-      // Coverage: WA land + marine, bordering OR/ID counties, and the Oregon coast (t2815u).
+      // Coverage: WA land + marine, all of western Oregon west of the Cascade crest, and bordering OR/ID counties (t3436u).
       const WA_BOX = { lon0: -126.6, lon1: -115.85, lat0: 41.9, lat1: 49.2 };
       const feats0 = (data.features || []).filter((a) => !isCancelledAlert(a)).filter((a) => {
         const zones = (a.properties && a.properties.affectedZones) || [];
@@ -617,7 +618,7 @@ const Alerts = (() => {
       S.loaded = Date.now();
       S.labCache = null;
       const miss = feats.filter((a) => !a._geom).length;
-      status(`${feats.length} active · WA + nearby OR/ID + marine${miss ? " · " + miss + " without geometry" : ""} · updated ${new Date(S.loaded).toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles" })} PT`);
+      status(`${feats.length} active · WA + western OR + nearby OR/ID + marine${miss ? " · " + miss + " without geometry" : ""} · updated ${new Date(S.loaded).toLocaleTimeString("en-US", { timeZone: "America/Los_Angeles" })} PT`);
       renderChips();
       fitToSelection();
     } catch (e) {
@@ -657,7 +658,7 @@ const Alerts = (() => {
     if (!host) return;
     host.innerHTML = `
       <div class="al-root">
-        <span class="al-title">Active Alerts · WA + nearby OR &amp; ID</span>
+        <span class="al-title">Active Alerts · WA + western OR &amp; nearby ID</span>
         <div class="al-chips" id="al-chips" role="listbox" aria-label="Alert types"></div>
         <label class="al-opacity" title="Alert fill opacity">
           <span class="al-opacity-lab">Opacity</span>
@@ -668,7 +669,7 @@ const Alerts = (() => {
         <button type="button" class="al-btn" id="al-reset">Fit view</button>
         <span class="al-meta" id="al-status">…</span>
       </div>
-      <div id="alstage"><canvas id="al-canvas" width="1600" height="1600" aria-label="Active NWS alerts for Washington and nearby Oregon and Idaho"></canvas></div>`;
+      <div id="alstage"><canvas id="al-canvas" width="1600" height="1600" aria-label="Active NWS alerts for Washington, western Oregon, and nearby Idaho"></canvas></div>`;
     $("al-refresh").onclick = () => loadAlerts();
     $("al-reset").onclick = () => fitToSelection();
     const op = $("al-opacity"), opv = $("al-opacity-val");
@@ -704,7 +705,7 @@ const Alerts = (() => {
       try { S.colors = await loadJSON("alert/nws_colors.json"); } catch (e) { S.colors = {}; }
     }
     if (!S.zones.size) {
-      try { buildZoneIndex(await loadJSON("alert/zones_wa.json")); } catch (e) { status("Zone pack missing"); }
+      try { buildZoneIndex(await loadJSON("alert/zones_wa.json?v=20261128orwest")); } catch (e) { status("Zone pack missing"); }
     }
     if (!S.stateGeom) {
       try {
@@ -716,7 +717,7 @@ const Alerts = (() => {
     }
     if (!S.towns.length) {
       try {
-        const t = await loadJSON("alert/towns_wa.json");
+        const t = await loadJSON("alert/towns_wa.json?v=20261128orwest");
         S.towns = (t.places || []).slice().sort((a, b) => townPriority(a) - townPriority(b) || (b.pop || 0) - (a.pop || 0) || (a.tier - b.tier));
       } catch (e) { S.towns = []; }
     }
