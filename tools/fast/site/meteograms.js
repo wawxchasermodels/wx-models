@@ -1,7 +1,7 @@
 // Meteograms page (fast site, 10-30-26). Same page and same charts as the old site's Meteograms tab (Model chips, Town, Product,
 // one full-width chart image, Download image), but every chart is drawn here in the browser from small per-step JSON in R2:
 //   runs/<model>/<cycle>/single/pts_fFFF.json  deterministic / ensemble-mean values at every town and pass (order = run.json points)
-//   runs/<model>/<cycle>/single/mem_fFFF.json  ensemble members at 47 places (EPS / AIFS ENS runs encoded after 10-30 evening)
+//   runs/<model>/<cycle>/single/mem_fFFF.json  ensemble members at MEM_POINTS places (EPS / AIFS ENS runs encoded after 10-30 evening)
 // Chart look = the old matplotlib / PIL charts (tools/forecast/meteo_suite.py, member_grid.py, snow_ens.py): same pixel sizes,
 // fonts, colours, titles, legends and axes, drawn on a canvas and shown as an <img> (right-click Save image as works).
 // One change asked for by Benjamin (10-30): stacked charts get their own time axis under every panel.
@@ -100,14 +100,18 @@ const OLD_TOWNS = [["seattle", "Seattle (SeaTac)", "Seattle"], ["tacoma", "Tacom
   ["aberdeen", "Aberdeen (Hoquiam)", "Aberdeen"], ["oceanshores", "Ocean Shores", "Ocean Shores"], ["spokane", "Spokane", "Spokane"],
   ["yakima", "Yakima", "Yakima"], ["wenatchee", "Wenatchee (Pangborn)", "Wenatchee"], ["kennewick", "Tri-Cities (Pasco)", "Tri-Cities"],
   ["wallawalla", "Walla Walla", "Walla Walla"], ["moseslake", "Moses Lake", "Moses Lake"], ["ellensburg", "Ellensburg", "Ellensburg"],
-  ["pullman", "Pullman", "Pullman"], ["omak", "Omak", "Omak"], ["snoqualmie", "Snoqualmie Pass", "Snoqualmie"], ["stevens", "Stevens Pass", "Stevens"]];
+  ["pullman", "Pullman", "Pullman"], ["omak", "Omak", "Omak"], ["snoqualmie", "Snoqualmie Pass", "Snoqualmie"], ["stevens", "Stevens Pass", "Stevens"],
+  ["astoria", "Astoria (KAST)", "Astoria"], ["newportor", "Newport, OR (KONP)", "Newport OR"]];
 // places with ensemble members (fast_encode.MEM_POINTS); Portland = Vancouver WA
+// Newport OR is distinct from Newport, WA (eastern WA town already in run.json points).
 const MEM_POINTS = ["Seattle", "Tacoma", "Everett", "Arlington", "Bellingham", "Olympia", "Portland", "Port Angeles", "Forks", "Aberdeen",
   "Ocean Shores", "Spokane", "Yakima", "Wenatchee", "Tri-Cities", "Walla Walla", "Moses Lake", "Ellensburg", "Pullman", "Omak",
   "Bellevue", "Granite Falls", "Mount Vernon", "Leavenworth", "North Bend", "Enumclaw", "Longview", "Centralia", "Port Townsend",
   "Sequim", "Chelan", "Winthrop", "Colville", "Packwood", "Skykomish", "Goldendale", "Shelton", "Monroe",
-  "Snoqualmie", "Stevens", "White", "Blewett", "Chinook", "Satus", "Sherman", "Harts", "Wauconda", "Disautel"];
-const placeLabel = (p) => (p.k === "pass" ? `${p.n} Pass` : p.n);
+  "Snoqualmie", "Stevens", "White", "Blewett", "Chinook", "Satus", "Sherman", "Harts", "Wauconda", "Disautel",
+  "Astoria", "Newport OR"];
+const PLACE_LABEL = { "Newport OR": "Newport, OR (KONP)", "Astoria": "Astoria (KAST)", "Newport": "Newport, WA" };
+const placeLabel = (p) => PLACE_LABEL[p.n] || (p.k === "pass" ? `${p.n} Pass` : p.n);
 function townList(sec, pts) {   // [{id, label, pt, old}]
   const byN = new Map(pts.map((p) => [p.n, p])), out = [], used = new Set();
   for (const [id, label, n] of OLD_TOWNS) { const p = byN.get(n); if (p) { out.push({ id, label, pt: p, old: true }); if (n !== "Portland") used.add(n); } }
