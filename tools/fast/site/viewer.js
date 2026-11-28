@@ -229,8 +229,28 @@ function townFit(st, V, vid, D) {
   // a clean file is drawn exactly as baked; a repaired one keeps only the names that line up and the dots those towns claim
   const items = pick.bad.length ? pick.items0.filter(i => i.k === "t" ? !pick.dropNames.has(i.t) : i.k !== "m" || pick.claimed.has(i)) : pick.items0;
   const layout = townLayout({ items, mode: pick.mode, dot: pick.dot }, (V.towns || []).filter(t => !pick.skip.has(t.name)), LW, LH, vid);
-  const out = { items: layout.items, towns: layout.towns, skip: pick.skip, url: pick.url, bad: pick.bad, tried: cands.map(c => c.url) };
+  const out = { items: layout.items, towns: layout.towns, skip: pick.skip, url: pick.url, bad: pick.bad, tried: cands.map(c => c.url), dot: pick.dot, mode: pick.mode };
   if (fontsOK) st._fit.set(key, out); return out;
+}
+// 11-28-26 (Benjamin t3439u/t3440u, "WHY are the labels messed up again"): on names-only maps (MSLP, upper air, cloud cover ... P.towns
+// "names") a name that sits LEFT of its dot kept the empty slot its number takes on number maps, so it floated ~40-50 px west of its
+// dot (Tacoma over the Olympics by Aberdeen, Everett over the water, Cannon Beach / Nanaimo / Corvallis offshore). With no number, the
+// name slides right so it ends where the number would have ended (same gap to the dot). Right-of-dot and stacked names do not move.
+function townNamesOnly(TF, LW, vid) {
+  if (!TF || !TF.dot || !TF.mode || !TF.items) return TF ? TF.items : null;
+  if (TF._namesOnly && TF._namesOnly.LW === LW) return TF._namesOnly.items;
+  const c = _tfCtx || (_tfCtx = document.createElement("canvas").getContext("2d")), dpi = (S.man && S.man.dpi) || 100, sc = townFs(vid);
+  const moved = new Map();
+  for (const t of TF.towns || []) {
+    const d = TF.dot.get(t.name), md = TF.mode.get(t.name); if (!d || md !== "inline" || !(d.x > t.x)) continue;
+    const n = TF.items.find(i => i.k === "t" && i.t === t.name); if (!n) continue;
+    c.font = `${n.style === "italic" ? "italic " : ""}${n.w || 600} ${n.size * sc * dpi / 72}px Montserrat`; const w = c.measureText(n.t).width;
+    c.font = `800 ${t.size * sc * dpi / 72}px Montserrat`; const numEnd = t.rx ? t.rx * LW : t.x * LW + c.measureText("88").width;
+    const gap = Math.max(2, d.x * LW - numEnd), nx = d.x * LW - gap - w;
+    if (nx > n.x * LW) moved.set(n, nx / LW);
+  }
+  const items = TF.items.map(i => moved.has(i) ? Object.assign({}, i, { x: moved.get(i) }) : i);
+  TF._namesOnly = { LW, items }; return items;
 }
 // 10-30 7:30 PM (Benjamin: "images are still blurry on the phone view", "check the desktop versions too"): the soft parts were
 // the fixed layers (coast / borders / county lines, town names, color key + credit), 1600 px PNGs stretched to the RS bitmap
@@ -1647,7 +1667,8 @@ async function render(lite) {
   // metadata is loaded (labels JSON / product levels); the raster PNG stays the fallback.
   const kU = keyURL(pid, vid), keyBox = viewerKeyBox(V, P), keyLive = !!(keyBox && P.levels && P.colors && P.levels.length > 1);
   // 11-21-26 (t3298u): names / dots from the label file that fits this model's number slots (townFit); numbers whose name did not line up are not drawn
-  const TF = townFit(st, V, vid, D), LAB = TF ? TF.items : st.labels, NSKIP = TF ? TF.skip : null, TOWNS = TF ? TF.towns : V.towns;
+  const TF = townFit(st, V, vid, D), NSKIP = TF ? TF.skip : null, TOWNS = TF ? TF.towns : V.towns;
+  const LAB = TF ? ((P.towns || "numbers") === "names" ? townNamesOnly(TF, LW, vid) : TF.items) : st.labels;   // 11-28 t3440u: names-only maps pull left-of-dot names onto their dot
   window.__townFit = TF ? { vid, model: run.split("/")[0], url: TF.url, tried: TF.tried, bad: TF.bad, nums: (V.towns || []).length } : null;
   const townLive = !!(LAB && LAB.length);
   const L2 = { base: fitLayer(layer(st.base, st.baseU, rs), st.baseU, rs, LW, LH),
@@ -2370,12 +2391,16 @@ function drawTownLayer(ctx, items, LW, LH, skip, erase) {
   }
   const nameSc = (typeof S !== "undefined") ? townFs(S.view) : 1;
   window.__townBoxes = [];
+  // 11-28 (t3440u): what was drawn, in figure px, for qa_guards/town_anchor_guard.py (name box vs its own dot; dots vs geography)
+  const drawn = { LW, LH, names: [], dots: items.filter(it => it.k === "m" && !hitE(it.x * LW, it.y * LH)).map(it => ({ town: it.town || null, x: it.x * LW, y: it.y * LH })) };
   for (const it of items) if (it.k === "t" && !(skipT && skipT.has && skipT.has(it.t))) {
     const font = `${it.style === "italic" ? "italic " : ""}${it.w || 600} ${pt(it.size * nameSc)}px Montserrat`;
     haloText(ctx, it.t, it.x * LW, it.y * LH, font, it.fill || "#1b1d22", pt(it.halo == null ? 2.6 : it.halo), "left", "middle");
     const tw = ctx.measureText(it.t).width, hh = pt(it.size * nameSc) * 0.55, x = it.x * LW, y = it.y * LH;
     window.__townBoxes.push([x, y - hh, x + tw, y + hh * 0.75]);
+    drawn.names.push({ t: it.t, italic: it.style === "italic", x0: x, x1: x + tw, y });
   }
+  window.__townDrawn = drawn;
   ctx.restore(); return true;
 }
 // Color key band from house_style.hbar (under the header). Ticks follow Studio's colorbar: skip a label that would touch the previous one.

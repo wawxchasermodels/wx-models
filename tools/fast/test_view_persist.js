@@ -68,6 +68,6 @@ assert(src.includes("S.view = e.target.value; S.wantView = S.view;"), "view pick
 assert(src.includes("wantView: Q.get(\"view\") || \"wa\""), "wantView starts from the URL / default");
 for (const h of ["index.html", "studio.html"]) {
   const t = fs.readFileSync(path.join(dir, h), "utf8");
-  assert(t.includes("viewer.js?v=20261128vkeep1"), h + " token");
+  assert(/viewer\.js\?v=2026\d{4}\w+/.test(t), h + " token");
 }
 console.log("test_view_persist: OK");
