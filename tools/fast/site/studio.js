@@ -1416,8 +1416,10 @@ function paintStudioTowns(c, k, r, top, bot) {
 // 11-28 (t3444u): Peak gust used to be baked into the lower-right of the map panel. Studio
 // cover-fits that panel into the frame and then draws the license-required credit lines on
 // the frame, so the pill sat on top of the credits. The pill is now a Studio overlay, placed
-// in a slot that stays clear of credits, the color bar, logos and the header, at every frame
-// size and aspect. The value is the max in the current crop (same idea as Max height).
+// tucked under the color bar (the key), left-aligned with the bar's left edge, in the
+// strip between the bar and the frame bottom (16:9) or the credit stack (9:16). Stays
+// clear of credits, the bar, logos and the lower third, at every frame size and aspect.
+// The value is the max in the current crop (same idea as Max height).
 function cropFieldMax(cur, r) {
   const st = cur && cur.st, v_ = cur && cur.vals; if (!st || !v_ || !r) return null;
   const X0 = Math.max(0, Math.floor(r.sx / r.rs - st.x0)), X1 = Math.min(st.W, Math.ceil((r.sx + r.sw) / r.rs - st.x0));
@@ -1434,23 +1436,7 @@ function rectsHit(a, b, gap) {
   const g = gap || 0;
   return a.x - g < b.x + b.w && a.x + a.w + g > b.x && a.y - g < b.y + b.h && a.y + a.h + g > b.y;
 }
-function placeClear(w, h, f, avoid, gap) {
-  const pad = f.pad, yMin = ((f.hdr && f.hdr[3]) || 40) + gap;
-  const xs = [f.W - pad - w, pad];
-  for (const x0 of xs) {
-    const x = Math.max(pad, Math.min(x0, f.W - pad - w));
-    let y = f.H - pad - h;
-    for (let n = 0; n < 120 && y >= yMin; n++) {
-      const box = { x, y, w, h };
-      const hit = avoid.find((a) => a && a.w > 0 && a.h > 0 && rectsHit(box, a, gap));
-      if (!hit) return box;
-      const next = hit.y - gap - h;
-      y = (next < y - 0.5) ? next : y - 2;
-    }
-  }
-  return { x: Math.max(pad, f.W - pad - w), y: yMin, w, h };
-}
-function paintPeakReadout(c, f, k, cur, r, avoid) {
+function peakPillMetrics(c, k, cur, r) {
   const pid = cur && cur.pid;
   const gustRe = window.GUST_PIDS || (typeof GUST_PIDS !== "undefined" ? GUST_PIDS : null);
   if (!pid || !gustRe || !gustRe.test(pid)) return null;
@@ -1460,10 +1446,43 @@ function paintPeakReadout(c, f, k, cur, r, avoid) {
   const v = (typeof window.gustInt === "function" ? window.gustInt(mx) : Math.floor(mx + 1e-6));
   const s = (window.__studioPeakLabel != null) ? String(window.__studioPeakLabel) : `Peak gust: ${v} mph`;
   const fs = k === "v" ? 26 : 22, pad = Math.round(fs * 0.32);
+  c.save(); c.font = `800 ${fs}px Montserrat`;
+  const tw = c.measureText(s).width; c.restore();
+  return { s, v, fs, pad, w: tw + 2 * pad, h: fs + 2 * pad };
+}
+// 11-28 t3449u: reserve a readable strip under the key for the peak-gust pill. Only nudges
+// the bar up when the existing gap to the frame bottom (16:9) or the credit stack (9:16) is short.
+function ensurePeakSlot(cbY, barH, pill, k, f, crY) {
+  if (!pill) return cbY;
+  const gap = 8, bot = 8;
+  const need = k === "v" ? (pill.h + 2 * gap) : (pill.h + gap + bot);
+  const creditTop = k === "v" ? (crY - 22 * 0.92) : f.H;
+  const have = creditTop - (cbY + barH);
+  if (have >= need) return cbY;
+  return cbY - Math.ceil(need - have);
+}
+function placeUnderBar(w, h, f, bar, avoid, gap) {
+  const pad = f.pad, g = Math.max(8, gap || 8);
+  const x0 = bar && bar.x != null ? bar.x : pad;
+  const barBot = bar && bar.h ? (bar.y + bar.h) : (f.H - pad - h - g);
+  const yMax = f.H - 8 - h;
+  let y = barBot + g;
+  if (y + h > f.H - 8) y = yMax;
+  if (bar && y < barBot + g) y = barBot + g;
+  const xMax = Math.max(x0, (bar && bar.w ? bar.x + bar.w - w : f.W - pad - w));
+  const hits = (box) => avoid.some((a) => a && a.w > 0 && a.h > 0 && rectsHit(box, a, g));
+  for (let x = x0; x <= xMax + 0.5; x += 4) {
+    const box = { x, y, w, h };
+    if (!hits(box)) return box;
+  }
+  return { x: x0, y, w, h };
+}
+function paintPeakReadout(c, f, k, cur, r, avoid, bar) {
+  const m = peakPillMetrics(c, k, cur, r); if (!m) return null;
+  const { s, v, fs, pad, w, h } = m;
+  const box = placeUnderBar(w, h, f, bar, avoid, 8);
   c.save(); sharpShadow(c, k);
   c.font = `800 ${fs}px Montserrat`;
-  const tw = c.measureText(s).width, w = tw + 2 * pad, h = fs + 2 * pad;
-  const box = placeClear(w, h, f, avoid, 10);
   c.fillStyle = "rgba(20,22,28,0.82)"; c.strokeStyle = "rgba(255,255,255,0.85)"; c.lineWidth = 1.2;
   c.beginPath(); if (c.roundRect) c.roundRect(box.x, box.y, box.w, box.h, 4); else c.rect(box.x, box.y, box.w, box.h); c.fill(); c.stroke();
   c.fillStyle = "#fff"; c.textAlign = "left"; c.textBaseline = "middle";
@@ -1533,14 +1552,15 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   // the credit moves up for 3+ data lines and the bar with it); 16:9: 10 px lower (it was already at the bottom, credits are bottom right)
   const nDl = window.creditLines ? [].concat(...window.creditLines(cur.pid, cur.P, (cur.P.towns || "numbers") !== "none").map(l => (NE_KEEP.has(cur.pid) ? l : l.replace("  Basemap: Natural Earth.", "")).split("  "))).length : 0;
   const crY = f.H - 70 - Math.max(0, nDl - 2) * ((k === "v" ? 15 : 14) + 7);
-  const cbW = k === "v" ? f.W - 2 * f.pad : Math.min(1100, f.W * 0.58), cbS = k === "v" ? 28 : 24, cbY = k === "v" ? Math.round(crY - 22 - 14 - 34 - cbS * 1.35) : f.H - f.bot + 72;
+  const cbW = k === "v" ? f.W - 2 * f.pad : Math.min(1100, f.W * 0.58), cbS = k === "v" ? 28 : 24, barH = k === "v" ? 34 : 26;
+  let cbY = k === "v" ? Math.round(crY - 22 - 14 - 34 - cbS * 1.35) : f.H - f.bot + 72;
+  cbY = ensurePeakSlot(cbY, barH, peakPillMetrics(c, k, cur, r), k, f, crY);
   paintStudioTowns(c0, k, r, headBot + 10, cbY - 16);
-  if (!colorbar(c, P, f.pad, cbY, cbW, k === "v" ? 34 : 26, cbS)) {
+  if (!colorbar(c, P, f.pad, cbY, cbW, barH, cbS)) {
     try { const im = await getKey(cur.pid, cur.V === VIEWS()[S.view] ? S.view : S.view); const s_ = cbW / im.naturalWidth; c.drawImage(im, f.pad, cbY - 30, cbW, im.naturalHeight * s_); } catch (e) { /* no key */ }
   }
   const creditBoxes = [], avoidExtra = [];
-  const barH = k === "v" ? 34 : 26;
-  const barBox = { x: f.pad, y: cbY - 8, w: cbW, h: barH + cbS * 1.15, text: "colorbar" };
+  const barBox = { x: f.pad, y: cbY, w: cbW, h: barH, text: "colorbar" };
   let maxhBox = null;
   if (cur.maxv != null) {   // 11-01 7:43 AM (Benjamin: "when I show this on studio mode, include that somewhere on the canvas"): tallest wave in this
     // frame's crop (max of the drawn map values inside it, nearest whole ft), right-aligned above the color bar's right end
@@ -1589,7 +1609,7 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   if (f.hdr) avoid.push({ x: f.hdr[0], y: f.hdr[1], w: f.hdr[2] - f.hdr[0], h: f.hdr[3] - f.hdr[1], text: "header" });
   if (f.badge) avoid.push({ x: f.badge[0], y: f.badge[1], w: f.badge[2] - f.badge[0], h: f.badge[3] - f.badge[1], text: "badge" });
   if (BR.lower) { const lh = k === "v" ? 150 : 118, ly = f.H - f.bot - lh - (k === "v" ? 40 : 26), lw = k === "v" ? f.W - 2 * f.pad : 860; avoid.push({ x: f.pad, y: ly, w: lw, h: lh, text: "lower-third" }); }
-  const peakBox = paintPeakReadout(c, f, k, cur, r, avoid);
+  const peakBox = paintPeakReadout(c, f, k, cur, r, avoid, barBox);
   publishStudioChrome(k, f, { peak: peakBox, credits: creditBoxes, bar: barBox, maxh: maxhBox, logo: logoTextBox, header: f.hdr || null, badge: f.badge || null });
 
   if (PIN.show && !REC.on) drawPins(k, c, r);

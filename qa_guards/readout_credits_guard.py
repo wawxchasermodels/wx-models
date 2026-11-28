@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Peak-gust (and other data-readout) pills must never overlap Studio or map-page
-credit lines. Credits stay fully inside the frame and at least 11 px. Benjamin
-t3444u 2026-11-28: the ECMWF IFS Pacific Northwest gust Studio 16:9 frame had
-"Peak gust: 62 mph" sitting on the bottom-right license credits.
+credit lines. Credits stay fully inside the frame and at least 11 px. On Studio
+the peak-gust pill sits under the color bar, left-aligned with the bar's left
+edge, still clear of credits / the bar / logos. Benjamin t3444u / t3449u
+2026-11-28: first the 16:9 "Peak gust: 62 mph" sat on the bottom-right license
+credits; then it was tucked under the key at the left end of the bar.
 
 Compared against: studio_alignment_guard (frame position only), town_anchor_guard
 (label vs geography), label_sharpness_guard (text backing / Coast font / wawide
@@ -92,6 +94,13 @@ def check_chrome(tag, ch, need_peak=True, min_credit_fs=11):
         bar = ch.get("bar")
         if bar and overlap(peak, bar):
             rec(f"{tag}: peak {peak} overlaps the color bar {bar}")
+        # 11-28 t3449u: tucked under the key, left-aligned with the bar's left edge.
+        # Overlap checks above are unchanged; these only pin the expected slot.
+        if bar and bar.get("h"):
+            if peak["y"] + 1 < bar["y"] + bar["h"]:
+                rec(f"{tag}: peak is not under the color bar (peak {peak} bar {bar})")
+            if abs(peak["x"] - bar["x"]) > 8:
+                rec(f"{tag}: peak is not left-aligned with the color bar (peak.x={peak['x']} bar.x={bar['x']})")
     elif peak:
         rec(f"{tag}: peak readout shown on a non-gust product ({peak})")
 
