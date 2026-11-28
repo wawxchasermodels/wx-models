@@ -156,30 +156,35 @@ async def studio_case(ctx, run, shotdir):
     # Long readout string still clear of credits on 16:9 and 9:16.
     try:
         long_ch = await page.evaluate("""async () => {
+          if (typeof window.__studioLayoutTest !== 'function') return { err: 'no __studioLayoutTest' };
           window.__studioPeakLabel = 'Peak gust: 188 mph';
-          await render('h'); await render('v');
-          const out = JSON.parse(JSON.stringify(window.__studioChrome || {}));
+          const h = await window.__studioLayoutTest('h');
+          const v = await window.__studioLayoutTest('v');
           window.__studioPeakLabel = null;
-          await render('h'); await render('v');
-          return out;
+          await window.__studioLayoutTest('h');
+          await window.__studioLayoutTest('v');
+          return { h, v };
         }""")
-        check_chrome("studio 16:9 long readout", (long_ch or {}).get("h"), need_peak=True)
-        check_chrome("studio 9:16 long readout", (long_ch or {}).get("v"), need_peak=True)
-        if (long_ch or {}).get("h") and "188" not in str(((long_ch or {}).get("h") or {}).get("peak") or {}):
-            rec(f"studio 16:9 long readout: label was not applied ({(long_ch or {}).get('h')})")
+        if (long_ch or {}).get("err"):
+            rec(f"studio long readout: layout test failed ({long_ch})")
+        else:
+            check_chrome("studio 16:9 long readout", (long_ch or {}).get("h"), need_peak=True)
+            check_chrome("studio 9:16 long readout", (long_ch or {}).get("v"), need_peak=True)
+            if (long_ch or {}).get("h") and "188" not in str(((long_ch or {}).get("h") or {}).get("peak") or {}):
+                rec(f"studio 16:9 long readout: label was not applied ({(long_ch or {}).get('h')})")
     except Exception as e:
         rec(f"studio long readout: threw ({e})")
 
     # Zoomed 16:9 crop: pill stays in the chrome slot (not baked into the map), still clear.
     try:
         zch = await page.evaluate("""async () => {
-          const fr = getFr('h'); const z0 = fr.zoom || 1;
-          fr.zoom = 1.8; setFr('h', fr); await render('h');
-          const out = JSON.parse(JSON.stringify((window.__studioChrome || {}).h || null));
-          fr.zoom = z0; setFr('h', fr); await render('h');
-          return out;
+          if (typeof window.__studioLayoutTest !== 'function') return { err: 'no __studioLayoutTest' };
+          return await window.__studioLayoutTest('h', 0, 0, { zoom: 1.8 });
         }""")
-        check_chrome("studio 16:9 zoom 1.8 gust/pnw", zch, need_peak=True)
+        if (zch or {}).get("err"):
+            rec(f"studio zoom: layout test failed ({zch})")
+        else:
+            check_chrome("studio 16:9 zoom 1.8 gust/pnw", zch, need_peak=True)
     except Exception as e:
         rec(f"studio zoom: threw ({e})")
 

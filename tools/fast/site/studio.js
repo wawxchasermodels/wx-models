@@ -1475,12 +1475,14 @@ function publishStudioChrome(k, f, info) {
   window.__studioChrome = window.__studioChrome || {};
   window.__studioChrome[k] = Object.assign({ k, W: f.W, H: f.H, pad: f.pad }, info);
 }
-window.__studioLayoutTest = async function (k, W, H) {
+window.__studioLayoutTest = async function (k, W, H, cam) {
   const f = F[k]; if (!f || !last) return null;
   const W0 = f.W, H0 = f.H;
-  f.W = W; f.H = H;
-  try { await render(k); return (window.__studioChrome || {})[k] || null; }
-  finally { f.W = W0; f.H = H0; await render(k); }
+  const resize = W > 0 && H > 0;
+  if (resize) { f.W = W; f.H = H; }
+  const fr = cam ? Object.assign({}, getFr(k), cam) : undefined;
+  try { await render(k, fr); return (window.__studioChrome || {})[k] || null; }
+  finally { if (resize) { f.W = W0; f.H = H0; } await render(k); }
 };
 
 async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
