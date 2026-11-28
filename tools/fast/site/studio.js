@@ -1412,6 +1412,77 @@ function paintStudioTowns(c, k, r, top, bot) {
   window.__studioTownStable = Object.assign(window.__studioTownStable || {}, { [k]: { key: srcKey, names: names.map((n) => n.t).slice().sort(), z: zSnap, painted: paintedNames.slice().sort() } });
 }
 
+
+// 11-28 (t3444u): Peak gust used to be baked into the lower-right of the map panel. Studio
+// cover-fits that panel into the frame and then draws the license-required credit lines on
+// the frame, so the pill sat on top of the credits. The pill is now a Studio overlay, placed
+// in a slot that stays clear of credits, the color bar, logos and the header, at every frame
+// size and aspect. The value is the max in the current crop (same idea as Max height).
+function cropFieldMax(cur, r) {
+  const st = cur && cur.st, v_ = cur && cur.vals; if (!st || !v_ || !r) return null;
+  const X0 = Math.max(0, Math.floor(r.sx / r.rs - st.x0)), X1 = Math.min(st.W, Math.ceil((r.sx + r.sw) / r.rs - st.x0));
+  const Y0 = Math.max(0, Math.floor(r.sy / r.rs - st.y0)), Y1 = Math.min(st.H, Math.ceil((r.sy + r.sh) / r.rs - st.y0));
+  let mx = -Infinity;
+  for (let yy = Y0; yy < Y1; yy++) for (let xx = X0, kq = yy * st.W + X0; xx < X1; xx++, kq++) if (v_[kq] > mx) mx = v_[kq];
+  return isFinite(mx) ? mx : null;
+}
+function recTextBox(boxes, c, text, x, y, fs, align) {
+  const w = c.measureText(text).width;
+  boxes.push({ x: align === "right" ? x - w : x, y: y - fs * 0.92, w, h: fs * 1.25, text, fs });
+}
+function rectsHit(a, b, gap) {
+  const g = gap || 0;
+  return a.x - g < b.x + b.w && a.x + a.w + g > b.x && a.y - g < b.y + b.h && a.y + a.h + g > b.y;
+}
+function placeClear(w, h, f, avoid, gap) {
+  const pad = f.pad, yMin = ((f.hdr && f.hdr[3]) || 40) + gap;
+  const xs = [f.W - pad - w, pad];
+  for (const x0 of xs) {
+    const x = Math.max(pad, Math.min(x0, f.W - pad - w));
+    let y = f.H - pad - h;
+    for (let n = 0; n < 120 && y >= yMin; n++) {
+      const box = { x, y, w, h };
+      const hit = avoid.find((a) => a && a.w > 0 && a.h > 0 && rectsHit(box, a, gap));
+      if (!hit) return box;
+      const next = hit.y - gap - h;
+      y = (next < y - 0.5) ? next : y - 2;
+    }
+  }
+  return { x: Math.max(pad, f.W - pad - w), y: yMin, w, h };
+}
+function paintPeakReadout(c, f, k, cur, r, avoid) {
+  const pid = cur && cur.pid;
+  const gustRe = window.GUST_PIDS || (typeof GUST_PIDS !== "undefined" ? GUST_PIDS : null);
+  if (!pid || !gustRe || !gustRe.test(pid)) return null;
+  let mx = cropFieldMax(cur, r);
+  if (!(isFinite(mx))) mx = (typeof S !== "undefined" && S.peak != null) ? S.peak : null;
+  if (!(isFinite(mx))) return null;
+  const v = (typeof window.gustInt === "function" ? window.gustInt(mx) : Math.floor(mx + 1e-6));
+  const s = (window.__studioPeakLabel != null) ? String(window.__studioPeakLabel) : `Peak gust: ${v} mph`;
+  const fs = k === "v" ? 26 : 22, pad = Math.round(fs * 0.32);
+  c.save(); sharpShadow(c, k);
+  c.font = `800 ${fs}px Montserrat`;
+  const tw = c.measureText(s).width, w = tw + 2 * pad, h = fs + 2 * pad;
+  const box = placeClear(w, h, f, avoid, 10);
+  c.fillStyle = "rgba(20,22,28,0.82)"; c.strokeStyle = "rgba(255,255,255,0.85)"; c.lineWidth = 1.2;
+  c.beginPath(); if (c.roundRect) c.roundRect(box.x, box.y, box.w, box.h, 4); else c.rect(box.x, box.y, box.w, box.h); c.fill(); c.stroke();
+  c.fillStyle = "#fff"; c.textAlign = "left"; c.textBaseline = "middle";
+  c.fillText(s, box.x + pad, box.y + box.h / 2 + 0.5);
+  c.restore();
+  return { x: box.x, y: box.y, w: box.w, h: box.h, text: s, v, fs };
+}
+function publishStudioChrome(k, f, info) {
+  window.__studioChrome = window.__studioChrome || {};
+  window.__studioChrome[k] = Object.assign({ k, W: f.W, H: f.H, pad: f.pad }, info);
+}
+window.__studioLayoutTest = async function (k, W, H) {
+  const f = F[k]; if (!f || !last) return null;
+  const W0 = f.W, H0 = f.H;
+  f.W = W; f.H = H;
+  try { await render(k); return (window.__studioChrome || {})[k] || null; }
+  finally { f.W = W0; f.H = H0; await render(k); }
+};
+
 async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   ssFit(F[k], REC.flat ? 1 : PSS);   // every Studio frame is 2x so titles, keys, credits and labels rasterize at export size
   if (MG.on) return renderMg(k, frO);
@@ -1465,6 +1536,10 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   if (!colorbar(c, P, f.pad, cbY, cbW, k === "v" ? 34 : 26, cbS)) {
     try { const im = await getKey(cur.pid, cur.V === VIEWS()[S.view] ? S.view : S.view); const s_ = cbW / im.naturalWidth; c.drawImage(im, f.pad, cbY - 30, cbW, im.naturalHeight * s_); } catch (e) { /* no key */ }
   }
+  const creditBoxes = [], avoidExtra = [];
+  const barH = k === "v" ? 34 : 26;
+  const barBox = { x: f.pad, y: cbY - 8, w: cbW, h: barH + cbS * 1.15, text: "colorbar" };
+  let maxhBox = null;
   if (cur.maxv != null) {   // 11-01 7:43 AM (Benjamin: "when I show this on studio mode, include that somewhere on the canvas"): tallest wave in this
     // frame's crop (max of the drawn map values inside it, nearest whole ft), right-aligned above the color bar's right end
     const st = cur.st, v_ = cur.vals, X0 = Math.max(0, Math.floor(r.sx / r.rs - st.x0)), X1 = Math.min(st.W, Math.ceil((r.sx + r.sw) / r.rs - st.x0)),
@@ -1472,15 +1547,20 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
     let mx = -Infinity; for (let yy = Y0; yy < Y1; yy++) for (let xx = X0, kq = yy * st.W + X0; xx < X1; xx++, kq++) if (v_[kq] > mx) mx = v_[kq];
     if (!(mx >= 0)) mx = cur.maxv;
     c.font = `800 ${Math.round(cbS * 1.15)}px Montserrat`; c.fillStyle = "#fff"; c.textAlign = "right";
-    c.fillText(`Max height: ${Math.round(mx)} ft`, f.pad + cbW, cbY - cbS * 0.55); c.textAlign = "left";
+    const maxh = `Max height: ${Math.round(mx)} ft`, maxhFs = Math.round(cbS * 1.15), maxhX = f.pad + cbW, maxhY = cbY - cbS * 0.55;
+    c.fillText(maxh, maxhX, maxhY); c.textAlign = "left";
+    recTextBox(avoidExtra, c, maxh, maxhX, maxhY, maxhFs, "right");
+    maxhBox = avoidExtra[avoidExtra.length - 1];
   }
   c.font = `600 ${k === "v" ? 22 : 19}px Montserrat`; c.fillStyle = "rgba(236,239,244,0.95)";
   const credit = `${(R_.runline || "").split(" run ")[0]}  \u00b7  ${cur.V.label}`, logo = SQ.get("logo") || "";
   // 9:16: credit under the bar, logo right; 16:9: bar fills the left 58 %, so credit (and logo above it) sit bottom-right
   const cB = cnr && (BR.cpos === "br" || BR.cpos === "bl") ? cnr : null;   // the credit steps aside for a logo on its row
-  if (k === "h") { let fs_ = 19; const room = f.W - 2 * f.pad - cbW - 40 - (cB && BR.cpos === "br" ? cB.s + 20 : 0);   // 11-03: long run lines (NOAA OISST) shrink to clear the color bar
-    while (fs_ > 14 && c.measureText(credit).width > room) { fs_ -= 1; c.font = `600 ${fs_}px Montserrat`; } }
-  if (k === "v") c.fillText(credit, f.pad + (cB && BR.cpos === "bl" ? cB.s + 18 : 0), crY); else { c.textAlign = "right"; c.fillText(credit, f.W - f.pad - (cB && BR.cpos === "br" ? cB.s + 20 : 0), f.H - 24); c.textAlign = "left"; }
+  let fsMod = k === "v" ? 22 : 19;
+  if (k === "h") { const room = f.W - 2 * f.pad - cbW - 40 - (cB && BR.cpos === "br" ? cB.s + 20 : 0);   // 11-03: long run lines (NOAA OISST) shrink to clear the color bar
+    while (fsMod > 14 && c.measureText(credit).width > room) { fsMod -= 1; c.font = `600 ${fsMod}px Montserrat`; } }
+  if (k === "v") { const cx = f.pad + (cB && BR.cpos === "bl" ? cB.s + 18 : 0); c.fillText(credit, cx, crY); recTextBox(creditBoxes, c, credit, cx, crY, fsMod, "left"); }
+  else { const cx = f.W - f.pad - (cB && BR.cpos === "br" ? cB.s + 20 : 0); c.textAlign = "right"; c.fillText(credit, cx, f.H - 24); recTextBox(creditBoxes, c, credit, cx, f.H - 24, fsMod, "right"); c.textAlign = "left"; }
   // 11-01-26 legal audit (Benjamin t2020u): data credit on every export (ECMWF: (c) year, www.ecmwf.int, CC BY 4.0, Modified; GeoNames when towns
   // show; PRISM normals on precip anomaly maps). 9:16: small lines under the credit; 16:9: right-aligned above it (logo text moves up for it)
   // 11-02 (t2112u, legibility): the locked credit sentences unchanged, but each "  "-joined sentence gets its own line (it used to shrink to
@@ -1490,10 +1570,11 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   const dMax = k === "v" ? f.W - 2 * f.pad : f.W - 2 * f.pad - cbW - 40;
   while (dfs > 11 && Math.max(0, ...dl.map(l => c.measureText(l).width)) > dMax) { dfs -= 1; c.font = `600 ${dfs}px Montserrat`; }
   const dlh = dfs + 7;
-  if (k === "v") dl.forEach((l, i) => c.fillText(l, f.pad, f.H - 70 + dlh * (i + 1) - Math.max(0, dl.length - 2) * dlh));
-  else { c.textAlign = "right"; dl.forEach((l, i) => c.fillText(l, f.W - f.pad, f.H - 24 - 30 - (dl.length - 1 - i) * dlh)); c.textAlign = "left"; }
+  if (k === "v") dl.forEach((l, i) => { const y = f.H - 70 + dlh * (i + 1) - Math.max(0, dl.length - 2) * dlh; c.fillText(l, f.pad, y); recTextBox(creditBoxes, c, l, f.pad, y, dfs, "left"); });
+  else { c.textAlign = "right"; dl.forEach((l, i) => { const y = f.H - 24 - 30 - (dl.length - 1 - i) * dlh; c.fillText(l, f.W - f.pad, y); recTextBox(creditBoxes, c, l, f.W - f.pad, y, dfs, "right"); }); c.textAlign = "left"; }
   const dUp = k === "v" ? 0 : dl.length * dlh + 4;
-  if (logo) { c.font = `800 ${k === "v" ? 34 : 28}px Montserrat`; c.fillStyle = "#fff"; c.textAlign = "right"; c.fillText(logo, f.W - f.pad, f.H - (k === "v" ? 70 : 60) - dUp); c.textAlign = "left"; }
+  let logoTextBox = null;
+  if (logo) { const lfs = k === "v" ? 34 : 28, ly = f.H - (k === "v" ? 70 : 60) - dUp, lx = f.W - f.pad; c.font = `800 ${lfs}px Montserrat`; c.fillStyle = "#fff"; c.textAlign = "right"; c.fillText(logo, lx, ly); recTextBox(avoidExtra, c, logo, lx, ly, lfs, "right"); logoTextBox = avoidExtra[avoidExtra.length - 1]; c.textAlign = "left"; }
   c.restore();
   c.save(); sharpShadow(c, k);
   if (P.lows) { lowKey(c, f, k, cbY, cbS); strongestMember(c, f, k, cur, r, headBot, cbY); }
@@ -1501,6 +1582,14 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   c = c0; ovPut(c, f, k);
   if (cnr) cornerLogo(c, cnr);
   if (BR.lower) lowerThird(k, c);
+  const avoid = creditBoxes.concat(avoidExtra, [barBox]);
+  if (cnr) avoid.push({ x: cnr.x, y: cnr.y, w: cnr.s, h: cnr.s, text: "corner-logo" });
+  if (f.hdr) avoid.push({ x: f.hdr[0], y: f.hdr[1], w: f.hdr[2] - f.hdr[0], h: f.hdr[3] - f.hdr[1], text: "header" });
+  if (f.badge) avoid.push({ x: f.badge[0], y: f.badge[1], w: f.badge[2] - f.badge[0], h: f.badge[3] - f.badge[1], text: "badge" });
+  if (BR.lower) { const lh = k === "v" ? 150 : 118, ly = f.H - f.bot - lh - (k === "v" ? 40 : 26), lw = k === "v" ? f.W - 2 * f.pad : 860; avoid.push({ x: f.pad, y: ly, w: lw, h: lh, text: "lower-third" }); }
+  const peakBox = paintPeakReadout(c, f, k, cur, r, avoid);
+  publishStudioChrome(k, f, { peak: peakBox, credits: creditBoxes, bar: barBox, maxh: maxhBox, logo: logoTextBox, header: f.hdr || null, badge: f.badge || null });
+
   if (PIN.show && !REC.on) drawPins(k, c, r);
   window.__studio = (window.__studio || 0) + 1;
 }

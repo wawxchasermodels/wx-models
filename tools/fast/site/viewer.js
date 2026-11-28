@@ -1782,7 +1782,7 @@ async function render(lite) {
   // t2772u: Studio frames label the strongest member themselves (studio.js strongestMember, per crop); drawing it here too gave two overlapping labels
   // 5. key + header text (canvas text at the display backing scale; raster key only if the product has no level metadata)
   if (!V.studioOnly) { if (!(keyLive && drawViewerKey(ctx, P, keyBox))) { if (L2.key) ctx.drawImage(L2.key, 0, 0, LW, LH); } }
-  if (!V.studioOnly) drawCredit(ctx, st, pid, P, LW, LH, haveTowns && tmode !== "none");   // 11-01-26 legal audit: credit line redrawn over the key's baked one
+  if (!V.studioOnly) drawCredit(ctx, st, pid, P, LW, LH, haveTowns && tmode !== "none"); else window.__viewerCredits = [];   // 11-01-26 legal audit: credit line redrawn over the key's baked one
   const [r0, r1, c0, c1] = V.cut;                                            // same rows/cols temp_maps.cut() keeps
   if (!D.pct) D.pct = {};
   if (!D.pct[vid]) { const a = new Float32Array(Math.ceil((r1 - r0) / 2) * Math.ceil((c1 - c0) / 2)); let n = 0;   // every 2nd cell
@@ -1794,7 +1794,11 @@ async function render(lite) {
   if (BW) extra += "  \u00b7  barbs in kt";
   const coastNow = coastShown(V);
   if (!coastNow) header(ctx, V, prodTitle(pid, P.title), prodValid(pid, P.title, step.valid_line), `${S.runs[run].runline}  \u00b7  ${V.label}  \u00b7  ${extra}`, step.badge);
-  S.peak = GUST_PIDS.test(pid) ? drawPeak(ctx, st, vals) : null;
+  if (GUST_PIDS.test(pid)) {
+    // 11-28 t3444u: Studio paints the peak pill on the frame, clear of the credits; skip the baked-in map-panel pill.
+    if (Q.get("studio")) { S.peak = peakValue(vals); window.__viewerPeak = null; }
+    else S.peak = drawPeak(ctx, st, vals);
+  } else { S.peak = null; window.__viewerPeak = null; }
   // 11-01 7:43 AM (Benjamin: "Add a 'max height:80ft' just underneath the bottom right of the graphic"): max wave maps show the tallest
   // value in this frame and view (true grid max over the view's rows/cols, nearest whole ft), right-aligned under the map's bottom-right corner
   let maxv = null;
@@ -1814,6 +1818,7 @@ async function render(lite) {
     }
   }
   const t3 = performance.now();
+  window.__viewerChrome = { peak: window.__viewerPeak || null, credits: window.__viewerCredits || [], LW, LH, pid, view: vid };
   S.cur = { st, D, vals, P, pid, V, run, f, maxv, memberLows: (P.lows && S.lowPanel && S.lowPanel.members) || [] };
   S.last = { data_ms: t1 - t0, fill_ms: t2 - t1, overlay_ms: t3 - t2, total_ms: t3 - t0 };
   $("stat").textContent = `F+${f}  data ${S.last.data_ms.toFixed(0)} ms · fill ${S.last.fill_ms.toFixed(0)} ms · lines/labels ${S.last.overlay_ms.toFixed(0)} ms`;
@@ -1863,7 +1868,13 @@ function drawCredit(ctx, st, pid, P, LW, LH, towns) {
   if (L.length * lh > avail) { fs = Math.max(pt(6), avail / L.length / 1.25); ctx.font = `500 ${fs}px Montserrat`; }
   ctx.fillStyle = S.man.style.MUTED; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
   const y0 = LH - LH * 0.012 - fs * 0.22;
-  L.forEach((l, i) => ctx.fillText(l, LW * 0.024, y0 - (L.length - 1 - i) * fs * 1.25));
+  window.__viewerCredits = [];
+  L.forEach((l, i) => {
+    const y = y0 - (L.length - 1 - i) * fs * 1.25;
+    ctx.fillText(l, LW * 0.024, y);
+    const tw = ctx.measureText(l).width;
+    window.__viewerCredits.push({ x: LW * 0.024, y: y - fs * 0.92, w: tw, h: fs * 1.25, text: l, fs });
+  });
   ctx.restore();
 }
 const cv_ = () => $("map");
@@ -2382,17 +2393,22 @@ async function share() {
 // highest value of the plotted field over the visible map (every drawn pixel, so it follows the view's crop), rounded to mph,
 // in a dark box in the map's lower-right corner, clear of the title, key, F badge and Save/Share (those sit above the map).
 const GUST_PIDS = /^(gust(6|10|12|24|max)|egust90)$/;
-function drawPeak(ctx, st, vals) {
+function peakValue(vals) {
   let hi = -Infinity; for (let k = 0; k < vals.length; k++) { const v = vals[k]; if (v > hi) hi = v; }
-  if (!isFinite(hi)) return null;
-  const v = gustInt(hi), s = `Peak gust: ${v} mph`, pad = pt(5), fs = pt(16);
+  return isFinite(hi) ? gustInt(hi) : null;
+}
+function drawPeak(ctx, st, vals) {
+  const v = peakValue(vals); if (v == null) { window.__viewerPeak = null; return null; }
+  const s = `Peak gust: ${v} mph`, pad = pt(5), fs = pt(16);
   ctx.font = `800 ${fs}px Montserrat`; const w = ctx.measureText(s).width + 2 * pad, h = fs + 2 * pad;
   const x = st.x0 + st.W - w - pt(5), y = st.y0 + st.H - h - pt(5);
   ctx.fillStyle = "rgba(20,22,28,0.82)"; ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = pt(0.8);
   ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, pt(4)); else ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
   ctx.fillStyle = "#ffffff"; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(s, x + pad, y + h / 2 + pt(0.5));
+  window.__viewerPeak = { x, y, w, h, text: s, v, fs };
   return v;
 }
+window.GUST_PIDS = GUST_PIDS; window.gustInt = gustInt; window.peakValue = peakValue;
 function haloText(ctx, s, x, y, font, color, halo, align, base) {
   ctx.font = font; ctx.textAlign = align; ctx.textBaseline = base; ctx.lineJoin = "round";
   ctx.strokeStyle = "#ffffff"; ctx.lineWidth = halo; ctx.strokeText(s, x, y); ctx.fillStyle = color; ctx.fillText(s, x, y);
