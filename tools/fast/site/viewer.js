@@ -3058,9 +3058,14 @@ function paintLowPanel(ctx, st, V, g) {   // ens_maps.low_panel, drawn inside th
 const MG = { open: null, town: Q.get("town") || "Seattle", run: null, cache: new Map() };
 const PTZ = "America/Los_Angeles";
 const fmtPT = (iso, o) => new Intl.DateTimeFormat("en-US", Object.assign({ timeZone: PTZ }, o)).format(new Date(iso));
-function mgRuns() {   // newest run of each model that carries town points
+function mgRuns() {   // newest run of each model that carries town points; EPS lists every available cycle (newest first, incl. 06Z/18Z)
   const order = ["hrrr", "rrfs", "rrfsna", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens"], out = [];
-  for (const m of order) for (const c of [...(S.man.runs[m] || [])].reverse()) { const r = `${m}/${c}`; if (S.runs[r] && !S.runs[r].points) continue; out.push(r); break; }
+  for (const m of order) {
+    const cycles = m === "eps"
+      ? [...new Set([...(S.man.runs[m] || []), ...((S.man.mgruns || {})[m] || [])])].sort().reverse()
+      : [...(S.man.runs[m] || [])].reverse();
+    for (const c of cycles) { const r = `${m}/${c}`; if (S.runs[r] && !S.runs[r].points) continue; out.push(r); if (m !== "eps") break; }
+  }
   return out;
 }
 async function mgSeries(r) {   // {points, steps:[{f, valid}], v: {field: [[town values] per step]}}

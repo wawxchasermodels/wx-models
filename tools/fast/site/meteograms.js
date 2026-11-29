@@ -16,7 +16,7 @@ const ptHour = (ms) => +fmt({ hour: "numeric", hourCycle: "h23" }).format(ms) % 
 const ptDate = (ms) => fmt({ year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
 const dayLab = (ms) => fmt({ weekday: "short", month: "numeric", day: "numeric" }).format(ms).replace(",", "");     // Sat 10/24
 const hourLab = (ms) => fmt({ hour: "numeric" }).format(ms);                                                        // 5 PM
-const S = { man: null, sec: "", town: "", prod: "", tok: 0 };
+const S = { man: null, sec: "", town: "", prod: "", run: "", pinRun: false, tok: 0 };
 
 /* ---------------- products (old site order and ids, so old links map 1:1) ---------------- */
 const NA_XSEC = "Needs model levels at each town (vertical profiles). The fast data stores surface and single-level fields only, so this chart is not drawn yet.";
@@ -477,6 +477,8 @@ const ampm = (t) => hourLab(t);   // "5 PM"
 const runLine = (sec, c, every) => { const t = runTime(c); return `${sec.rl}, ${c.slice(8)}Z run ${fmt({ month: "numeric", day: "numeric", year: "2-digit" }).format(t).replace(/\//g, "-")} (${ampm(t)} PT)` + (every ? `, every ${every} h` : ""); };
 // old caption: "EPS 00Z run 10-23 (5 PM PT)"
 const capRun = (sec, c) => { const t = runTime(c); return `${sec.tag} ${c.slice(8)}Z run ${fmt({ month: "numeric", day: "numeric" }).format(t).replace("/", "-")} (${ampm(t)} PT)`; };   // 11-02: PT date (00Z 11-2 = 4 PM PT 11-1)
+const menuRun = (m, c) => { const t = runTime(c), md = fmt({ month: "numeric", day: "numeric" }).format(t).replace("/", "-"), short = m === "eps" && ["06", "18"].includes(c.slice(8, 10));
+  return `${c.slice(8)}Z ${md} (${ampm(t)} PT)` + (m === "eps" ? (short ? "  \u00b7  to 144 h" : "  \u00b7  to 360 h") : ""); };
 const mrLabel = (c) => `${c.slice(8)}Z ${+c.slice(4, 6)}/${+c.slice(6, 8)}`;
 const SHADES = ["#b5b7bb", "#8c8f95", "#6c6f75"];
 const floor0 = (top) => (lo, hi) => [0, Math.max(hi, top == null ? 0.25 : top)];
@@ -624,9 +626,9 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
 
 async function build(sec, prod, town) {
   const m = sec.id, runs = runsOf(m);
-  // 10-31: EPS 06/18Z runs stop at 144 h; these charts are 240-360 h (old-site EPS layout), so the newest 00/12Z run comes first
-  // here (the 06/18Z runs still count in the multi-run charts and in the map page's meteogram / Pass table)
-  const short = (cc) => m === "eps" && ["06", "18"].includes(cc.slice(8, 10)), pick = [...runs.filter((cc) => !short(cc)), ...runs.filter(short)];
+  // 11-29 (t3454u): default to the newest EPS run of any hour, including 06Z/18Z (those stop at 144 h).
+  // A pinned Run menu choice is tried first; older 00Z/12Z longer-range runs stay selectable there.
+  const pick = (S.pinRun && S.run && runs.includes(S.run)) ? [S.run, ...runs.filter((cc) => cc !== S.run)] : runs;
   let D = null, c = null; for (const cc of pick) { try { D = await ptsSeries(m, cc); } catch (e) { D = null; } if (D) { c = cc; break; } }
   if (!D) return { empty: ["Not generated yet", `${sec.label} town data starts with the first run encoded after 10-30 12:53 PM PT. Check back after the next ${sec.label} run.`], sug: "none" };
   const name = town.label, pn = town.pt.n, k = prod.kind, ensM = ENS(m);
@@ -778,8 +780,8 @@ async function townsFor(sec) {
   for (const c of runsOf(sec.id)) { try { const R = await loadRun(sec.id, c); if (R.points) return R.points; } catch (e) { /* next */ } }
   return [];
 }
-function readHash() { const q = new URLSearchParams(location.hash.slice(1)); S.sec = q.get("s") || ""; S.town = q.get("w") || ""; S.prod = q.get("p") || ""; }
-function writeHash() { const q = new URLSearchParams({ s: S.sec, w: S.town, p: S.prod }); history.replaceState(null, "", "#" + q.toString()); }
+function readHash() { const q = new URLSearchParams(location.hash.slice(1)); S.sec = q.get("s") || ""; S.town = q.get("w") || ""; S.prod = q.get("p") || ""; S.run = q.get("r") || ""; S.pinRun = !!S.run; }
+function writeHash() { const q = new URLSearchParams({ s: S.sec, w: S.town, p: S.prod }); if (S.pinRun && S.run) q.set("r", S.run); history.replaceState(null, "", "#" + q.toString()); }
 function btn(label, onClick, attrs = {}) { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = onClick; for (const [k, v] of Object.entries(attrs)) if (v != null) b.setAttribute(k, v); return b; }
 function emptyState(el, title, body, sug = []) {
   el.replaceChildren(); const h = document.createElement("p"); h.className = "empty-title"; h.textContent = title; const p = document.createElement("p"); p.className = "empty-body"; p.textContent = body; el.append(h, p);
@@ -807,6 +809,16 @@ async function render_(tok, sec) {
   for (const t of towns) { if (!t.old && !og) { og = document.createElement("optgroup"); og.label = "More places (fast site)"; town.appendChild(og); } (og || town).appendChild(new Option(t.label, t.id)); }
   if (!towns.length) town.appendChild(new Option("(no towns yet)", S.town));
   town.value = S.town; town.onchange = () => { S.town = town.value; render(); };
+  const runs = runsOf(sec.id), runSel = $("mrun");
+  if (runSel) {
+    runSel.replaceChildren();
+    if (!runs.length) runSel.appendChild(new Option("(no runs yet)", ""));
+    else for (const cc of runs) runSel.appendChild(new Option(menuRun(sec.id, cc), cc));
+    if (!(S.pinRun && S.run && runs.includes(S.run))) { S.pinRun = false; S.run = ""; }
+    runSel.value = (S.run && runs.includes(S.run)) ? S.run : (runs[0] || "");
+    runSel.onchange = () => { S.run = runSel.value; S.pinRun = !!S.run; render(); };
+    runSel.disabled = runs.length < 2;
+  }
   if (!sec.products.some((p) => p.id === S.prod)) S.prod = sec.products[0].id;
   const sel = $("mproduct"); sel.replaceChildren();
   for (const p of sec.products) sel.add(new Option(p.label + (p.kind ? "" : " (not on the fast site yet)"), p.id));
@@ -828,6 +840,7 @@ async function render_(tok, sec) {
   empty.hidden = true; img.alt = `${sec.label} ${prod.label}, ${T.label}`;
   await new Promise((r) => { img.onload = r; img.onerror = r; img.src = u; }); img.hidden = false;
   $("mcap-right").textContent = capRun(sec, spec.run);
+  if (runSel && spec.run) runSel.value = spec.run;
   const name = `${T.label.replace(/[^A-Za-z0-9.+-]+/g, "-").replace(/^-|-$/g, "")}_${sec.tag.replace(/[^A-Za-z0-9.+-]+/g, "-")}_${S.prod}_${spec.run}Z.png`;
   dl.href = u; dl.download = name; dl.removeAttribute("aria-disabled"); DL = { blob, name };
 }
@@ -842,7 +855,7 @@ document.addEventListener("click", (e) => {
 function sameKind(pid, s) { const cur = SECTIONS.flatMap((x) => x.products).find((p) => p.id === pid); const m = cur && s.products.find((p) => p.kind && p.kind === cur.kind); return (m || s.products.find((p) => p.kind) || s.products[0]).id; }
 function altProducts(sec) { return sec.products.filter((p) => p.kind && p.id !== S.prod).slice(0, 6).map((p) => [p.label, () => { S.prod = p.id; render(); }]); }
 function memTowns(towns) { return towns.filter((t) => ["seattle", "spokane", "yakima", "bellingham", "snoqualmie", "stevens"].includes(t.id) && t.id !== S.town).map((t) => [t.label, () => { S.town = t.id; render(); }]); }
-addEventListener("hashchange", () => { const a = [S.sec, S.town, S.prod].join("|"); readHash(); if ([S.sec, S.town, S.prod].join("|") !== a) { if (!secObj()) S.sec = "eps"; render(); } });
+addEventListener("hashchange", () => { const a = [S.sec, S.town, S.prod, S.pinRun ? S.run : ""].join("|"); readHash(); if ([S.sec, S.town, S.prod, S.pinRun ? S.run : ""].join("|") !== a) { if (!secObj()) S.sec = "eps"; render(); } });
 (async function init() {
   readHash(); if (!secObj()) S.sec = "eps";
   try { await Promise.race([Promise.all(["800 16px Montserrat", "700 12px Montserrat", "600 12px Montserrat", "500 11px Montserrat"].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 2500))]); } catch (e) { /* system font */ }
