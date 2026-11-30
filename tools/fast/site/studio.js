@@ -572,9 +572,10 @@ function lowKey(c, f, k, cbY, cbS) {
   const fs = k === "v" ? 25 : 21, rh = Math.round(fs * 1.45), rr = k === "v" ? 9 : 8, n = DOT_COLS.length;
   c.save(); c.font = `700 ${fs}px Montserrat`; const head = ["Member low", "pressure (mb)"];
   const lw = Math.max(...DOT_LABELS.map(t => c.measureText(t).width)), hw = Math.max(...head.map(t => c.measureText(t).width));
-  const w = Math.max(hw, rr * 2 + 12 + lw); let x0 = f.W - f.pad - w; const hH = fs * 2.5 + 8, tot = hH + n * rh;
+  let w = Math.max(hw, rr * 2 + 12 + lw); let x0 = f.W - f.pad - w; const hH = fs * 2.5 + 8, tot = hH + n * rh;
   // t2115u: flush against the right edge of the frame, 50 % translucent card, text with the frame's shadow (sharp core here + soft fade in ovPut)
-  const pd = k === "v" ? 18 : 15; x0 = f.W - w - pd; const y0 = k === "v" ? cbY - cbS * 1.6 - 22 - tot - pd : f.H - 150 - tot - 2 * pd;   // 9:16: just above the bar's label   // 16:9: lower right, above the credit lines
+  const pd0 = k === "v" ? 18 : 15; x0 = f.W - w - pd0; let y0 = k === "v" ? cbY - cbS * 1.6 - 22 - tot - pd0 : f.H - 150 - tot - 2 * pd0, pd = pd0;   // 9:16: just above the bar's label   // 16:9: lower right, above the credit lines
+  if (f.lowChrome) { w = f.lowChrome.w; x0 = f.lowChrome.x0; y0 = f.lowChrome.keyY0; pd = f.lowChrome.pd; }
   // compact dark card (reads on the white map and over the map's own member list), keeps the frame's shadow style
   noShadow(c); c.fillStyle = "rgba(15,17,21,0.5)"; c.beginPath(); c.roundRect ? c.roundRect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.4, [14, 0, 0, 14]) : c.rect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.4); c.fill(); sharpShadow(c, k);
   c.fillStyle = "#e9ecf1"; c.textAlign = "left"; c.textBaseline = "alphabetic"; head.forEach((t, i) => c.fillText(t, x0, y0 + fs + i * fs * 1.2));
@@ -585,15 +586,100 @@ function lowKey(c, f, k, cbY, cbS) {
   f.lowKeyBox = [x0 - pd, y0 - pd, x0 + w + pd, y0 + tot + pd];
   c.restore();
 }
-// ---- Observations in Studio (11-03, t2192u): same header / badge / credit style as the maps; the obs module's own map is the picture
-// Select the deepest member centre inside THIS frame's crop, not the source view or the ensemble mean.
-function strongestMember(c, f, k, cur, r, headBot, cbY) {
+// t3458u: Top 10 strongest member lows for the current Studio crop (EPS / AIFS ENS / any elows view).
+// Same right-edge card as the member-dot key, stacked just above it. One row per member (deepest low
+// in this frame), lowest central pressure first. Uses the real member number when ens "mnum" is present.
+function lowsInFrame(cur, f, r) {
   const scale = f.W / r.sw, points = [];
   for (const o of cur.memberLows || []) {
     if (![o.x, o.y, o.mb].every(Number.isFinite)) continue;
     const x = (o.x * r.rs - r.sx) * scale, y = (o.y * r.rs - r.sy) * scale;
-    if (x >= 0 && y >= 0 && x <= f.W && y <= f.H) points.push({ ...o, x, y });
+    if (x >= 0 && y >= 0 && x <= f.W && y <= f.H) points.push(Object.assign({}, o, { x, y }));
   }
+  return points;
+}
+function top10FromPoints(points) {
+  const M = new Map();
+  for (const o of points) { const q = M.get(o.mem); if (!q || o.mb < q.mb) M.set(o.mem, o); }
+  return [...M.values()].sort((a, b) => a.mb - b.mb).slice(0, 10);
+}
+function layoutLowChrome(c, f, k, cbY, cbS, cur, r, headBot) {
+  if (typeof DOT_COLS === "undefined") { f.lowKeyBox = f.topLowsBox = f.lowChrome = null; return null; }
+  const pd = k === "v" ? 18 : 15, fsK = k === "v" ? 25 : 21, rhK = Math.round(fsK * 1.45), rr = k === "v" ? 9 : 8;
+  c.save(); c.font = `700 ${fsK}px Montserrat`;
+  const keyHead = ["Member low", "pressure (mb)"];
+  const keyW = Math.max(...keyHead.map((t) => c.measureText(t).width), rr * 2 + 12 + Math.max(...DOT_LABELS.map((t) => c.measureText(t).width)));
+  const keyHH = fsK * 2.5 + 8, keyTot = keyHH + DOT_COLS.length * rhK;
+  const rows = top10FromPoints(lowsInFrame(cur, f, r));
+  const fs = fsK;
+  c.font = `800 ${fs}px Montserrat`;
+  let listW = c.measureText("Top 10 strongest lows").width;
+  c.font = `700 ${fs}px Montserrat`;
+  for (const o of rows) {
+    const lab = o.num != null ? `${Math.round(o.mb)} mb  Mem ${o.num}` : `${Math.round(o.mb)} mb`;
+    listW = Math.max(listW, rr * 2 + 14 + c.measureText(lab).width);
+  }
+  if (!rows.length) { c.font = `600 ${fs}px Montserrat`; listW = Math.max(listW, c.measureText("none in view").width); }
+  c.restore();
+  const listHH = fs * 1.45 + 6;
+  let rh = Math.round(fs * 1.32), listTot = listHH + Math.max(rows.length, 1) * rh;
+  const w = Math.max(keyW, listW), x0 = f.W - w - pd;
+  const keyY0 = k === "v" ? cbY - cbS * 1.6 - 22 - keyTot - pd : f.H - 150 - keyTot - 2 * pd;
+  const gap = k === "v" ? 12 : 10, listY1 = keyY0 - gap;
+  let yMin = k === "v" ? 120 : 8;
+  if (f.badge) yMin = Math.max(yMin, f.badge[3] + 8);
+  if (f.hdr && x0 < f.hdr[2] + 12) yMin = Math.max(yMin, f.hdr[3] + 8);
+  let listY0 = listY1 - listTot;
+  if (listY0 < yMin && listY1 > yMin + listHH + fs) {
+    rh = Math.max(Math.floor((listY1 - yMin - listHH) / Math.max(rows.length, 1)), Math.round(fs * 1.05));
+    listTot = listHH + Math.max(rows.length, 1) * rh;
+    listY0 = listY1 - listTot;
+  }
+  if (listY0 < yMin) {
+    listY0 = yMin;
+    const avail = listY1 - listY0 - listHH;
+    if (avail > 0 && rows.length) rh = Math.max(Math.floor(avail / rows.length), Math.round(fs * 0.95));
+  }
+  f.lowChrome = { w, x0, pd, fs, rr, rh, listHH, keyY0, listY0, listY1, keyTot, rows, run: cur.run, frame: cur.f };
+  f.lowKeyBox = [x0 - pd, keyY0 - pd, x0 + w + pd, keyY0 + keyTot + pd];
+  f.topLowsBox = [x0 - pd, listY0 - pd * 0.6, x0 + w + pd, listY1 + pd * 0.4];
+  window.__studioTopLows = window.__studioTopLows || {};
+  window.__studioTopLows[k] = { rows: rows.map((o) => ({ mem: o.mem, num: o.num, mb: o.mb, x: o.x, y: o.y })), box: f.topLowsBox, run: cur.run, frame: cur.f };
+  return f.lowChrome;
+}
+function topLowsPanel(c, f, k) {
+  const L = f.lowChrome; if (!L) return;
+  const { w, x0, pd, fs, rr, rh, listHH, listY0, rows } = L, y0 = listY0, tot = L.listY1 - listY0;
+  c.save();
+  noShadow(c); c.fillStyle = "rgba(15,17,21,0.5)"; c.beginPath();
+  c.roundRect ? c.roundRect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.2, [14, 0, 0, 14]) : c.rect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.2); c.fill();
+  sharpShadow(c, k);
+  c.fillStyle = "#e9ecf1"; c.textAlign = "left"; c.textBaseline = "alphabetic";
+  c.font = `800 ${fs}px Montserrat`; c.fillText("Top 10 strongest lows", x0, y0 + fs);
+  c.textBaseline = "middle";
+  if (!rows.length) {
+    c.font = `600 ${fs}px Montserrat`; c.fillStyle = "#c9ced8";
+    c.fillText("none in view", x0, y0 + listHH + rh / 2);
+  } else {
+    for (let i = 0; i < rows.length; i++) {
+      const o = rows[i], yy = y0 + listHH + i * rh + rh / 2, cx = x0 + rr + 1;
+      c.beginPath(); c.arc(cx, yy, rr, 0, 2 * Math.PI); c.fillStyle = dotCol(o.mb); c.fill();
+      c.lineWidth = 2; c.strokeStyle = "#ffffff"; c.stroke();
+      c.font = `700 ${fs}px Montserrat`; c.fillStyle = "#fff";
+      const p = `${Math.round(o.mb)} mb`; c.fillText(p, cx + rr + 11, yy + 1);
+      if (o.num != null) {
+        const pw = c.measureText(p).width;
+        c.font = `600 ${Math.round(fs * 0.92)}px Montserrat`; c.fillStyle = "#d6dee8";
+        c.fillText(`Mem ${o.num}`, cx + rr + 11 + pw + 12, yy + 1);
+      }
+    }
+  }
+  c.restore();
+}
+// ---- Observations in Studio (11-03, t2192u): same header / badge / credit style as the maps; the obs module's own map is the picture
+// Select the deepest member centre inside THIS frame's crop, not the source view or the ensemble mean.
+function strongestMember(c, f, k, cur, r, headBot, cbY) {
+  const scale = f.W / r.sw, points = lowsInFrame(cur, f, r);
   const T = points.reduce((a, b) => !a || b.mb < a.mb ? b : a, null);
   window.__studioStrongest = window.__studioStrongest || {};
   window.__studioStrongest[k] = T ? { ...T, run: cur.run, frame: cur.f } : null;
@@ -604,7 +690,13 @@ function strongestMember(c, f, k, cur, r, headBot, cbY) {
   const fs = k === "v" ? 17 : 15, text = `${Math.round(T.mb)} mb${T.num != null ? ` · Mem ${T.num}` : ""}`;   // t2767u: no prefix, no bar
   c.font = `800 ${fs}px Montserrat`;
   const w = c.measureText(text).width, pad = 8, h = fs + 2 * pad;
-  const blocks = [f.hdr, f.badge, f.lowKeyBox, [0, cbY - 45, f.W, f.H]].concat(window.__studioTownBoxes || []).filter(Boolean);
+  const meanBoxes = [];
+  for (const m of ((typeof S !== "undefined" && S.lowPanel && S.lowPanel.means) || [])) {
+    const mx = m[0], my = m[1]; if (![mx, my].every(Number.isFinite)) continue;
+    const x = (mx * r.rs - r.sx) * scale, y = (my * r.rs - r.sy) * scale;
+    if (x >= -40 && y >= -40 && x <= f.W + 40 && y <= f.H + 40) meanBoxes.push([x - 22, y - 26, x + 22, y + 40]);
+  }
+  const blocks = [f.hdr, f.badge, f.lowKeyBox, f.topLowsBox, [0, cbY - 45, f.W, f.H]].concat(window.__studioTownBoxes || [], meanBoxes).filter(Boolean);
   const overlap = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
   let best;
   for (const gap of [16, 45, 80, 125]) for (const [sx, sy] of [[1,-1],[-1,-1],[1,1],[-1,1]]) {
@@ -1300,8 +1392,8 @@ function paintStudioTowns(c, k, r, top, bot) {
   // on default 16:9 Washington-wide even though they sit to the right of the title.
   const hitsBox = (b, box) => box && b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1];
   const topBox = [f.hdr ? f.hdr[0] : 0, 0, f.hdr ? f.hdr[2] : f.W, top];
-  const inChrome = (b) => hitsBox(b, topBox) || hitsBox(b, f.badge) || b[3] > bot;
-  const markInChrome = (x, y) => hitsBox([x, y, x, y], topBox) || hitsBox([x, y, x, y], f.badge) || y > bot;
+  const inChrome = (b) => hitsBox(b, topBox) || hitsBox(b, f.badge) || hitsBox(b, f.lowKeyBox) || hitsBox(b, f.topLowsBox) || b[3] > bot;
+  const markInChrome = (x, y) => hitsBox([x, y, x, y], topBox) || hitsBox([x, y, x, y], f.badge) || hitsBox([x, y, x, y], f.lowKeyBox) || hitsBox([x, y, x, y], f.topLowsBox) || y > bot;
   c.save();
   const placed = [], kept = new Map();
   const frZ = Math.max(1, (typeof getFr === "function" ? (((getFr(k) || {}).zoom) || 1) : 1));
@@ -1555,6 +1647,8 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   const cbW = k === "v" ? f.W - 2 * f.pad : Math.min(1100, f.W * 0.58), cbS = k === "v" ? 28 : 24, barH = k === "v" ? 34 : 26;
   let cbY = k === "v" ? Math.round(crY - 22 - 14 - 34 - cbS * 1.35) : f.H - f.bot + 72;
   cbY = ensurePeakSlot(cbY, barH, peakPillMetrics(c, k, cur, r), k, f, crY);
+  if (P.lows) layoutLowChrome(c, f, k, cbY, cbS, cur, r, headBot);
+  else { f.lowKeyBox = f.topLowsBox = f.lowChrome = null; }
   paintStudioTowns(c0, k, r, headBot + 10, cbY - 16);
   if (!colorbar(c, P, f.pad, cbY, cbW, barH, cbS)) {
     try { const im = await getKey(cur.pid, cur.V === VIEWS()[S.view] ? S.view : S.view); const s_ = cbW / im.naturalWidth; c.drawImage(im, f.pad, cbY - 30, cbW, im.naturalHeight * s_); } catch (e) { /* no key */ }
@@ -1599,7 +1693,7 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   if (logo) { const lfs = k === "v" ? 34 : 28, ly = f.H - (k === "v" ? 70 : 60) - dUp, lx = f.W - f.pad; c.font = `800 ${lfs}px Montserrat`; c.fillStyle = "#fff"; c.textAlign = "right"; c.fillText(logo, lx, ly); recTextBox(avoidExtra, c, logo, lx, ly, lfs, "right"); logoTextBox = avoidExtra[avoidExtra.length - 1]; c.textAlign = "left"; }
   c.restore();
   c.save(); sharpShadow(c, k);
-  if (P.lows) { lowKey(c, f, k, cbY, cbS); strongestMember(c, f, k, cur, r, headBot, cbY); }
+  if (P.lows) { lowKey(c, f, k, cbY, cbS); topLowsPanel(c, f, k); strongestMember(c, f, k, cur, r, headBot, cbY); }
   c.restore();
   c = c0; ovPut(c, f, k);
   if (cnr) cornerLogo(c, cnr);
@@ -1608,9 +1702,11 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   if (cnr) avoid.push({ x: cnr.x, y: cnr.y, w: cnr.s, h: cnr.s, text: "corner-logo" });
   if (f.hdr) avoid.push({ x: f.hdr[0], y: f.hdr[1], w: f.hdr[2] - f.hdr[0], h: f.hdr[3] - f.hdr[1], text: "header" });
   if (f.badge) avoid.push({ x: f.badge[0], y: f.badge[1], w: f.badge[2] - f.badge[0], h: f.badge[3] - f.badge[1], text: "badge" });
+  if (f.lowKeyBox) avoid.push({ x: f.lowKeyBox[0], y: f.lowKeyBox[1], w: f.lowKeyBox[2] - f.lowKeyBox[0], h: f.lowKeyBox[3] - f.lowKeyBox[1], text: "low-key" });
+  if (f.topLowsBox) avoid.push({ x: f.topLowsBox[0], y: f.topLowsBox[1], w: f.topLowsBox[2] - f.topLowsBox[0], h: f.topLowsBox[3] - f.topLowsBox[1], text: "top-lows" });
   if (BR.lower) { const lh = k === "v" ? 150 : 118, ly = f.H - f.bot - lh - (k === "v" ? 40 : 26), lw = k === "v" ? f.W - 2 * f.pad : 860; avoid.push({ x: f.pad, y: ly, w: lw, h: lh, text: "lower-third" }); }
   const peakBox = paintPeakReadout(c, f, k, cur, r, avoid, barBox);
-  publishStudioChrome(k, f, { peak: peakBox, credits: creditBoxes, bar: barBox, maxh: maxhBox, logo: logoTextBox, header: f.hdr || null, badge: f.badge || null });
+  publishStudioChrome(k, f, { peak: peakBox, credits: creditBoxes, bar: barBox, maxh: maxhBox, logo: logoTextBox, header: f.hdr || null, badge: f.badge || null, lowKey: f.lowKeyBox || null, topLows: f.topLowsBox || null });
 
   if (PIN.show && !REC.on) drawPins(k, c, r);
   window.__studio = (window.__studio || 0) + 1;
@@ -2222,7 +2318,8 @@ window.studioLabelHidden = (x, y, ex = 0, ey = 0) => {   // ex / ey: the label's
     // frame paint; before the first paint an estimate from the frame's font sizes), with ~half a label of margin
     const top = k === "v" ? 120 : 34, hd = f.hdr || [0, 0, f.pad + (k === "v" ? f.W : f.W * 0.42), top + f.run * 1.55 + f.title * 1.02 + f.day * 1.75 + 14],
       bg = f.badge || [badgeRight(k) - 220, top - 12, badgeRight(k) + 12, top + f.valid * 1.9 + 12], m_ = 30;
-    return [hd, bg].some((b) => X + EX > b[0] - m_ && X - EX < b[2] + m_ && Y + EY > b[1] - m_ && Y - EY < b[3] + m_); });
+    const extra = [hd, bg, f.lowKeyBox, f.topLowsBox].filter(Boolean);
+    return extra.some((b) => X + EX > b[0] - m_ && X - EX < b[2] + m_ && Y + EY > b[1] - m_ && Y - EY < b[3] + m_); });
 };
 function bxFill() {
   const ck = (id, v, t, on) => `<label><input type="checkbox" data-g="${id}" value="${v}"${on ? " checked" : ""}> ${t}</label>`, [m0] = S.run.split("/"), R_ = S.runs[S.run];
