@@ -45,7 +45,7 @@ function barbsPref() {
 }
 const DATA = window.WX_DATA || "data/";   // "/d/" on the hosted fast page (Pages Function -> R2)
 const S = { man: null, runs: {}, view: Q.get("view") || "wa", prod: Q.get("prod") || "t2m", run: null, i: 0,
-            wantView: Q.get("view") || "wa",   // 11-28 (t3432u): last view the user picked; retried when the product or model changes
+            wantView: Q.get("view") || "wa",   // 11-28 (t3432u): last view the user picked; retried when the product changes (not when the model changes, t3457u)
             fields: new Map(), derived: new Map(), statics: {}, pix: {}, timings: [],
             barbs: barbsPref(), bwc: new Map(), bzq: null };
 window.__S = S;
@@ -640,11 +640,20 @@ async function boot() {
   $("run").onchange = async e => {   // keep the same valid time when switching runs/models (nearest step)
     const prev = S.run, R0 = S.runs[prev]; if (!R0 || !R0.steps || !R0.steps[S.i]) return;
     const vt = Date.parse(R0.steps[S.i].valid), next = e.target.value, m = next.split("/")[0];
+    const prevModel = (prev || "").split("/")[0];
     const cands = [next, ...[...(S.man.runs[m] || [])].reverse().map(c => m + "/" + c).filter(r => r !== next)];
     try {
       const got = await loadListed(cands), R_ = got.data;
       if (!R_ || !R_.steps || !R_.steps.length) throw new Error(next + ": run has no hours");
-      S.run = got.run; setLists();
+      S.run = got.run;
+      // 11-29 (t3457u): a different model opens on its default view, not the previous camera
+      if (prevModel && prevModel !== S.run.split("/")[0]) {
+        const wavy = WAVE_PIDS.test(S.prod);
+        S.view = defaultViewFor(VIEWS() || {}, wavy);
+        S.wantView = S.view;
+        resetZoom();
+      }
+      setLists();
       if (alignRrfsViewToRun()) setLists();
       const st = S.runs[S.run].steps; let b = 0; st.forEach((x, k) => { if (Math.abs(Date.parse(x.valid) - vt) < Math.abs(Date.parse(st[b].valid) - vt)) b = k; });
       S.i = b; $("step").value = b; memUI(); draw(); loadNote();
@@ -1115,11 +1124,15 @@ const hasWaves = m => { const P = allProds(S.man.models[m] || {}); return WAVE_T
 const runInTab = (r, tab) => { const m = r.split("/")[0]; if (Q.get("embed")) return true; return tab === "wav" ? hasWaves(m) : !OCEAN.includes(m); };
 S.lastTab = {};
 
-// 11-28 (t3432u): keep the chosen view when the product or model changes. Only fall back when
-// that view is not on the new model / product, and then to the nearest equivalent (Pacific NW
-// high-res <-> tight <-> wide, Washington wide <-> Washington, Coast <-> Western WA, sea-height
-// NE / North Pacific <-> NA / PNW), not "wa" or the first key in the object. The last view the
-// user picked (S.wantView) is retried first so switching away and back restores it.
+// 11-28 (t3432u): keep the chosen view when the product changes, or when picking another run
+// of the same model. Only fall back when that view is not on the new product, and then to the
+// nearest equivalent (Pacific NW high-res <-> tight <-> wide, Washington wide <-> Washington,
+// Coast <-> Western WA, sea-height NE / North Pacific <-> NA / PNW), not "wa" or the first
+// key in the object. The last view the user picked (S.wantView) is retried first so switching
+// a product away and back restores it.
+// 11-29 (t3457u): clicking a different model must NOT stay on the previous view. The new
+// model opens on its default camera (Washington if it has one, otherwise the first standard
+// view it actually carries). defaultViewFor() does that; the run menu calls it on a model change.
 const VIEW_ALTS = {
   pnwhr: ["pnwt", "pnw", "wa"], pnwt: ["pnwhr", "pnw", "wa"], pnw: ["pnwt", "pnwhr", "wa"],
   wawide: ["wa"], wa: ["wawide", "pnwt", "pnwhr", "pnw"],
@@ -1144,6 +1157,15 @@ function pickPersistentView(want, V, wavy, cur) {
   Object.keys(V || {}).forEach(push);
   for (const id of q) { const hit = tryId(id); if (hit) return hit; }
   return want;
+}
+function defaultViewFor(V, wavy) {   // 11-29 (t3457u): the home camera for a newly selected model
+  const tryId = id => viewAllowed(V, id, wavy) ? id : null;
+  for (const id of VIEW_SAFE) { const hit = tryId(id); if (hit) return hit; }
+  for (const id of ["na", "npac", "nepac", "pnw", "wc", "pnwt", "puget", "wa", "wwa", "ewa", "passes", "newa", "lm", "bc", "pnwhr", "wawide", "coast"]) {
+    const hit = tryId(id); if (hit) return hit;
+  }
+  for (const id of Object.keys(V || {})) { const hit = tryId(id); if (hit) return hit; }
+  return "wa";
 }
 
 function setLists() {   // products this run carries (all their fields present), views this model has
