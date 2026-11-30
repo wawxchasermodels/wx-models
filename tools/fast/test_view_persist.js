@@ -57,6 +57,8 @@ assert.strictEqual(home(Vg, false), "wa");          // GFS-like list: Washington
 assert.strictEqual(home(Vs, false), "pnw");         // sea-height: first standard view it actually has
 assert.strictEqual(home(Vg, true), "wa");           // waves still prefer wa when it exists
 assert.strictEqual(home({ nepac:{label:"NE Pacific"}, npac:{label:"North Pacific"} }, false), "nepac");
+const Vna = { na:{label:"North America"}, pnw:{label:"Pacific Northwest"}, wc:{label:"West Coast", waveOnly:true}, pnwt:{label:"Pacific NW tight"} };
+assert.strictEqual(home(Vna, false), "pnw");        // RRFS NA-like: PNW, not tight
 assert.notStrictEqual(home(Vh, false), "ewa");      // must not keep a leftover regional camera
 assert.notStrictEqual(home(Vg, false), "coast");
 

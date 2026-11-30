@@ -1160,10 +1160,11 @@ function pickPersistentView(want, V, wavy, cur) {
 }
 function defaultViewFor(V, wavy) {   // 11-29 (t3457u): the home camera for a newly selected model
   const tryId = id => viewAllowed(V, id, wavy) ? id : null;
-  for (const id of VIEW_SAFE) { const hit = tryId(id); if (hit) return hit; }
-  for (const id of ["na", "npac", "nepac", "pnw", "wc", "pnwt", "puget", "wa", "wwa", "ewa", "passes", "newa", "lm", "bc", "pnwhr", "wawide", "coast"]) {
-    const hit = tryId(id); if (hit) return hit;
-  }
+  // Washington first; then the model's wider/standard cameras (high-res PNW, PNW, NA, ocean).
+  // Tight regional cameras (pnwt, coast, county views) are last, so a wide-only model such as
+  // RRFS NA opens on Pacific Northwest / North America, not Pacific NW tight.
+  const home = ["wa", "wawide", "pnwhr", "pnw", "na", "nepac", "wwa", "puget", "npac", "wc", "pnwt", "ewa", "passes", "newa", "lm", "bc", "coast"];
+  for (const id of home) { const hit = tryId(id); if (hit) return hit; }
   for (const id of Object.keys(V || {})) { const hit = tryId(id); if (hit) return hit; }
   return "wa";
 }
