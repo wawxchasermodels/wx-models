@@ -2,9 +2,9 @@
 
 The daily morning check reads this list and confirms each item is still true on the regular site and in Studio.
 
-## Model switch opens the new model's default view (t3457u, 2026-11-29)
+## Switching model or product keeps the current view (t3432u, t3457u, 2026-11-29)
 
-When the user picks a different model in the Runs menu, the map must open on that model's default view: Washington if the model has it, otherwise the first standard view the model actually carries. It must not stay on the previous model's view. Same-model run changes, and product changes, still keep the current view when that view exists (or the nearest equivalent). Studio refresh must still reopen the same mode, product, and view.
+When the user picks a different model in the Runs menu, or a different product, the map must stay on the current view if that view exists on the new model or product. Only if the new model or product truly lacks that view may it fall back, and then only to the nearest equivalent covering the same area (Pacific NW high-res ↔ tight ↔ wide, Washington wide ↔ Washington, Coast ↔ Western WA, and so on) — not a far-off default such as Washington or the first item in the list. Same-model run changes also keep the view. Studio refresh must still reopen the same mode, product, and view.
 
 ## Top 10 strongest lows (t3458u, 2026-11-29)
 

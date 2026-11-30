@@ -1,4 +1,4 @@
-// Product changes keep the chosen view (11-28-26, t3432u). A different model opens on that model's default view (11-29-26, t3457u). Run: node tools/fast/test_view_persist.js
+// Keep the chosen view when the product or model changes (11-28-26 t3432u, 11-29-26 t3457u). Run: node tools/fast/test_view_persist.js
 "use strict";
 const fs = require("fs"), vm = require("vm"), path = require("path"), assert = require("assert");
 const dir = path.join(__dirname, "site");
@@ -11,9 +11,8 @@ const constBlock = (name) => {
   return src.slice(i, end + 1);
 };
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(constBlock("VIEW_ALTS") + "\n" + constBlock("VIEW_SAFE") + "\n" + fn("viewAllowed") + "\n" + fn("pickPersistentView") + "\n" + fn("defaultViewFor"), ctx);
+vm.runInContext(constBlock("VIEW_ALTS") + "\n" + constBlock("VIEW_SAFE") + "\n" + fn("viewAllowed") + "\n" + fn("pickPersistentView"), ctx);
 const pick = (want, V, wavy, cur) => ctx.pickPersistentView(want, V, wavy, cur);
-const home = (V, wavy) => ctx.defaultViewFor(V, wavy);
 const Vh = { puget: {label:"Puget Sound"}, wa:{label:"Washington"}, wwa:{label:"Western Washington"}, ewa:{label:"Eastern Washington"},
   passes:{label:"Cascade Passes"}, newa:{label:"NE WA mountains"}, lm:{label:"Lower Mainland"}, pnwhr:{label:"Pacific NW (high-res)"} };
 const Vg = { puget: {label:"Puget Sound"}, wa:{label:"Washington"}, wwa:{label:"Western Washington"}, ewa:{label:"Eastern Washington"},
@@ -51,17 +50,6 @@ assert.strictEqual(pick("pnw", Vs, false, "pnw"), "pnw");
 assert.strictEqual(pick("wc", Vg, false, "wc"), "pnw");         // leave Waves
 assert.strictEqual(pick("wc", Vg, true, "pnw"), "wc");          // return to Waves: restore wc
 
-// model switch: new model opens on its default view, not the previous camera
-assert.strictEqual(home(Vh, false), "wa");          // HRRR-like list: Washington
-assert.strictEqual(home(Vg, false), "wa");          // GFS-like list: Washington
-assert.strictEqual(home(Vs, false), "pnw");         // sea-height: first standard view it actually has
-assert.strictEqual(home(Vg, true), "wa");           // waves still prefer wa when it exists
-assert.strictEqual(home({ nepac:{label:"NE Pacific"}, npac:{label:"North Pacific"} }, false), "nepac");
-const Vna = { na:{label:"North America"}, pnw:{label:"Pacific Northwest"}, wc:{label:"West Coast", waveOnly:true}, pnwt:{label:"Pacific NW tight"} };
-assert.strictEqual(home(Vna, false), "pnw");        // RRFS NA-like: PNW, not tight
-assert.notStrictEqual(home(Vh, false), "ewa");      // must not keep a leftover regional camera
-assert.notStrictEqual(home(Vg, false), "coast");
-
 // last resort is a stable regional default, not Object.keys()[0]
 const odd = { zzz:{label:"Z"}, aaa:{label:"A"} };
 assert.strictEqual(pick("wa", odd, false, "wa"), "zzz"); // no family; first remaining after the known order (zzz then aaa? keys zzz, aaa)
@@ -78,12 +66,12 @@ assert(!al.includes("native.wa || Object.keys"), "alignRrfs no longer prefers wa
 assert(src.includes('S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; setLists(); draw();'), "product change refills views");
 assert(src.includes("S.view = e.target.value; S.wantView = S.view;"), "view pick is remembered");
 assert(src.includes("wantView: Q.get(\"view\") || \"wa\""), "wantView starts from the URL / default");
+assert(!src.includes("function defaultViewFor("), "defaultViewFor is gone; model switch uses pickPersistentView");
 const runCh = src.slice(src.indexOf('$("run").onchange'), src.indexOf('$("run").onchange') + 1800);
-assert(runCh.includes("defaultViewFor(VIEWS()"), "model change uses defaultViewFor on the new model's own views");
-assert(runCh.includes('prevModel !== S.run.split("/")[0]'), "model change is distinct from a same-model run change");
-assert(runCh.includes("S.wantView = S.view"), "model change clears the previous wantView");
-assert(runCh.includes("resetZoom()"), "model change resets zoom to the new default camera");
-assert(src.includes("function defaultViewFor("), "defaultViewFor exists");
+assert(!runCh.includes("defaultViewFor"), "model change does not open the new model's default view");
+assert(!/S\.wantView = S\.view/.test(runCh), "model change does not overwrite wantView");
+assert(!runCh.includes("resetZoom()"), "model change does not reset zoom");
+assert(runCh.includes("setLists()"), "model/run change still rebuilds lists (keep-view via pickPersistentView)");
 for (const h of ["index.html", "studio.html"]) {
   const t = fs.readFileSync(path.join(dir, h), "utf8");
   assert(/viewer\.js\?v=2026\d{4}\w+/.test(t), h + " token");
