@@ -169,18 +169,19 @@ window.__wawideCam = () => {
 };
 // 11-04 (Benjamin t2264u "zoom the view out as much as I want, and move it around out over the ocean"): in Observations / satellite
 // mode the frames crop the obs module's map bitmap, so zoom stopped at 1x and drags stopped at the bitmap's edge. Below 1x the obs map
-// itself zooms out (about the frame's centre), and a drag past the edge pans the obs map; the frame zoom (1-2.5x) works as before.
+// itself zooms out (about the frame's centre), and a drag past the edge pans the obs map.
 const OZ = { ref: 0, sub: 1 };
 function ozSync() { const S_ = Obs._state; if (!OZ.ref || Math.abs(S_.k - OZ.ref * OZ.sub) > 1e-6 * S_.k) { OZ.ref = S_.k; OZ.sub = 1; } return S_; }
 // t2827u: 9:16 and 16:9 each keep their own pan/zoom (fr via studio:v:… / studio:h:…).
 // Do not move the shared Obs camera (Obs._state / OZ) — that redrew one bitmap both frames crop, so
 // dragging or zooming one view shifted the other.
-// t2894u: the frame zoom stays at 100 % or more. Below 1x it only shrank the obs map bitmap (one region's 1600 px square) into a small
-// box with empty frame around it, and that zoom was saved per frame, so Full view / region buttons still showed the tiny square.
-const OBS_ZMIN = 1;
+// t2894u: do not shrink the 1600 px obs bitmap into a letterboxed square; keep the frame filled.
+const OBS_ZMIN = 1, OBS_ZMAX = 2.5;
 // t2900u: zooming a frame out past 1x widens that frame's obs camera (floor ~13000 km) so the frame stays filled.
 // t2912u: keep that zoom-out / edge-pan on the frame's own cam (fr.ok/ocx/ocy), not Obs._state / OZ — dragging or
 // zooming one view must not move the other. renderObs applies the frame cam, redraws, then restores the shared state.
+// t3460u: zooming IN also moves that frame camera and re-renders (station numbers stay the same on-screen size as the
+// zoomed-out view, stay crisp, and more stations can appear). Never upscale the off-screen bitmap — that made numbers grow.
 function snapObsCam() { const S_ = ozSync(); return { k: S_.k, cx: S_.cx, cy: S_.cy, view: S_.view, ref: OZ.ref, sub: OZ.sub }; }
 function applyObsCam(cam) { if (!cam || typeof Obs === "undefined") return; const S_ = Obs._state; S_.k = cam.k; S_.cx = cam.cx; S_.cy = cam.cy; S_.view = cam.view || ""; OZ.ref = cam.ref; OZ.sub = cam.sub; }
 function frObsCam(fr) { return fr && fr.ok != null ? { k: fr.ok, cx: fr.ocx, cy: fr.ocy, view: fr.oview || "", ref: fr.oref, sub: fr.osub } : null; }
@@ -251,20 +252,32 @@ window.__obsMatchQA = () => {   // QA: what "Same as map" lines up with, and eac
   return { on: obsMatchOn(), view: S.view, lut: last && last.cur && last.cur.V && last.cur.V.lut, target: M && { vid: M.vid, geo: M.g, h: obsMatchCam("h", M), v: obsMatchCam("v", M) },
     obs: S_ && { view: S_.view, key: S_.P && S_.P.key, k: S_.k, cx: S_.cx, cy: S_.cy, w: S_.w, h: S_.h, dpr: S_.dpr }, fr: { h: getFr("h"), v: getFr("v") } };
 };
-function obsZoom(k, fr, z) {   // z = wanted total zoom (frame zoom x this frame's obs map zoom-out)
-  z = Math.min(2.5, Math.max(0.01, +z || 1));
-  if (typeof Obs === "undefined" || !MG.img) { fr.zoom = Math.max(OBS_ZMIN, z); return fr; }
-  const S_ = ozSync(), r = crop(k, fr);
-  const k0 = fr.ok != null ? fr.ok : S_.k, cx0 = fr.ok != null ? fr.ocx : S_.cx, cy0 = fr.ok != null ? fr.ocy : S_.cy;
-  const X = cx0 + (r.cx / S_.dpr - S_.w / 2) / k0, Y = cy0 + (r.cy / S_.dpr - S_.h / 2) / k0;
-  if (z < 1 || frSub(fr) < 1) {
-    ensureFrCam(fr);
-    const ref = fr.oref || OZ.ref;
-    fr.osub = Math.min(1, Math.max(0.1 / ref, z));   // t2900u: floor ~13000 km across
-    fr.ok = ref * fr.osub; fr.ocx = X; fr.ocy = Y; fr.oview = "";
-    fr.dx = fr.dy = 0; fr.zoom = Math.max(OBS_ZMIN, z);
-  } else fr.zoom = z;
+function obsGeoAt(k, fr, bx, by) {   // bitmap px -> projected km (y down) under this frame's current obs camera
+  const S_ = Obs._state, k0 = fr.ok != null ? fr.ok : S_.k, cx0 = fr.ok != null ? fr.ocx : S_.cx, cy0 = fr.ok != null ? fr.ocy : S_.cy;
+  return [cx0 + (bx / S_.dpr - S_.w / 2) / k0, cy0 + (by / S_.dpr - S_.h / 2) / k0];
+}
+function obsZoom(k, fr, z, at) {   // z = wanted total zoom vs this frame's ref camera (about 0.05-2.5). at = optional {ox,oy} frame px to keep under the pointer.
+  // t3460u: in or out, move this frame's obs camera and re-render at a constant number size. Never upscale the 1600 px bitmap.
+  z = Math.min(OBS_ZMAX, Math.max(0.01, +z || 1));
+  if (typeof Obs === "undefined" || !MG.img) { fr.zoom = Math.max(OBS_ZMIN, Math.min(OBS_ZMAX, z)); return fr; }
+  const S_ = ozSync(), r = crop(k, fr), f = F[k];
+  const ox = at ? at.ox : f.W / 2, oy = at ? at.oy : f.H / 2;
+  const bx = r.cx + (ox - f.W / 2) / r.kk, by = r.cy + (oy - f.H / 2) / r.kk;
+  const [X, Y] = obsGeoAt(k, fr, bx, by);
+  ensureFrCam(fr);
+  const ref = fr.oref || OZ.ref;
+  fr.osub = Math.min(OBS_ZMAX, Math.max(0.1 / ref, z));   // t2900u: floor ~13000 km across; t3460u: also allow zoom-in to 2.5x
+  fr.ok = ref * fr.osub;
+  const oc = Math.max(f.W / (S_.w * S_.dpr), f.H / (S_.h * S_.dpr));   // output px per bitmap px at cover, zoom 1
+  fr.ocx = X - (ox - f.W / 2) / (oc * S_.dpr * fr.ok);
+  fr.ocy = Y - (oy - f.H / 2) / (oc * S_.dpr * fr.ok);
+  fr.oview = ""; fr.dx = fr.dy = 0; fr.zoom = 1;
   return fr;
+}
+function obsFoldBitmapZoom(k, fr) {   // t3460u: a leftover or MP4 fr.zoom > 1 used to upscale the bitmap (numbers grew). Fold it into the camera.
+  const zBmp = Math.min(OBS_ZMAX, Math.max(1, +fr.zoom || 1));
+  if (zBmp <= 1 + 1e-9) return fr;
+  return obsZoom(k, fr, (fr.osub != null ? fr.osub : 1) * zBmp);
 }
 function obsPan(k, fr) {   // pan past the bitmap edge: move this frame's obs camera by the overflow, keep the frame offset at the edge
   const r = crop(k, fr); if (typeof Obs === "undefined" || !MG.img) { fr.dx = (r.bx - r.cx) * r.kk; fr.dy = (r.by - r.cy) * r.kk; return fr; }
@@ -732,7 +745,9 @@ function obsInfo() {
   return { on: [...on, ...imPills], t, title, when, view: S_.view, img: IM };
 }
 function renderObs(k, frO) {
-  const f = F[k], c0 = f.cv.getContext("2d"), fr = obsMatchFr(k, frO || getFr(k), !frO); if (!frO) { f.zoom.min = "5"; f.zoom.max = "250"; f.zoom.value = obsZv(fr); }
+  const f = F[k], c0 = f.cv.getContext("2d"), fr = obsMatchFr(k, frO || getFr(k), !frO);
+  const z0 = fr.zoom; obsFoldBitmapZoom(k, fr); if (!frO && fr.zoom !== z0) setFr(k, fr);
+  if (!frO) { f.zoom.min = "5"; f.zoom.max = "250"; f.zoom.value = obsZv(fr); }
   frameTx(c0, f); c0.clearRect(0, 0, f.W, f.H); c0.fillStyle = BG === "transparent" ? "#111316" : BG; c0.fillRect(0, 0, f.W, f.H);
   const I = obsInfo();
   if (fr && fr.ok != null) withObsCam(fr, () => {});   // paint this frame's own obs camera into the shared bitmap, then restore state
@@ -1811,7 +1826,7 @@ for (const k of ["v", "h"]) {
     if (PD) { e.preventDefault(); return; }
     if (!pz) return; e.preventDefault(); if (e.targetTouches.length !== 2 || e.touches.length !== 2) return;   // a finger elsewhere (scrubber, other frame, a third one): hold the zoom
     const [a, b] = [oxy(e.targetTouches[0]), oxy(e.targetTouches[1])], ox = (a[0] + b[0]) / 2, oy = (a[1] + b[1]) / 2;
-    if (OBSM()) { const zo = Math.min(2.5, Math.max(0.05, pz.z * Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])) / pz.d)), fo = obsZoom(k, getFr(k), zo); studioCamMove(k); setFr(k, fo); render(k); window.__spinch = { k, zoom: zo }; return; }   // 11-04: zoom out past 1x
+    if (OBSM()) { const zo = Math.min(OBS_ZMAX, Math.max(0.05, pz.z * Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])) / pz.d)), fo = obsZoom(k, getFr(k), zo, { ox, oy }); studioCamMove(k); setFr(k, fo); render(k); window.__spinch = { k, zoom: zo }; return; }   // t3460u: pinch in or out re-renders at constant number size
     const zRaw = pz.z * Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])) / pz.d;
     const z = ALERTM() ? alertZ(zRaw) : Math.min(2.5, Math.max(1, zRaw)), kk = base(k).k0 * z;
     const fr = frAt(k, pz.mx - (ox - f.W / 2) / kk, pz.my - (oy - f.H / 2) / kk, z), r = crop(k, fr);   // map point under the fingers stays under them
@@ -1824,7 +1839,7 @@ for (const k of ["v", "h"]) {
     if (OBSM() && ["+", "=", "-"].includes(e.key)) { obsZoom(k, fr, obsZv(fr) / 100 + (e.key === "-" ? -0.01 : 0.01)); e.preventDefault(); e.stopPropagation(); studioCamMove(k); setFr(k, fr); render(k); return; }
     if (e.key === "ArrowLeft") fr.dx -= st; else if (e.key === "ArrowRight") fr.dx += st; else if (e.key === "ArrowUp") fr.dy -= st; else if (e.key === "ArrowDown") fr.dy += st;
     else if (e.key === "+" || e.key === "=") fr.zoom = ALERTM() ? alertZ((fr.zoom || 1) + 0.01) : Math.min(2.5, (fr.zoom || 1) + 0.01); else if (e.key === "-") fr.zoom = ALERTM() ? alertZ((fr.zoom || 1) - 0.01) : Math.max(1, (fr.zoom || 1) - 0.01);
-    else if (e.key === "0") { fr.dx = fr.dy = 0; fr.zoom = 1; } else hit = false;
+    else if (e.key === "0") { fr.dx = fr.dy = 0; fr.zoom = 1; if (OBSM()) { for (const q of ["ok", "ocx", "ocy", "oview", "oref", "osub"]) delete fr[q]; } } else hit = false;
     if (hit && OBSM() && e.key.startsWith("Arrow")) obsPan(k, fr);
     if (hit) { e.preventDefault(); e.stopPropagation(); studioCamMove(k); setFr(k, fr); render(k); }
   }, true);
@@ -1886,10 +1901,14 @@ for (const k of ["v", "h"]) {
     e.preventDefault();
     const fr = getFr(k), s = f.W / (cv.clientWidth || 1);
     if (e.ctrlKey || e.metaKey) {
-      if (OBSM()) { const zt = obsZv(fr) / 100 * Math.exp(-e.deltaY * 0.01); if (zt < 1 || frSub(fr) < 1) { obsZoom(k, fr, zt); studioCamMove(k); setFr(k, fr); render(k); return; } }   // t2900u / t2912u: zoom out widens this frame only
-      const z0 = OBSM() ? (fr.zoom || 1) : ALERTM() ? alertZ(fr.zoom || 1) : Math.max(1, fr.zoom || 1);
+      if (OBSM()) {   // t3460u: zoom in or out re-renders this frame's obs camera (constant-size numbers); do not upscale the bitmap
+        const zt = obsZv(fr) / 100 * Math.exp(-e.deltaY * 0.01);
+        const b = cv.getBoundingClientRect(), ox = (e.clientX - b.left) * f.W / b.width, oy = (e.clientY - b.top) * f.H / b.height;
+        obsZoom(k, fr, zt, { ox, oy }); studioCamMove(k); setFr(k, fr); render(k); return;
+      }
+      const z0 = ALERTM() ? alertZ(fr.zoom || 1) : Math.max(1, fr.zoom || 1);
       const zRaw = z0 * Math.exp(-e.deltaY * 0.01);
-      const z = OBSM() ? Math.min(2.5, Math.max(OBS_ZMIN, zRaw)) : ALERTM() ? alertZ(zRaw) : Math.min(2.5, Math.max(1, zRaw));
+      const z = ALERTM() ? alertZ(zRaw) : Math.min(2.5, Math.max(1, zRaw));
       const b = cv.getBoundingClientRect(), ox = (e.clientX - b.left) * f.W / b.width, oy = (e.clientY - b.top) * f.H / b.height;
       const r0 = crop(k, fr), mx = r0.cx + (ox - f.W / 2) / r0.kk, my = r0.cy + (oy - f.H / 2) / r0.kk;
       const kk = base(k).k0 * z, fr2 = frAt(k, mx - (ox - f.W / 2) / kk, my - (oy - f.H / 2) / kk, z), r = crop(k, fr2);
