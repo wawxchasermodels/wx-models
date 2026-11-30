@@ -21,9 +21,12 @@ const ok = fn("gustBarbsOK"); assert(ok.includes('"u10"') && ok.includes('"v10"'
 assert(!/egust90/.test(src.slice(src.indexOf("const GUST_BARB_PIDS"), src.indexOf("function gustBarbsOK"))), "90th percentile has no wind");
 const gd = fn("drawGustBarbs"); assert(!/townBoxes|labelBox|avoid/i.test(gd), "regular grid: no label avoidance (t3418u)");
 assert(gd.includes("barbs_across") && gd.includes("sp = st.W /"), "square cells from the view's barbs_across");
+assert(src.includes("const BARB_SIZE_K = 0.66, BARB_DENS_K = 1.35"), "t3459u size 66% and 1.35× density");
+assert(gd.includes("5.6 * BARB_SIZE_K") && gd.includes("BARB_DENS_K"), "gust barbs use the t3459u scale");
+const db = fn("drawBarbs"); assert(db.includes("BARB_SIZE_K") && db.includes("B.arrows"), "wind-map barbs scale too; arrows do not");
 assert(src.includes('Q.get("barbs") === "0"') && src.includes("vw:barbs"), "toggle: ?barbs=0 and remembered choice");
 assert(src.includes("S.barbs: barbsPref()") || src.includes("barbs: barbsPref()"), "toggle defaults on");
 assert(src.includes("barbZq() !== S.bzq"), "zoom step redraws the barbs");
 const st = fs.readFileSync(path.join(__dirname, "site/studio.js"), "utf8"); assert(st.includes("window.__studioBarbZq"), "Studio frame magnification hook");
-for (const h of ["index.html", "studio.html"]) { const t = fs.readFileSync(path.join(__dirname, "site", h), "utf8"); assert(t.includes('id="barbtog"') && t.includes('id="barblab"'), h + " checkbox"); assert(t.includes("viewer.js?v=20261129vkeep2"), h + " token"); }
+for (const h of ["index.html", "studio.html"]) { const t = fs.readFileSync(path.join(__dirname, "site", h), "utf8"); assert(t.includes('id="barbtog"') && t.includes('id="barblab"'), h + " checkbox"); assert(t.includes("viewer.js?v=20261129barb1"), h + " token"); }
 console.log("test_gust_barbs: OK");

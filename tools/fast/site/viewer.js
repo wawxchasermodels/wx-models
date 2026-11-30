@@ -2647,8 +2647,10 @@ function isoLabFont(I) { return I && I.lab_pt ? `800 ${pt(I.lab_pt)}px Montserra
 // GFS, ECMWF 0.25 and ECMWF 9 km. Valid-hour gust map: the wind at the valid hour. 6 / 12 / 24 h max and peak-so-far: the wind at the
 // hour each point's max gust happened (the same step the color fill takes its max from). Runs without u10 / v10 (NBM, EPS and its
 // 90th percentile, EPS mean-lows) draw no barbs and hide the toggle. Standard barbs (flag 50, barb 10, half 5, rounded to 5 kt, open circle
-// = calm), same size / color / line weight as the site's other wind maps, on a regular grid (no label avoidance: Benjamin t3418u).
+// = calm), same color as the site's other wind maps, on a regular grid (no label skipping: Benjamin t3418u; towns, color key, credits
+// and the peak-gust pill are painted after the barbs). 11-29-26 t3459u: 66% of the 11-26 length, 1.35× the previous grid (~1.8× as many).
 const GUST_BARB_PIDS = /^(gust(6|10|12|24|max))$/;
+const BARB_SIZE_K = 0.66, BARB_DENS_K = 1.35;   // t3459u: 66% length, 1.35× across (~1.8× count); color and feather style unchanged
 function gustBarbsOK(run, pid) {
   if (!GUST_BARB_PIDS.test(pid) || Q.get("barbs") === "none") return false;
   const R_ = S.runs[run], fl = R_ && R_.fields; return !!(fl && fl.includes("u10") && fl.includes("v10") && fl.includes("gust")) && !isMemRun(run);
@@ -2687,8 +2689,8 @@ function gustWind(run, pid, f) {   // {u, v} grids (kt) for the gust map at hour
   return p;
 }
 function drawGustBarbs(ctx, st, V, BW, zq) {
-  const B = { color: "#16181d", length: 5.6, lw: 0.95 };   // site barb color + length; line a touch heavier than the 0.75 of the wind maps (busy color fill)
-  const nx0 = V.barbs_across || 20, sp = st.W / (nx0 * zq);                 // regular grid, square cells, cell centers (nothing clipped at the edges)
+  const B = { color: "#16181d", length: 5.6 * BARB_SIZE_K, lw: 0.95 };   // site barb color; t3459u shorter shafts, same weight so they stay crisp on retina
+  const nx0 = (V.barbs_across || 20) * BARB_DENS_K, sp = st.W / (nx0 * zq);   // regular grid, square cells, cell centers (nothing clipped at the edges)
   const nx = Math.floor(st.W / sp), ny = Math.floor(st.H / sp), ox = (st.W - nx * sp) / 2, oy = (st.H - ny * sp) / 2;
   const Lp = B.length * 3.21 * S.man.dpi / 72 / zq, lw = Math.max(0.7, pt(B.lw) / Math.sqrt(zq)), halo = Math.max(1.1, lw * 0.9);
   const u = BW.u, v = BW.v, lutA = st.lut, L = V;
@@ -2710,7 +2712,8 @@ function drawGustBarbs(ctx, st, V, BW, zq) {
 }
 
 function drawBarbs(ctx, st, D, P, V) {   // matplotlib barbs (length 5.6 pt, 5 kt rounding, flags 50 / barbs 10 / half 5)
-  const B = P.barbs, nx = V.barbs_across, ny = Math.max(4, Math.round(nx * st.H / st.W)), Lp = B.length * 3.21 * S.man.dpi / 72;   // matplotlib barb units: 5.6 -> 25 px at 100 dpi (measured)
+  const B = P.barbs, scale = B.arrows ? 1 : BARB_SIZE_K, dens = B.arrows ? 1 : BARB_DENS_K;   // t3459u: smaller/denser wind barbs; IVT / wave arrows stay as they were
+  const nx = Math.max(2, Math.round((V.barbs_across || 20) * dens)), ny = Math.max(4, Math.round(nx * st.H / st.W)), Lp = B.length * scale * 3.21 * S.man.dpi / 72;   // matplotlib barb units: 5.6 -> 25 px at 100 dpi (measured)
   const u = D.raw[B.u || "u10"].v, v = D.raw[B.v || "v10"].v;
   ctx.strokeStyle = B.color; ctx.fillStyle = B.color; ctx.lineWidth = pt(B.lw); ctx.lineJoin = "miter";
   const L = V, lutA = st.lut;
