@@ -2158,7 +2158,7 @@ function readout(ev) {
   const k = y * C.st.W + x; let v = C.vals[k]; if (!isFinite(v)) { tip.hidden = true; return; }
   let s = (isGustProd(C.P, C.pid) ? String(gustInt(v)) : C.P.fmt ? fmtVal(C.P, v) : C.P.dec ? v.toFixed(C.P.dec) : String(Math.round(v))) + (UNITS[C.pid] || "");
   if (C.pid === "eswh" && v < 0.5) s = "no 10 s+ swell";
-  if (C.pid === "eswp" && v < 0.5) s = "no distinct swell";   // 12-01 (t3514u): experimental ECMWF swell period, 0 = none found
+  if (C.pid === "eswp" && v < 2.5) s = "no distinct swell";   // 12-01 (t3514u): experimental ECMWF swell period, 0 = none found
   if (C.pid === "ssha") s += ` (${v * 2.54 >= 0 ? "+" : ""}${(v * 2.54).toFixed(1)} cm)`;   // 11-26 (t3413u): sea height anomaly in inches, cm beside it
   if (C.pid === "ptype") { const c = Math.round(v), t = ["Rain", "Snow", "Sleet / mix", "Freezing rain"][c >> 4], b = c & 15;
     s = c < 1 || !t || !b ? "No precip" : `${t} \u00b7 ${["", "< 0.01", "0.01-0.02", "0.02-0.05", "0.05-0.1", "0.1-0.2", "0.2-0.4", "0.4+", "0.4+"][b] || ""} in/h`; }
