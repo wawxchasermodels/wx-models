@@ -72,7 +72,7 @@ MODELS = {   # grid "lcc" = HRRR 3 km, "ll" = 0.25 deg global (lat 90 -> -90, lo
     "sla": dict(grid="ll", views=("nepac", "npac", "wc", "pnw"), cycles=(0,), steps=list(range(0, 14 * 24, 24)), keep=1, grid_from="gfs", note="daily maps, newest 14 days"),
     # 12-01 (Benjamin t3514u): EXPERIMENTAL ECMWF swell period + swell height >= 10 s, derived from the free IFS wave stream (pp1d, period-band heights h1012..h2530,
     # mean direction) and the 10 m wind (oper stream). Own model so no ECMWF run in R2 changes; hidden preview only (site-shipped pdata), 0.25 deg like "ifs"
-    "ifsw": dict(grid="ll", views=("puget", "wa", "wwa", "pnwt", "pnw", "wc", "nepac", "npac", "na"), cycles=(0, 12), steps=list(range(3, 145, 3)), keep=1, grid_from="ifs",
+    "ifsw": dict(grid="ll", views=("puget", "wa", "wwa", "ewa", "passes", "newa", "lm", "bc", "pnwt", "pnw", "wc", "na"), cycles=(0, 12), steps=list(range(3, 145, 3)), keep=1, grid_from="ifs",
                  note="experimental swell, 0-144 h"),
 }
 MINFO = {"rrfsna": dict(name="NOAA RRFS", site="RRFS NA", res="13 km", noaa=True),
