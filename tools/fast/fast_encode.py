@@ -1462,13 +1462,12 @@ def static(m, out, views_only=None, x2_only=False):
         "eswp": dict(title="ECMWF Swell Period (experimental)", fields=["eswp", "eswu", "eswv"], key="Swell period (s)", ticks=[4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 25],
                      tickfmt=True, **table(SWP_L, CM["swper"], "max"), isobars=dict(SWP_ISO, field="eswp"), cmap_of="swper",
                      barbs=dict(u="eswu", v="eswv", color="#1b1d22", length=HS.BARB_LENGTH, lw=1.0, arrows=True, min=0.5, ref=1, fixed=True),
-                     extra="EXPERIMENTAL, derived from ECMWF wave + wind data (not a true swell partition)  \u00b7  lines every 2 s  \u00b7  arrows = mean wave direction"
-                     "  \u00b7  grey = no distinct swell  \u00b7  up to {hi} s in view", pct=[0, 99.9], dec=0, only=("ifsw",)),
+                     extra="EXPERIMENTAL, derived from ECMWF wave and wind data  \u00b7  lines every 2 s  \u00b7  arrows = mean wave direction"
+                     "  \u00b7  up to {hi} s in view", pct=[0, 99.9], dec=0, only=("ifsw",)),
         "eswh": dict(title="ECMWF Swell Height \u2265 10 s (experimental)", fields=["eswh", "ehu", "ehv"], key="Swell height (ft)", ticks=WV_PK_T,
                      tickfmt=True, keyver="_40p", **table(WV_PK_L, CM["waves"], "max"), cmap_of="waves",
                      barbs=dict(u="ehu", v="ehv", color="#1b1d22", length=HS.BARB_LENGTH, lw=1.0, arrows=True, min=0.5, ref=1, fixed=True),
-                     extra="EXPERIMENTAL: height of waves with periods of 10 s or longer from ECMWF's period bands (shorter swell not counted)"
-                     "  \u00b7  arrows = mean wave direction  \u00b7  up to {hi} ft in view", pct=[0, 99.9], only=("ifsw",)),
+                     extra="EXPERIMENTAL, waves of 10 s or longer only  \u00b7  arrows = mean wave direction  \u00b7  up to {hi} ft in view", pct=[0, 99.9], only=("ifsw",)),
         # 11-03 (Benjamin t2169u): NOAA OISST v2.1 daily SST anomaly (land is below min_show: the basemap shows through)
         "ssta": dict(title="Sea Surface Temperature Anomaly", fields=["ssta"], key="SST anomaly (\u00b0F)", ticks=[-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7],
                      tickfmt=True, **table(SSTA_L, CM["ssta"], "both"), min_show=-8.0, dec=1,

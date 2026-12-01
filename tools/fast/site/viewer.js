@@ -1852,11 +1852,10 @@ function creditLines(pid, P, towns) {
   if (m === "sla") { L.push("Data courtesy of NOAA; Sentinel data courtesy of Copernicus Program; Generated using AVISO+ products. Altimetry data are provided by the NOAA Laboratory for Satellite Altimetry."); }   // 11-26 (t3413u): required credit + NOAA LSA acknowledgment
   const noaa = S.gapfill ? "Data: NOAA/NCEP RRFS 3 km CONUS and 13 km North American (public domain)."
     : m === "rrfsna" ? "Data: NOAA/NCEP RRFS (public domain)." + (S.gfsFilled ? " GFS fills outside RRFS coverage." : "") : (pid === "t2m" ? "" : m === "sla" ? "Positive = higher than the 1993-2012 average (includes about 4 in of long-term sea level rise)." : "Data: NOAA (public domain).");
-  if (m === "ifsw") { L.push(`Based on data and products of ECMWF, modified (derived swell period/height) \u00b7 \u00a9 ${CREDIT_YEAR} ECMWF \u00b7 ecmwf.int \u00b7 CC BY 4.0`);   // 12-01 (t3514u) experimental swell: required ECMWF credit + disclaimer
-    L.push("ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use."); }
-  const a = [m === "ifsw" ? "" : ec ? `Data: \u00a9 ${CREDIT_YEAR} ECMWF (www.ecmwf.int), CC BY 4.0. Modified.` : noaa];
+  const a = [m === "ifsw" ? `Based on data and products of ECMWF, modified (derived swell period/height) \u00b7 \u00a9 ${CREDIT_YEAR} ECMWF \u00b7 ecmwf.int \u00b7 CC BY 4.0` : ec ? `Data: \u00a9 ${CREDIT_YEAR} ECMWF (www.ecmwf.int), CC BY 4.0. Modified.` : noaa];   // 12-01 (t3514u) experimental swell: required ECMWF credit (+ disclaimer line below)
   if (towns) a.push("Places: GeoNames (geonames.org), CC BY 4.0."); a.push("Basemap: Natural Earth.");
   L.push(a.filter(Boolean).join("  "));
+  if (m === "ifsw") L.push("ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.");
   return L;
 }
 window.creditLines = creditLines;
@@ -2162,7 +2161,7 @@ function readout(ev) {
   if (C.pid === "ssha") s += ` (${v * 2.54 >= 0 ? "+" : ""}${(v * 2.54).toFixed(1)} cm)`;   // 11-26 (t3413u): sea height anomaly in inches, cm beside it
   if (C.pid === "ptype") { const c = Math.round(v), t = ["Rain", "Snow", "Sleet / mix", "Freezing rain"][c >> 4], b = c & 15;
     s = c < 1 || !t || !b ? "No precip" : `${t} \u00b7 ${["", "< 0.01", "0.01-0.02", "0.02-0.05", "0.05-0.1", "0.1-0.2", "0.2-0.4", "0.4+", "0.4+"][b] || ""} in/h`; }
-  if (C.D.iso && C.P.isobars) { const m = sample(C.st, C.D.iso, k), mb = !C.P.isobars.field || C.P.isobars.field === "mslp";
+  if (C.D.iso && C.P.isobars && C.pid !== "eswp") { const m = sample(C.st, C.D.iso, k), mb = !C.P.isobars.field || C.P.isobars.field === "mslp";
     if (isFinite(m)) s += mb ? ` \u00b7 ${m.toFixed(C.pid === "aifswind" ? 1 : 0)} mb` : ` \u00b7 ${Math.round(m)} ${C.P.isobars.unit || "dam"}`; }
   tip.textContent = s; tip.hidden = false;
   const wr = $("wrap").getBoundingClientRect(); tip.style.left = (ev.clientX - wr.left + 14) + "px"; tip.style.top = (ev.clientY - wr.top - 30) + "px";
