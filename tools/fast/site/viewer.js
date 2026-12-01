@@ -571,7 +571,7 @@ async function boot() {
   if (PV && PV.studio && sv) Object.assign(sv.models || (sv.models = {}), PV.studio);   // 11-03 preview supplement: Studio wide view
   S.man = addStudioViews(waveViews(viewFixes(applyWaPassExtras(mergeRunsX(man), WA_PASS_EXTRAS), vf), wv), sv);
   // runs: "model/cycle", newest first per model; models in a fixed order
-  const order = ["hrrr", "rrfs", "rrfsna", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens", "aensm", "epsm", "gfsw", "oisst", "sla"].filter(m => S.man.models[m] && (S.man.runs[m] || []).length);
+  const order = ["hrrr", "rrfs", "rrfsna", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens", "aensm", "epsm", "gfsw", "oisst", "sla", "ifsw"].filter(m => S.man.models[m] && (S.man.runs[m] || []).length);
   const all = []; for (const m of order) for (const c of [...S.man.runs[m]].reverse()) all.push(`${m}/${c}`);
   const qr = Q.get("run"), qm = Q.get("model");
   // 11-01: a ?prod= link with no run/model (e.g. ?prod=waves) opens the first model that has that product
@@ -837,7 +837,7 @@ const allProds = md => md._allP || (md._allP = (() => {
   // 11-15 significant wave height / swell+height: new 14-40 ft colors + ticks, only if the manifest still has the 0-40 / 17-bin scale.
   // Keep the manifest key paths (draw() awaits getKey even when the live key is used); missing @mkeys files would hang the map.
   // The on-canvas key is drawn from levels/colors/ticks (drawViewerKey / Studio colorbar).
-  for (const pid of ["waves", "swellhs"]) { const P = A[pid]; if (P && Array.isArray(P.levels) && P.levels[P.levels.length - 1] === 40 && P.levels.length < 24)
+  for (const pid of ["waves", "swellhs", "eswh"]) { const P = A[pid]; if (P && Array.isArray(P.levels) && P.levels[P.levels.length - 1] === 40 && P.levels.length < 24)
     A[pid] = Object.assign({}, P, WAVES_40P); }
   for (const [k, P] of Object.entries(A)) if (isOldSnowKey(P)) A[k] = Object.assign({}, P, SNOW_84);   // 11-21 snow key to 84 in (SNOW_84 above)
   // 11-04 (Benjamin t2279u "added to the high end of shorter interval like 24 hour precipitation key"): interval precip keys (1 / 3 / 6 / 12 /
@@ -1104,13 +1104,13 @@ const TABS = [
   ["svr", "Severe", ["refc", "refuh", "uh", "uhs", "sbcape", "mucape", "cape3", "srh03", "lr03", "lr75", "epcape", "ltng", "ltng6", "ltgp", "ntstm"]],
   // 11-01 (Benjamin 2:02 AM "We should probably make a waves tab"): ECMWF 0.25 wave products, out of Surface.
   // ECMWF (ifs) only: on other models the tab still shows (dimmed) and opens the newest ECMWF run.
-  ["wav", "Waves", ["waves", "swper", "swellhs", "wavemax", "wavemax24", "ssta", "ssha"]],   // 11-26 (t3413u): + NOAA sea surface height anomaly   // 11-03: + NOAA OISST SST anomaly   // 11-03: NOAA WW3 swell period, wave height + swell period
+  ["wav", "Waves", ["waves", "swper", "swellhs", "wavemax", "wavemax24", "ssta", "ssha", "eswp", "eswh"]],   // 11-26 (t3413u): + NOAA sea surface height anomaly   // 11-03: + NOAA OISST SST anomaly   // 11-03: NOAA WW3 swell period, wave height + swell period
 ];
 const tabOf = pid => (TABS.find(t => t[2].includes(pid)) || ["other"])[0];
 // 11-03 (Benjamin t2228u "Put these products under the waves tab"): NOAA WW3 and NOAA OISST (ocean-only models) live under the Waves tab.
 // Runs picker: on the Waves tab only models with wave products (ECMWF 0.25, NOAA WW3, NOAA OISST); on every other tab the weather models
 // (no WW3 / OISST). The shown run is always listed, so old ?model=gfsw / ?model=oisst / ?run= links still open. Compare frames: unchanged.
-const OCEAN = ["gfsw", "oisst", "sla"], WAVE_TAB = TABS.find(t => t[0] === "wav")[2];
+const OCEAN = ["gfsw", "oisst", "sla", "ifsw"], WAVE_TAB = TABS.find(t => t[0] === "wav")[2];
 const hasWaves = m => { const P = allProds(S.man.models[m] || {}); return WAVE_TAB.some(k => P[k]); };
 const runInTab = (r, tab) => { const m = r.split("/")[0]; if (Q.get("embed")) return true; return tab === "wav" ? hasWaves(m) : !OCEAN.includes(m); };
 S.lastTab = {};
@@ -1852,7 +1852,9 @@ function creditLines(pid, P, towns) {
   if (m === "sla") { L.push("Data courtesy of NOAA; Sentinel data courtesy of Copernicus Program; Generated using AVISO+ products. Altimetry data are provided by the NOAA Laboratory for Satellite Altimetry."); }   // 11-26 (t3413u): required credit + NOAA LSA acknowledgment
   const noaa = S.gapfill ? "Data: NOAA/NCEP RRFS 3 km CONUS and 13 km North American (public domain)."
     : m === "rrfsna" ? "Data: NOAA/NCEP RRFS (public domain)." + (S.gfsFilled ? " GFS fills outside RRFS coverage." : "") : (pid === "t2m" ? "" : m === "sla" ? "Positive = higher than the 1993-2012 average (includes about 4 in of long-term sea level rise)." : "Data: NOAA (public domain).");
-  const a = [ec ? `Data: \u00a9 ${CREDIT_YEAR} ECMWF (www.ecmwf.int), CC BY 4.0. Modified.` : noaa];
+  if (m === "ifsw") { L.push(`Based on data and products of ECMWF, modified (derived swell period/height) \u00b7 \u00a9 ${CREDIT_YEAR} ECMWF \u00b7 ecmwf.int \u00b7 CC BY 4.0`);   // 12-01 (t3514u) experimental swell: required ECMWF credit + disclaimer
+    L.push("ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use."); }
+  const a = [m === "ifsw" ? "" : ec ? `Data: \u00a9 ${CREDIT_YEAR} ECMWF (www.ecmwf.int), CC BY 4.0. Modified.` : noaa];
   if (towns) a.push("Places: GeoNames (geonames.org), CC BY 4.0."); a.push("Basemap: Natural Earth.");
   L.push(a.filter(Boolean).join("  "));
   return L;
@@ -1908,7 +1910,7 @@ function fmtVal(P, v) {   // temp_maps fmt_int / fmt_vis
 // the MODEL value at the buoy point in bold 9.5 pt (same field as the fill, so it matches the colors; not a live observation).
 // Placement: right of the dot, then left / above / below / diagonals; a buoy whose label would touch a city label, another buoy or the
 // map edge is left out. Values: bilinear when the 4 grid points around the buoy are all sea, else the nearest sea point; none -> skipped.
-const WAVE_PIDS = /^(waves|wavemax|wavemax24|swper|swellhs)$/;
+const WAVE_PIDS = /^(waves|wavemax|wavemax24|swper|swellhs|eswp|eswh)$/;
 const WC_BUOYS = ["46041", "46029", "46050", "46006", "46005", "46002", "46059", "46022", "46014", "46013", "46026", "46042", "46028", "46011", "46054",
   "46025", "46047", "46086", "46087", "46089", "46027", "46015", "46229", "46036", "46214"];
 const LOCAL_VIEWS = new Set(["wa", "puget", "newa", "wwa", "coast"]), isWaB = (tag, loc) => tag === "wa" || (loc && /inner/.test(tag || ""));
@@ -2146,7 +2148,7 @@ function drawCoast(ctx, st, D, P, V, LW, LH, WT) {
   ctx.restore();
 }
 const MAXH_PIDS = /^wavemax(24)?$/;   // 11-01: products with the 'Max height: NN ft' line (viewer + Studio)
-const UNITS = { ssta: "\u00b0F", ssha: " in", ivt: " kg/m/s", fog: "", waves: " ft", wavemax: " ft", ehigh: "\u00b0F", elow: "\u00b0F", d2m: "\u00b0F", feels: "\u00b0F", gustmax: " mph", t925w: "\u00b0C", t850w: "\u00b0C", t700w: "\u00b0C", t500w: "\u00b0C", t300w: "\u00b0C", w850: " kt", thick: " dam", slp: " mb", pw: " in", pwa: " in", ptype: "", qpfa: " in", qpfpct: "%", eqpf90: " in", esnow: " in", esnow90: " in", egust90: " mph", epcape: "%", elows: "%", spag: " m", nqpf1: " in", nqpf6: " in", nsnow6: " in", ntstm: "%", nmaxt: "\u00b0F", nmint: "\u00b0F", dsnod: " in", qpf3: " in", qpf12: " in", qpf48: " in", snow1: " in", snow6: " in", gust6: " mph", ltng6: " /km\u00b2/5 min", qpf1: " in", qpf6: " in", qpf24: " in", mslpqpf: " in", t2ma: "\u00b0F", t850a: "\u00b0C", et2sd: "\u00b0F", ep32: "%", ez500: " m", w500: " kt", w300: " kt", w250: " kt", z500anom: " m", mucape: " J/kg", sbcape: " J/kg", ltng: " /km\u00b2/5 min", ltgp: " in", t2m: "\u00b0F", gust10: " mph", aifswind: " mph", t850: "\u00b0C", t700: "\u00b0C", tcc: "%", vis: " mi", ir: "\u00b0C",
+const UNITS = { ssta: "\u00b0F", ssha: " in", eswp: " s", eswh: " ft", ivt: " kg/m/s", fog: "", waves: " ft", wavemax: " ft", ehigh: "\u00b0F", elow: "\u00b0F", d2m: "\u00b0F", feels: "\u00b0F", gustmax: " mph", t925w: "\u00b0C", t850w: "\u00b0C", t700w: "\u00b0C", t500w: "\u00b0C", t300w: "\u00b0C", w850: " kt", thick: " dam", slp: " mb", pw: " in", pwa: " in", ptype: "", qpfa: " in", qpfpct: "%", eqpf90: " in", esnow: " in", esnow90: " in", egust90: " mph", epcape: "%", elows: "%", spag: " m", nqpf1: " in", nqpf6: " in", nsnow6: " in", ntstm: "%", nmaxt: "\u00b0F", nmint: "\u00b0F", dsnod: " in", qpf3: " in", qpf12: " in", qpf48: " in", snow1: " in", snow6: " in", gust6: " mph", ltng6: " /km\u00b2/5 min", qpf1: " in", qpf6: " in", qpf24: " in", mslpqpf: " in", t2ma: "\u00b0F", t850a: "\u00b0C", et2sd: "\u00b0F", ep32: "%", ez500: " m", w500: " kt", w300: " kt", w250: " kt", z500anom: " m", mucape: " J/kg", sbcape: " J/kg", ltng: " /km\u00b2/5 min", ltgp: " in", t2m: "\u00b0F", gust10: " mph", aifswind: " mph", t850: "\u00b0C", t700: "\u00b0C", tcc: "%", vis: " mi", ir: "\u00b0C",
                 refc: " dBZ", qpf: " in", snow: " in", frz: " ft", snowlvl: " ft" };
 // value under the cursor / tap (item 1) and swipe to step (item 6)
 function readout(ev) {
@@ -2156,6 +2158,7 @@ function readout(ev) {
   if (x < 0 || y < 0 || x >= C.st.W || y >= C.st.H) { tip.hidden = true; return; }
   const k = y * C.st.W + x; let v = C.vals[k]; if (!isFinite(v)) { tip.hidden = true; return; }
   let s = (isGustProd(C.P, C.pid) ? String(gustInt(v)) : C.P.fmt ? fmtVal(C.P, v) : C.P.dec ? v.toFixed(C.P.dec) : String(Math.round(v))) + (UNITS[C.pid] || "");
+  if (C.pid === "eswp" && v < 0.5) s = "no distinct swell";   // 12-01 (t3514u): experimental ECMWF swell period, 0 = none found
   if (C.pid === "ssha") s += ` (${v * 2.54 >= 0 ? "+" : ""}${(v * 2.54).toFixed(1)} cm)`;   // 11-26 (t3413u): sea height anomaly in inches, cm beside it
   if (C.pid === "ptype") { const c = Math.round(v), t = ["Rain", "Snow", "Sleet / mix", "Freezing rain"][c >> 4], b = c & 15;
     s = c < 1 || !t || !b ? "No precip" : `${t} \u00b7 ${["", "< 0.01", "0.01-0.02", "0.02-0.05", "0.05-0.1", "0.1-0.2", "0.2-0.4", "0.4+", "0.4+"][b] || ""} in/h`; }
