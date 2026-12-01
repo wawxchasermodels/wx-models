@@ -28,5 +28,5 @@ assert(src.includes('Q.get("barbs") === "0"') && src.includes("vw:barbs"), "togg
 assert(src.includes("S.barbs: barbsPref()") || src.includes("barbs: barbsPref()"), "toggle defaults on");
 assert(src.includes("barbZq() !== S.bzq"), "zoom step redraws the barbs");
 const st = fs.readFileSync(path.join(__dirname, "site/studio.js"), "utf8"); assert(st.includes("window.__studioBarbZq"), "Studio frame magnification hook");
-for (const h of ["index.html", "studio.html"]) { const t = fs.readFileSync(path.join(__dirname, "site", h), "utf8"); assert(t.includes('id="barbtog"') && t.includes('id="barblab"'), h + " checkbox"); assert(t.includes("viewer.js?v=20261201swl4"), h + " token"); }
+for (const h of ["index.html", "studio.html"]) { const t = fs.readFileSync(path.join(__dirname, "site", h), "utf8"); assert(t.includes('id="barbtog"') && t.includes('id="barblab"'), h + " checkbox"); assert(t.includes("viewer.js?v=20261201swl5"), h + " token"); }
 console.log("test_gust_barbs: OK");
