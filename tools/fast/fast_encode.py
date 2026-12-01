@@ -477,7 +477,8 @@ def _eswl(R, m):
     sea = np.isfinite(A["swh"]); pp = np.nan_to_num(A["pp1d"])
     T, Hs = swell_calc(A["swh"], np.nan_to_num(A["mwd"]), pp, [A[b] for b, _ in ESWL_BANDS], np.nan_to_num(u), np.nan_to_num(v))
     th = np.radians(np.nan_to_num(A["mwd"])); du, dv = np.where(sea, -np.sin(th), 0.0), np.where(sea, -np.cos(th), 0.0)
-    R.cache["_eswl"] = r = dict(eswp=np.where(sea, T, -0.5), eswh=np.where(sea, Hs * 3.28084, -0.5), eswu=du, eswv=dv, ehu=du, ehv=dv)
+    # sea with no swell is stored as 0.25 (s / ft), never 0: the 8-bit decode of 0 can land a hair below the first level and paint as land (hover shows "no distinct swell" under 0.5 s)
+    R.cache["_eswl"] = r = dict(eswp=np.where(sea, np.maximum(T, 0.25), -0.5), eswh=np.where(sea, np.maximum(Hs * 3.28084, 0.25), -0.5), eswu=du, eswv=dv, ehu=du, ehv=dv)
     return r
 ESWL_FIELDS = ("eswp", "eswh", "eswu", "eswv", "ehu", "ehv")
 # 11-03: NOAA GFS-Wave (WAVEWATCH III) global 0.25 deg on NOAA's AWS open-data bucket (public domain; NOMADS has the same files)
