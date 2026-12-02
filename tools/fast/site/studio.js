@@ -937,7 +937,7 @@ function renderPass(k) {
   // obs layer legend sits (16:9 bottom-left on the credit line, 9:16 just above the credits), notes + credit in the obs credit block
   // (16:9 bottom-right, 9:16 bottom-left at H-70), same 15 / 14 px credit size. The table then fills the space between header and key.
   const kfs = k === "v" ? 30 : 26, est = /estimated 10:1/.test(D.note);
-  const dl = ["Elevation = highway summit (WSDOT). Temps corrected to summit height.", est ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F." : "", ...cr].filter(Boolean);
+  const dl = ["Elevation = highway summit (WSDOT); Mt. Baker Ski Area = Heather Meadows base (4,300 ft). Temps corrected to summit height.", est ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F." : "", ...cr].filter(Boolean);
   let dfs = k === "v" ? 15 : 14; { const mc0 = document.createElement("canvas").getContext("2d"), dMax = k === "v" ? f.W - 2 * f.pad : Math.round(f.W * 0.52);
     mc0.font = `600 ${dfs}px Montserrat`; while (dfs > 11 && Math.max(...dl.map((l) => mc0.measureText(l).width)) > dMax) { dfs -= 1; mc0.font = `600 ${dfs}px Montserrat`; } }
   const dlh = dfs + 7, KEY = [["s1", "1\u20136\u2033 snow"], ["s2", "6\u201312\u2033"], ["s3", "12\u2033+"], ["fzb", "Freezing level below the pass"]];

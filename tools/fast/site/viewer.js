@@ -3172,9 +3172,9 @@ function mgChart(cv, T, box) {
   const wsum = panels.reduce((a, p) => a + p[1], 0), gap = 40, ph = (H - top - bot - gap * (panels.length - 1)) / wsum;
   const t0 = Date.parse(T.t[0]), t1 = Date.parse(T.t[n - 1]), X = iso => L + (Date.parse(iso) - t0) / Math.max(1, t1 - t0) * (W - L - Rm);
   c.font = `800 ${small ? 14 : 17}px Montserrat`; c.fillStyle = "#f4f2ee"; c.textBaseline = "top";
-  c.fillText(`${MG.town}${T.P.k === "pass" ? " (pass)" : ""} \u2013 ${site} ${MG.run.split("/")[1].slice(8)}Z`, L, 8);
+  c.fillText(`${MG.town}${T.P.k === "pass" ? (MG.town === "Mt. Baker Ski Area" ? " (ski area base)" : " (pass)") : ""} \u2013 ${site} ${MG.run.split("/")[1].slice(8)}Z`, L, 8);
   c.font = `500 ${small ? 10 : 12}px Montserrat`; c.fillStyle = "#a7abb3";
-  c.fillText(`Times are Pacific. ${T.P.c !== undefined ? "Temperature corrected to pass summit height. " : ""}${T.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F." : ""}`, L, small ? 26 : 30);
+  c.fillText(`Times are Pacific. ${T.P.c !== undefined ? `Temperature corrected to ${MG.town === "Mt. Baker Ski Area" ? "ski area base" : "pass summit"} height. ` : ""}${T.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F." : ""}`, L, small ? 26 : 30);
   let y = top;
   const tAxis = yb => {   // hours row + day row (Pacific) under one panel; ticks from clock time, so 3 h / 6 h steps label too
     const x0 = Date.parse(T.t[0]), x1 = Date.parse(T.t[n - 1]), span = (x1 - x0) / 36e5, every = span <= 30 ? 3 : span <= 54 ? 6 : span <= 100 ? 12 : 0;
