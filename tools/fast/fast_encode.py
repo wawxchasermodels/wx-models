@@ -151,21 +151,31 @@ MEM_POINTS = ("Seattle", "Tacoma", "Everett", "Arlington", "Bellingham", "Olympi
               "Bellevue", "Granite Falls", "Mount Vernon", "Leavenworth", "North Bend", "Enumclaw", "Longview", "Centralia", "Port Townsend",
               "Sequim", "Chelan", "Winthrop", "Colville", "Packwood", "Skykomish", "Goldendale", "Shelton", "Monroe",
               "Snoqualmie", "Stevens", "White", "Blewett", "Chinook", "Satus", "Sherman", "Harts", "Wauconda", "Disautel",
-              "Astoria", "Newport OR")
+              "Astoria", "Newport OR", "Mt. Baker Ski Area")
 # Meteogram-only sample points (not drawn as map labels). Official NWS ASOS/AWOS pins
 # (api.weather.gov/stations, retrieved 2026-11-03; same as regions/stations.json).
 # "Newport OR" is distinct from Newport, WA in EXTRA_TOWNS["ewa"] (48.180 N, 117.043 W).
 METEO_POINTS = (
     ("Astoria", 46.15694, -123.8825),      # KAST Astoria Regional Airport
     ("Newport OR", 44.58028, -124.05806),  # KONP Newport Municipal Airport
+    ("Mt. Baker Ski Area", 48.861667, -121.678889),   # Heather Meadows base area, 4,300 ft (mtbaker.us GPS + mountain stats; 3DEP 4,221 ft)
 )
+# 12-02-26 (Benjamin t3522u): Mt. Baker Ski Area is listed like a pass (Pass Forecaster rows + meteograms, elevation = ski area base) but is
+# not a map label. Kind and the pass-height correction (LAPSE_T_F_PER_FT * (model ground - 4,300 ft), as for passes) are fixed per model.
+METEO_KIND = {"Mt. Baker Ski Area": "pass"}
+METEO_C = {"hrrr": {"Mt. Baker Ski Area": -0.06}, "rrfs": {"Mt. Baker Ski Area": -1.53}, "gfs": {"Mt. Baker Ski Area": -2.07},
+           "ifs": {"Mt. Baker Ski Area": -1.37}, "eps": {"Mt. Baker Ski Area": -1.37}, "aens": {"Mt. Baker Ski Area": -1.37},
+           "aifs": {"Mt. Baker Ski Area": -2.52}, "ifs9": {"Mt. Baker Ski Area": -0.16}}   # NBM: none (as for every NBM pass)
 # LCC global (fi_g, fj_g) at those pins (HRRR/RRFS share the 3 km Lambert; NBM is its own).
 # Crop-relative fi,fj = fi_g - crop[0], fj_g - crop[2], then nearest for 3 km grids.
 # Checked 11-28-26 against the live manifest crop and the Newport WA slot (exact match).
 METEO_LCC_IJ = {
-    "hrrr": {"Astoria": (911.1110147189127, 224.78776459662578), "Newport OR": (855.9556477966942, 203.6697754507785)},
-    "rrfs": {"Astoria": (911.1110147189127, 224.78776459662578), "Newport OR": (855.9556477966942, 203.6697754507785)},
-    "nbm":  {"Astoria": (1153.2871848121822, 351.2489043547182), "Newport OR": (1082.2375307626676, 329.9112916071273)},
+    "hrrr": {"Astoria": (911.1110147189127, 224.78776459662578), "Newport OR": (855.9556477966942, 203.6697754507785),
+             "Mt. Baker Ski Area": (993.713788257411, 306.1314464116234)},
+    "rrfs": {"Astoria": (911.1110147189127, 224.78776459662578), "Newport OR": (855.9556477966942, 203.6697754507785),
+             "Mt. Baker Ski Area": (993.713788257411, 306.1314464116234)},
+    "nbm":  {"Astoria": (1153.2871848121822, 351.2489043547182), "Newport OR": (1082.2375307626676, 329.9112916071273),
+             "Mt. Baker Ski Area": (1265.1284697232845, 446.9742283367163)},
 }
 MEM_SCALE = {"2t": 10, "tp": 100, "sf": 10, "10fg": 1, "mx2t": 1, "mn2t": 1, "t850": 10, "gh": 1, "msl": 10, "mucape": 1, "tcc": 1, "pwat": 100}   # stored as ints (value * scale)
 SPAG_LEVELS = (5520, 5760)   # 552 / 576 dam member lines (trough / ridge)
@@ -660,7 +670,7 @@ def roll_ll(v):   # global lat/lon: lon -180.. -> 0..360 (0.25 deg: 1440 columns
 PT_FIELDS = ("t2m", "d2m", "pw", "kinc", "fzinc", "gust", "u10", "v10", "mslp", "apcp", "asnow", "tcc", "frz", "dsnod", "refc", "t850", "mucape",
              "nq1", "nq6", "ns6", "tstm", "maxt", "mint", "t2sd", "p32")
 def meteo_extra_slots(m, crop):
-    """Crop-relative slots for METEO_POINTS (Astoria, Newport OR). Skips a point outside this model's crop."""
+    """Crop-relative slots for METEO_POINTS (Astoria, Newport OR, Mt. Baker Ski Area). Skips a point outside this model's crop."""
     if not crop or m not in MODELS:
         return []
     i0, i1, j0, j1 = crop
@@ -679,7 +689,10 @@ def meteo_extra_slots(m, crop):
         if MD["grid"] == "lcc":
             fi, fj = float(round(fi_g) - i0), float(round(fj_g) - j0)
         if 0 <= fi < ny - 1 and 0 <= fj < nx - 1:
-            out.append(dict(n=name, k="town", fi=fi, fj=fj))
+            t = dict(n=name, k=METEO_KIND.get(name, "town"), fi=fi, fj=fj)
+            c_ = METEO_C.get(m, {}).get(name)
+            if c_ is not None: t["c"] = c_
+            out.append(t)
     return out
 
 def town_points(man, m):

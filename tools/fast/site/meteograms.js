@@ -109,8 +109,9 @@ const MEM_POINTS = ["Seattle", "Tacoma", "Everett", "Arlington", "Bellingham", "
   "Bellevue", "Granite Falls", "Mount Vernon", "Leavenworth", "North Bend", "Enumclaw", "Longview", "Centralia", "Port Townsend",
   "Sequim", "Chelan", "Winthrop", "Colville", "Packwood", "Skykomish", "Goldendale", "Shelton", "Monroe",
   "Snoqualmie", "Stevens", "White", "Blewett", "Chinook", "Satus", "Sherman", "Harts", "Wauconda", "Disautel",
-  "Astoria", "Newport OR"];
-const PLACE_LABEL = { "Newport OR": "Newport, OR (KONP)", "Astoria": "Astoria (KAST)", "Newport": "Newport, WA" };
+  "Astoria", "Newport OR", "Mt. Baker Ski Area"];
+// "Mt. Baker Ski Area" is a pass-kind point (Pass Forecaster row + pass winter charts) but is not a pass: no " Pass" suffix
+const PLACE_LABEL = { "Newport OR": "Newport, OR (KONP)", "Astoria": "Astoria (KAST)", "Newport": "Newport, WA", "Mt. Baker Ski Area": "Mt. Baker Ski Area" };
 const placeLabel = (p) => PLACE_LABEL[p.n] || (p.k === "pass" ? `${p.n} Pass` : p.n);
 function townList(sec, pts) {   // [{id, label, pt, old}]
   const byN = new Map(pts.map((p) => [p.n, p])), out = [], used = new Set();
