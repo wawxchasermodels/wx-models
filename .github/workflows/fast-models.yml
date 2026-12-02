@@ -15,8 +15,8 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "comma list: hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst"
-        default: "hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst"
+        description: "comma list: hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst,sla"
+        default: "hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst,sla"
       minutes:
         description: "time budget per model job"
         default: "40"
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: [hrrr, rrfs, rrfsna, nbm, gfs, ifs, aifs, eps, aens, gfsw, aensm, epsm, oisst]   # 11-09: rrfsna = RRFS 13km North America
+        model: [hrrr, rrfs, rrfsna, nbm, gfs, ifs, aifs, eps, aens, gfsw, aensm, epsm, oisst, sla]   # 11-09: rrfsna = RRFS 13km North America  # 11-26 (t3423u): sla = NOAA sea surface height anomaly, daily
     permissions:
       contents: read
       actions: write   # only for the re-dispatch step below
@@ -40,7 +40,7 @@ jobs:
       WX_CACHE: ${{ github.workspace }}/.wx_cache
       # 11-02: models to skip (comma list). 11-20-26 (Benjamin "ship", t3265u): ECMWF 9 km (ifs9, rides the ifs job) back on, WA-map fields only.
       FAST_PAUSED: ""
-      ON: ${{ contains(format(',{0},', inputs.models || 'hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst'), format(',{0},', matrix.model)) }}
+      ON: ${{ contains(format(',{0},', inputs.models || 'hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst,sla'), format(',{0},', matrix.model)) }}
     steps:
       - uses: actions/checkout@v4
         if: env.ON == 'true'
@@ -64,6 +64,7 @@ jobs:
         run: |
           # 11-03: aensm = AIFS ENS single members (tools/fast/aensm_cycle.py: newest 2 runs, one small file per member per hour)
           if [ "${{ matrix.model }}" = "oisst" ]; then python tools/fast/oisst_cycle.py; exit 0; fi   # 11-03: NOAA OISST SST anomaly (daily)
+          if [ "${{ matrix.model }}" = "sla" ]; then python tools/fast/sla_cycle.py; exit 0; fi   # 11-26 (t3423u): NOAA sea surface height anomaly (daily)
           if [ "${{ matrix.model }}" = "aensm" ]; then python tools/fast/aensm_cycle.py --minutes "${{ inputs.minutes || '40' }}" --workers 4; exit 0; fi
           # 11-03: epsm = ECMWF EPS single members (tools/fast/epsm_cycle.py: newest 2 00Z/12Z runs, one 2-tile WebP per member per hour)
           if [ "${{ matrix.model }}" = "epsm" ]; then python tools/fast/epsm_cycle.py --minutes "${{ inputs.minutes || '40' }}" --workers 4; exit 0; fi
