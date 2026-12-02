@@ -68,6 +68,10 @@ MODELS = {   # grid "lcc" = HRRR 3 km, "ll" = 0.25 deg global (lat 90 -> -90, lo
     # 11-03 (Benjamin t2169u, waves tab): NOAA OISST v2.1 daily sea surface temperature anomaly (NCEI, public domain), regridded from its
     # 0.125-offset 0.25 deg grid to the GFS 0.25 deg grid (same crop / layers); one "run" = the newest 14 daily analyses (tools/fast/oisst.py)
     "oisst": dict(grid="ll", views=GLOBAL_VIEWS, cycles=(0,), steps=list(range(0, 14 * 24, 24)), keep=1, grid_from="gfs", note="daily analyses, newest 14 days"),
+    # 12-01 (Benjamin t3514u): EXPERIMENTAL ECMWF swell period + swell height >= 10 s, derived from the free IFS wave stream (pp1d, period-band heights h1012..h2530,
+    # mean direction) and the 10 m wind (oper stream). Own model so no ECMWF run in R2 changes; hidden preview only (site-shipped pdata), 0.25 deg like "ifs"
+    "ifsw": dict(grid="ll", views=("puget", "wa", "wwa", "ewa", "passes", "newa", "lm", "bc", "pnwt", "pnw", "wc", "na"), cycles=(0, 12), steps=list(range(3, 145, 3)), keep=1, grid_from="ifs",
+                 note="experimental swell, 0-144 h"),
 }
 MINFO = {"rrfsna": dict(name="NOAA RRFS", site="RRFS NA", res="13 km", noaa=True),
          "aens": dict(name="ECMWF AIFS Ensemble", site="AIFS ENS", res="0.25\u00b0 \u00b7 50 members", credit_as="aifs"),
@@ -75,7 +79,8 @@ MINFO = {"rrfsna": dict(name="NOAA RRFS", site="RRFS NA", res="13 km", noaa=True
          "eps": dict(name="ECMWF Ensemble", site="ECMWF EPS", res="0.25\u00b0 \u00b7 50 members", credit_as="ifs"),
          "ifs9": dict(name="ECMWF IFS", site="ECMWF 9 km", res="9 km (0.1\u00b0)", credit_as="ifs"),
          "gfsw": dict(name="NOAA WaveWatch III", site="NOAA WW3", res="0.25\u00b0", noaa=True),
-         "oisst": dict(name="NOAA OISST v2.1", site="NOAA OISST", res="0.25\u00b0 daily", noaa=True)}
+         "oisst": dict(name="NOAA OISST v2.1", site="NOAA OISST", res="0.25\u00b0 daily", noaa=True),
+         "ifsw": dict(name="ECMWF Swell (exp.)", site="ECMWF Swell exp.", res="0.25\u00b0", credit_as="ifs")}
 def as_model(m): return MODELS.get(m, {}).get("as_model", m)   # ifs9 = IFS (same fields / products / units), only the files differ
 def minfo(m):
     import menu_maps as M
@@ -423,6 +428,56 @@ def _wave(R, m):
     R.cache["_wave"] = r = dict(swh=np.where(sea, out["swh"] * 3.28084, -0.5), wdu=np.where(sea, -np.sin(th), 0.0), wdv=np.where(sea, -np.cos(th), 0.0),
                                 mwp=np.where(sea, np.nan_to_num(out["mwp"]), 0.0))
     return r
+# 12-01 (Benjamin t3514u) EXPERIMENTAL swell period / swell height from the free ECMWF IFS wave stream (model "ifsw"). Not a spectral partition:
+#   swell height  = sqrt(sum of the 10 s+ period-band heights squared)  (h1012 h1214 h1417 h1721 h2125 h2530; swell under 10 s is not resolved)
+#   swell period  = pp1d where the peak is >= 10 s; else the centre period of the strongest 10 s+ band if those bands hold >= 15 % of the wave energy
+#                   (swh^2) (a long swell hiding under a wind-sea peak); else pp1d only if the peak passes the wave-age test
+#                   c_p = g Tp / 2 pi  >  1.2 U10 cos(mwd - wind dir) (cos floored at 0.1); else no swell (0 s, drawn as no swell)
+# Validated 11-29..12-01 against NDBC 46002/46005/46029/46041 swell period: MAE 0.9 s (see PREVIEW_swell_euro_20261201.md).
+ESWL_URL = "https://data.ecmwf.int/forecasts/{d}/{h:02d}z/ifs/0p25/{st}/{d}{h:02d}0000-{s}h-{st}-fc"
+ESWL_BANDS = (("h1012", 11.0), ("h1214", 13.0), ("h1417", 15.5), ("h1721", 19.0), ("h2125", 23.0), ("h2530", 27.5))
+ESWL_WIND_AGE, ESWL_MIN_FRAC = 1.2, 0.15
+def _ec_grid(base, idx, par):
+    import temp_maps as TM, eccodes as ec
+    r = next((x for x in idx if x["param"] == par), None)
+    if r is None: raise KeyError("eswl " + par)
+    g = ec.codes_new_from_message(TM.get(base + ".grib2", (r["_offset"], r["_offset"] + r["_length"] - 1)))
+    ni, nj = ec.codes_get(g, "Ni"), ec.codes_get(g, "Nj"); lo0 = ec.codes_get(g, "longitudeOfFirstGridPointInDegrees")
+    d = ec.codes_get(g, "iDirectionIncrementInDegrees"); mv = ec.codes_get(g, "missingValue")
+    v = ec.codes_get_values(g).reshape(nj, ni).astype(float); ec.codes_release(g)
+    v[v == mv] = np.nan; lon = (lo0 + d * np.arange(ni) + 180) % 360 - 180; return v[:, np.argsort(lon)]
+def swell_calc(swh, mwd, pp1d, bands, u10, v10):
+    """Experimental swell period (s; 0 = no distinct swell) and swell height (m) from IFS wave fields (m, deg, s) and the 10 m wind (m/s). Pure numpy, unit-tested."""
+    g = 9.80665; Tc = np.array([c for _, c in ESWL_BANDS])
+    E = np.stack([np.nan_to_num(b) ** 2 for b in bands]); El = E.sum(0); Et = np.nan_to_num(swh) ** 2
+    Tb = Tc[E.argmax(0)]; U = np.hypot(u10, v10)
+    wdir = (np.degrees(np.arctan2(-u10, -v10))) % 360   # direction the wind blows FROM
+    cosd = np.maximum(np.cos(np.radians(mwd - wdir)), 0.1)
+    swellpeak = pp1d * g / (2 * np.pi) > ESWL_WIND_AGE * U * cosd
+    long_ok = El >= ESWL_MIN_FRAC * np.maximum(Et, 1e-9)
+    T = np.where(pp1d >= 10, pp1d, np.where(long_ok, Tb, np.where(swellpeak, pp1d, 0.0)))
+    return np.where(np.isfinite(T), T, 0.0), np.sqrt(El)
+def _eswl(R, m):
+    """Model "ifsw": experimental ECMWF swell period (s) and swell height >= 10 s (ft), plus the mean wave direction as arrows (two copies, one per packed product). Land -0.5."""
+    if m != "ifsw": raise KeyError("eswl")
+    if "_eswl" in R.cache: return R.cache["_eswl"]
+    import temp_maps as TM
+    d, h = f"{R.c:%Y%m%d}", R.c.hour; wb = ESWL_URL.format(d=d, h=h, st="wave", s=R.s); ob = ESWL_URL.format(d=d, h=h, st="oper", s=R.s)
+    try:
+        widx = [json.loads(l) for l in TM.get(wb + ".index").decode().splitlines()]; oidx = [json.loads(l) for l in TM.get(ob + ".index").decode().splitlines()]
+    except Exception as e:
+        if "404" in str(e): raise KeyError("eswl")
+        raise
+    A = {p: _ec_grid(wb, widx, p) for p in ("swh", "mwd", "pp1d") + tuple(b for b, _ in ESWL_BANDS)}
+    u, v = _ec_grid(ob, oidx, "10u"), _ec_grid(ob, oidx, "10v")
+    assert u.shape == A["swh"].shape == v.shape, (u.shape, A["swh"].shape)
+    sea = np.isfinite(A["swh"]); pp = np.nan_to_num(A["pp1d"])
+    T, Hs = swell_calc(A["swh"], np.nan_to_num(A["mwd"]), pp, [A[b] for b, _ in ESWL_BANDS], np.nan_to_num(u), np.nan_to_num(v))
+    th = np.radians(np.nan_to_num(A["mwd"])); du, dv = np.where(sea, -np.sin(th), 0.0), np.where(sea, -np.cos(th), 0.0)
+    # sea with no swell is stored as 0.25 (s / ft), never 0: the 8-bit decode of 0 can land a hair below the first level and paint as land (hover shows "no distinct swell" under 0.5 s)
+    R.cache["_eswl"] = r = dict(eswp=np.where(sea, np.maximum(T, 0.25), -0.5), eswh=np.where(sea, np.maximum(Hs * 3.28084, 0.25), -0.5), eswu=du, eswv=dv, ehu=du, ehv=dv)
+    return r
+ESWL_FIELDS = ("eswp", "eswh", "eswu", "eswv", "ehu", "ehv")
 # 11-03: NOAA GFS-Wave (WAVEWATCH III) global 0.25 deg on NOAA's AWS open-data bucket (public domain; NOMADS has the same files)
 WW3_URL = "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{d}/{h:02d}/wave/gridded/gfswave.t{h:02d}z.global.0p25.f{s:03d}.grib2"
 WW3_PARS = {"swh": "HTSGW:surface", "dir": "DIRPW:surface", "swper": "SWPER:1 in sequence", "swdir": "SWDIR:1 in sequence",
@@ -454,7 +509,7 @@ def _wv(R, m): return _ww3(R, m) if m == "gfsw" else _wave(R, m)
 class _WaveOnlyR:   # gfsw: no atmosphere reader, the wave getters fetch their own GRIB ranges
     def __init__(self, c, s): self.c, self.s, self.cache, self.bytes = c, s, {}, 0
 GFSW_FIELDS = ("swh", "wdu", "wdv", "swper", "swdu", "swdv")
-def key_field(m): return "swh" if m == "gfsw" else "t2m"
+def key_field(m): return "swh" if m == "gfsw" else "eswh" if m == "ifsw" else "t2m"
 IVT_P = (1000, 925, 850, 700, 600, 500, 400, 300)
 def _ivt(R, m):
     """Integrated vapor transport (kg/m/s), east and north parts: (1/g) * integral of q*V dp, 1000-300 mb, trapezoid over the
@@ -568,6 +623,8 @@ FIELDS = {   # name: (getter, units)
     "kinc": (_kinc, "in"), "fzinc": (_fzinc, "in"),
     "swh": (lambda R, m: _wv(R, m)["swh"], "ft"), "wdu": (lambda R, m: _wv(R, m)["wdu"], "1"), "wdv": (lambda R, m: _wv(R, m)["wdv"], "1"),
     "swper": (lambda R, m: _ww3(R, m)["swper"], "s"), "swdu": (lambda R, m: _ww3(R, m)["swdu"], "1"), "swdv": (lambda R, m: _ww3(R, m)["swdv"], "1"),
+    "eswp": (lambda R, m: _eswl(R, m)["eswp"], "s"), "eswh": (lambda R, m: _eswl(R, m)["eswh"], "ft"), "eswu": (lambda R, m: _eswl(R, m)["eswu"], "1"),
+    "eswv": (lambda R, m: _eswl(R, m)["eswv"], "1"), "ehu": (lambda R, m: _eswl(R, m)["ehu"], "1"), "ehv": (lambda R, m: _eswl(R, m)["ehv"], "1"),
     "ivtu": (lambda R, m: _ivt(R, m)[0], "kg/m/s"), "ivtv": (lambda R, m: _ivt(R, m)[1], "kg/m/s"),
     # ECMWF ENS (model "eps" only)
     "t2sd": (_ens("t2sd"), "F"), "p32": (_ens("p32"), "%"), "z5sd": (_ens("z5sd"), "m"),
@@ -585,6 +642,7 @@ PACKS = {"wind": ("mslp", "u10", "v10"), "aloft": ("t850", "t700", "frz"), "accu
          "emsl": ("mslp", "t850", "lowp"), "ecape": ("mucape", "pcape"),
          "w850": ("u850", "v850", "t925"), "w925": ("u925", "v925", "z1000"), "w700": ("u700", "v700", "t500"), "w300": ("u300", "v300", "t300"),
          "etx": ("maxt", "mint"), "moist": ("d2m", "pw", "prt"), "kfz": ("kinc", "fzinc"), "ivt": ("ivtu", "ivtv"), "wave": ("swh", "wdu", "wdv"), "swell": ("swper", "swdu", "swdv"),
+         "eswlp": ("eswp", "eswu", "eswv"), "eswlh": ("eswh", "ehu", "ehv"),
          "nbm1": ("t2m", "gust", "tcc"), "svr": ("uh", "cape3", "srh03"), "lapse": ("lr03", "lr75"), "nbm2": ("nq1", "nq6", "ns6"), "nbm3": ("tstm", "maxt", "mint")}
 
 IFS9_SKIP = {"swh", "wdu", "wdv"}   # ECMWF waves are 0.25 deg only (separate WAM files): not on the 9 km grid
@@ -654,12 +712,13 @@ def step_job(args):
     c = dt.datetime.strptime(c_str, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc)
     i0, i1, j0, j1 = crop; t = time.time(); ranges, sizes, q = {}, {}, {}
     _patch_models(M)
-    try: R = EpsReader(c, s, m, crop, P) if m in ("eps", "aens") else NbmReader(c, s) if m == "nbm" else _WaveOnlyR(c, s) if m == "gfsw" else M.Reader(m, c, s)
+    try: R = EpsReader(c, s, m, crop, P) if m in ("eps", "aens") else NbmReader(c, s) if m == "nbm" else _WaveOnlyR(c, s) if m in ("gfsw", "ifsw") else M.Reader(m, c, s)
     except Exception as e: return s, None, str(e), 0, 0
     mg = as_model(m)   # getters see "ifs" for ifs9 (same params / units); R reads the 0.1 deg files
     for name, (get, units) in (NBM_FIELDS if m == "nbm" else dict(FIELDS, **ENS_FIELDS) if m in ("eps", "aens") else FIELDS).items():
         if m == "ifs9" and (name in IFS9_SKIP or name not in IFS9_ONLY): continue
         if m == "gfsw" and name not in GFSW_FIELDS: continue
+        if m == "ifsw" and name not in ESWL_FIELDS: continue
         try: a = get(R, mg)
         except (KeyError, StopIteration): continue
         except Exception as e:
@@ -1386,6 +1445,16 @@ def static(m, out, views_only=None, x2_only=False):
                         isobars=SWP_ISO,
                         extra="shaded = significant wave height  \u00b7  lines = swell period every 2 s"
                         "  \u00b7  arrows = swell direction  \u00b7  up to {hi} ft in view", pct=[0, 99.9], towns="none", only=("gfsw",)),
+        # 12-01 (Benjamin t3514u): EXPERIMENTAL ECMWF swell period / swell height >= 10 s derived from the free IFS wave stream (model "ifsw", hidden preview)
+        "eswp": dict(title="ECMWF Swell Period (experimental)", fields=["eswp", "eswu", "eswv"], key="Swell period (s)", ticks=[4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 25],
+                     tickfmt=True, **table(SWP_L, CM["swper"], "max"), isobars=dict(SWP_ISO, field="eswp"), cmap_of="swper",
+                     barbs=dict(u="eswu", v="eswv", color="#1b1d22", length=HS.BARB_LENGTH, lw=1.0, arrows=True, min=0.5, ref=1, fixed=True),
+                     extra="EXPERIMENTAL, from ECMWF wave + wind data  \u00b7  lines every 2 s  \u00b7  arrows = mean wave direction"
+                     "  \u00b7  up to {hi} s in view", pct=[0, 99.9], dec=0, only=("ifsw",)),
+        "eswh": dict(title="ECMWF Swell Height \u2265 10 s (experimental)", fields=["eswh", "ehu", "ehv"], key="Swell height (ft)", ticks=WV_PK_T,
+                     tickfmt=True, keyver="_40p", **table(WV_PK_L, CM["waves"], "max"), cmap_of="waves",
+                     barbs=dict(u="ehu", v="ehv", color="#1b1d22", length=HS.BARB_LENGTH, lw=1.0, arrows=True, min=0.5, ref=1, fixed=True),
+                     extra="EXPERIMENTAL, 10 s+ waves only  \u00b7  arrows = mean wave direction  \u00b7  up to {hi} ft in view", pct=[0, 99.9], only=("ifsw",)),
         # 11-03 (Benjamin t2169u): NOAA OISST v2.1 daily SST anomaly (land is below min_show: the basemap shows through)
         "ssta": dict(title="Sea Surface Temperature Anomaly", fields=["ssta"], key="SST anomaly (\u00b0F)", ticks=[-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7],
                      tickfmt=True, **table(SSTA_L, CM["ssta"], "both"), min_show=-8.0, dec=1,
@@ -1504,6 +1573,7 @@ def static(m, out, views_only=None, x2_only=False):
         prods = {k: v for k, v in prods.items() if set(v["fields"]) <= set(GFSW_FIELDS)}
         if "waves" in prods: prods["waves"]["extra"] = "arrows = primary wave direction  \u00b7  up to {hi} ft in view"
     if m == "oisst": prods = {k: v for k, v in prods.items() if k == "ssta"}
+    if m == "ifsw": prods = {k: v for k, v in prods.items() if k in ("eswp", "eswh")}
     if m == "ifs9":   # 9 km: no waves (0.25 deg only) and no anomalies (would need 0.1 deg climatology files: more R2 space)
         prods = {k: v for k, v in prods.items() if not v.get("clim") and not set(v["fields"]) & IFS9_SKIP}
     if m == "nbm":   # National Blend: its own period fields (1/6 h precip, 6 h snow, 3 h thunder, 12 h max/min)
@@ -1618,7 +1688,7 @@ def static(m, out, views_only=None, x2_only=False):
     if "ntstm" in prods: prods["ntstm"]["min_show"] = 10
     for k in ("uh", "uhs", "cape3", "srh03", "refuh"):
         if k in prods: prods[k]["min_show"] = prods[k]["levels"][0]
-    for k in ("waves", "wavemax", "wavemax24", "swper", "swellhs"):   # land (swh -0.5) drawn in the basemap land tone (11-01: wavemax24 too, its land was black)
+    for k in ("waves", "wavemax", "wavemax24", "swper", "swellhs", "eswp", "eswh"):   # land (swh -0.5) drawn in the basemap land tone (11-01: wavemax24 too, its land was black)
         if k in prods: prods[k]["under"] = "#ece8df"
     for k in ("fog", "ivt"):   # light below the first level (old site: clear over the light basemap)
         if k in prods: prods[k]["under"] = "#f4f5f7"
@@ -1754,7 +1824,7 @@ def steps(m, cycle, want, out, workers, only_missing=True, deadline=None):
                runline=f"{MM['name']} {MM['res']} {c:%HZ} run {c.astimezone(PT):%-m-%-d-%y (%-I %p PT)}", steps=ordered,
                complete=len(ordered) == len(want), expected=len(want), file="single/{name}_f{f:03d}.png",
                points=[{k: v for k, v in p_.items() if k in ("n", "k", "c")} for p_ in town_points(man, m)], pts_file="single/pts_f{f:03d}.json")
-    if m == "gfsw": run.pop("points"); run.pop("pts_file")   # wave-only model: no town meteogram points
+    if m in ("gfsw", "ifsw"): run.pop("points"); run.pop("pts_file")   # wave-only model: no town meteogram points
     json.dump(run, open(rj, "w"), indent=1)
     return run, new
 

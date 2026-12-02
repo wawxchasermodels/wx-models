@@ -20,6 +20,7 @@ def avail(m, c, s):
         if m in FE.NOAA: u = M.MODELS[m]["url"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
         elif m in ("eps", "aens"): u = FE.ENS_SRC[m][0].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".index"
         elif m == "nbm": u = FE.NBM_URL.format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
+        elif m == "ifsw": u = FE.ESWL_URL.format(d=f"{c:%Y%m%d}", h=c.hour, st="wave", s=s) + ".index"   # 12-01 (Benjamin t3515u): experimental ECMWF swell rides the ECMWF job; its wave file is the source
         elif m == "gfsw": u = FE.WW3_URL.format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"   # 11-03 NOAA WaveWatch III (GFS-Wave)
         else: u = TM.MODELS[m]["url"]["sfc"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".index"
         TM.get(u, (0, 10)); return True
@@ -37,7 +38,7 @@ LASTMAN = {}
 MAN_EVERY = 300   # s between manifest rewrites while a run is coming in (run.json is updated every chunk)
 # --watch: minutes after the cycle time when the first step is usually out (measured 10-31 from R2 upload times and the
 # NOAA / ECMWF open-data files); watching starts WATCH_EARLY min before that, and stops WATCH_SPAN h after it or when complete
-DUE_MIN = {"hrrr": 45, "rrfs": 60, "rrfsna": 70, "nbm": 55, "gfs": 200, "ifs": 330, "ifs9": 420, "aifs": 320, "eps": 380, "aens": 350, "gfsw": 215}
+DUE_MIN = {"hrrr": 45, "rrfs": 60, "rrfsna": 70, "nbm": 55, "gfs": 200, "ifs": 330, "ifs9": 420, "ifsw": 345, "aifs": 320, "eps": 380, "aens": 350, "gfsw": 215}
 WATCH_EARLY, WATCH_SPAN = 60, 6
 
 def run_due(s3, m):
@@ -75,6 +76,8 @@ def main():
     models = a.models.split(",")
     # ECMWF 9 km (ifs9) rides the ECMWF job (no workflow change): after "ifs", once its static layers are in the manifest
     if "ifs" in models and "ifs9" not in models: models.insert(models.index("ifs") + 1, "ifs9")
+    # 12-01 (Benjamin t3515u "go for it"): experimental ECMWF swell period / height (ifsw) rides the ECMWF job too (no workflow change): after ifs9, once its static layers are in the manifest
+    if "ifs" in models and "ifsw" not in models: models.insert(models.index("ifs") + 2, "ifsw")
     # 11-02 (Benjamin 10:32 AM): models listed in env FAST_PAUSED (comma list, set in fast-models.yml) are skipped entirely.
     # ECMWF 9 km is paused: its source kept answering 503 and the ECMWF job hit the 50 min timeout. Re-enable: remove ifs9 there.
     paused = {x.strip() for x in os.environ.get("FAST_PAUSED", "").split(",") if x.strip()}
