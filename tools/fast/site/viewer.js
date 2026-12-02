@@ -3117,14 +3117,24 @@ const snowWin = (T, f0, f1) => T.snow ? sumWin(T, T.snow, f0, f1) : sum6(T, T.sn
 const pcpWin = (T, f0, f1) => T.pcp6 ? sum6(T, T.pcp6, f0, f1) : sumWin(T, T.pcp, f0, f1);
 const ext = (T, a, f0, f1, fn) => { if (!a) return null; const v = a.filter((x, k) => x != null && T.f[k] > f0 && T.f[k] <= f1); return v.length ? fn(...v) : null; };
 
+// 12-02 (Benjamin t3518u "Make it so this view is available on the eps, just show the mean"): the EPS member / AIFS ENS member
+// views carry no town or pass points, so Pass Forecaster / Meteogram fell back to the newest HRRR run. They now open on the ensemble
+// MEAN run of the same cycle (eps / aens, which carry the points); no new data, read-only.
+const MG_MEAN_LABEL = new Set(["eps", "aens"]);   // ensemble runs: the table and meteogram show the ensemble mean only
+const MG_MEAN_OF = { epsm: "eps", aensm: "aens" };
+function mgRunFor(sr) {
+  const [m, c] = String(sr || "").split("/"), mm = MG_MEAN_OF[m], rs = mgRuns();
+  if (mm) { if (rs.includes(`${mm}/${c}`)) return `${mm}/${c}`; const any = rs.find(r => r.startsWith(mm + "/")); if (any) return any; }
+  return rs[0] || sr;
+}
 function mgOpen(kind) {
-  mgClose(); MG.open = kind; try { if (!Q.get("studio") && !Q.get("embed")) sessionStorage.setItem("vw:mg", kind); } catch (e) { /* private mode */ } MG.run = S.runs[S.run] && S.runs[S.run].points ? S.run : (mgRuns()[0] || S.run);
+  mgClose(); MG.open = kind; try { if (!Q.get("studio") && !Q.get("embed")) sessionStorage.setItem("vw:mg", kind); } catch (e) { /* private mode */ } MG.run = S.runs[S.run] && S.runs[S.run].points ? S.run : mgRunFor(S.run);
   const o = document.createElement("div"); o.id = "mg";
   o.innerHTML = `<div class="mg-top"><b>${kind === "pass" ? "Pass Forecaster" : "Meteogram"}</b>
     <label>Model <select id="mgrun"></select></label>${kind === "pass" ? "" : `<label>Place <select id="mgtown"></select></label>`}
     <a id="mgpage" href="meteograms" title="Full meteograms page (old-site layout: plumes, member grids, multi-run)"><span class="lg">Meteograms page</span><span class="sm">Full page</span></a><button type="button" id="mgsave" title="Save this graphic as a picture (phones: Share / Save Image)">Save image</button><button type="button" id="mgx">Close</button></div><div id="mgbody"><div class="mg-msg">Loading\u2026</div></div>`;
   document.body.appendChild(o); $("mgx").onclick = mgClose; $("mgsave").onclick = mgSave;
-  const runLabel = r => { const [m, c] = r.split("/"); return `${S.man.models[m].site} ${c.slice(8)}Z ${c.slice(4, 6)}-${c.slice(6, 8)}`; };
+  const runLabel = r => { const [m, c] = r.split("/"); return `${S.man.models[m].site}${MG_MEAN_LABEL.has(m) ? " mean" : ""} ${c.slice(8)}Z ${c.slice(4, 6)}-${c.slice(6, 8)}`; };
   const rs = mgRuns(); if (!rs.includes(MG.run)) rs.unshift(MG.run);
   fill($("mgrun"), rs.map(r => [r, runLabel(r)]), MG.run);
   $("mgrun").onchange = e => { MG.run = e.target.value; mgDraw(); };
@@ -3312,7 +3322,7 @@ async function passTable(body, D) {
       if (passes.some(p => lo(p) != null)) { frzOf = lo; frzSrc = `${S.man.models[m].site} ${c.slice(8)}Z`; break; }
     }
   }
-  let h = `<div class="mg-note">Run start ${fmtPT(new Date(Date.parse(T0.t[0]) - T0.f[0] * 36e5).toISOString(), { weekday: "short", month: "numeric", day: "numeric", hour: "numeric" })} PT. Elevation = highway summit (WSDOT). Temperatures corrected to summit height. Freezing level shaded blue when it is below the pass. ${T0.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F. " : ""}Tap a pass for its meteogram.</div>
+  let h = `<div class="mg-note">Run start ${fmtPT(new Date(Date.parse(T0.t[0]) - T0.f[0] * 36e5).toISOString(), { weekday: "short", month: "numeric", day: "numeric", hour: "numeric" })} PT. Elevation = highway summit (WSDOT). Temperatures corrected to summit height. Freezing level shaded blue when it is below the pass. ${MG_MEAN_LABEL.has(MG.run.split("/")[0]) ? "Ensemble mean of all members. " : ""}${T0.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F. " : ""}Tap a pass for its meteogram.</div>
   <div class="mg-scroll"><table class="pf"><thead><tr><th>Pass<br><small>summit ft</small></th><th>Freezing lvl<br><small>lowest ft, ${span} h${frzSrc ? `<br>from ${frzSrc}` : ""}</small></th>${wins.map((w, k) => `<th>Snow \u2033<br><small>${hdr[k]}</small></th>`).join("")}${T0.kuch ? wins.map((w, k) => `<th>Kuchera \u2033<br><small>${hdr[k]}</small></th>`).join("") : ""}<th>Low \u00b0F<br><small>first ${span} h</small></th><th>High \u00b0F<br><small>first ${span} h</small></th><th>Precip \u2033<br><small>first ${span} h</small></th><th>Max gust<br><small>mph, ${span} h</small></th></tr></thead><tbody>`;
   for (const p of passes) { const T = mgTown(D, p.n), sn = wins.map(([a, b]) => snowWin(T, a, b)), el = PASS_ELEV[p.n], fz = frzOf(p);
     const col = x => x == null ? "" : x >= 12 ? ' class="s3"' : x >= 6 ? ' class="s2"' : x >= 1 ? ' class="s1"' : "";
@@ -3323,7 +3333,7 @@ async function passTable(body, D) {
 }
 // 11-04 (Benjamin t2292u "Pass forecaster mode needs to have a studio tab usable for both views"): Studio > Pass Forecaster builds the same
 // table (same data, same freezing-level borrowing) into a detached box and draws it in both frames. These hooks only read data.
-window.studioPassRuns = () => mgRuns().map(r => { const [m, c] = r.split("/"); return [r, `${S.man.models[m].site} ${c.slice(8)}Z ${c.slice(4, 6)}-${c.slice(6, 8)}`]; });
+window.studioPassRuns = () => mgRuns().map(r => { const [m, c] = r.split("/"); return [r, `${S.man.models[m].site}${MG_MEAN_LABEL.has(m) ? " mean" : ""} ${c.slice(8)}Z ${c.slice(4, 6)}-${c.slice(6, 8)}`]; });
 window.studioPassBuild = async (run, body) => { MG.open = "pass"; MG.run = run; const D = await mgSeries(run).catch(() => null); if (MG.run !== run) return false;
   if (!D) { body.innerHTML = ""; return false; } await passTable(body, D); MG.open = null; return true; };
 window.studioRunText = r => mgRunText(r);
