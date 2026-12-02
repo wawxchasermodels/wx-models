@@ -70,8 +70,8 @@ MODELS = {   # grid "lcc" = HRRR 3 km, "ll" = 0.25 deg global (lat 90 -> -90, lo
     "oisst": dict(grid="ll", views=GLOBAL_VIEWS, cycles=(0,), steps=list(range(0, 14 * 24, 24)), keep=1, grid_from="gfs", note="daily analyses, newest 14 days"),
     # 12-01 (Benjamin t3514u): EXPERIMENTAL ECMWF swell period + swell height >= 10 s, derived from the free IFS wave stream (pp1d, period-band heights h1012..h2530,
     # mean direction) and the 10 m wind (oper stream). Own model so no ECMWF run in R2 changes; hidden preview only (site-shipped pdata), 0.25 deg like "ifs"
-    "ifsw": dict(grid="ll", views=("puget", "wa", "wwa", "ewa", "passes", "newa", "lm", "bc", "pnwt", "pnw", "wc", "na"), cycles=(0, 12), steps=list(range(3, 145, 3)), keep=1, grid_from="ifs",
-                 note="experimental swell, 0-144 h"),
+    "ifsw": dict(grid="ll", views=("puget", "wa", "wwa", "ewa", "passes", "newa", "lm", "bc", "pnwt", "pnw", "wc", "na"), cycles=(0, 12), steps=list(range(3, 145, 3)) + list(range(150, 361, 6)), keep=1, grid_from="ifs",
+                 note="experimental swell, 3-hourly to F+144 then 6-hourly to F+360 (same steps as the ECMWF 00/12Z run; wave stream has the six period bands to F+360)"),
     # 11-26 (Benjamin t3413u): NOAA CoastWatch / NESDIS-STAR multi-mission altimeter sea level anomaly (RADS NRT SLA, 0.25 deg, public), regridded to the GFS
     # 0.25 deg grid like OISST. Waves tab, next to the SST anomaly. Views where a 0.25 deg altimetry grid reads well: NE Pacific, North Pacific, West
     # Coast, Pacific NW (no Washington / Puget Sound / BC frames: 1-2 grid cells across the whole coast). One "run" = the newest 14 daily maps (tools/fast/sla.py)
