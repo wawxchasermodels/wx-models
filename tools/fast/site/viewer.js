@@ -569,6 +569,8 @@ async function boot() {
   if (ap && ap.towns) TOWN_AIRPORTS = ap.towns;
   WA_PASS_EXTRAS = px;
   if (PV && PV.studio && sv) Object.assign(sv.models || (sv.models = {}), PV.studio);   // 11-03 preview supplement: Studio wide view
+  { const sx = await fetch("slayers/static/studio_ifsw.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null);   // 12-01 (t3515u): Studio wide view of the experimental ECMWF swell (shipped with the site: no studio_views.json write)
+    if (sx && sx.models && sv) for (const k of Object.keys(sx.models)) if (!(sv.models || (sv.models = {}))[k]) sv.models[k] = sx.models[k]; }
   S.man = addStudioViews(waveViews(viewFixes(applyWaPassExtras(mergeRunsX(man), WA_PASS_EXTRAS), vf), wv), sv);
   // runs: "model/cycle", newest first per model; models in a fixed order
   const order = ["hrrr", "rrfs", "rrfsna", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens", "aensm", "epsm", "gfsw", "oisst", "sla", "ifsw"].filter(m => S.man.models[m] && (S.man.runs[m] || []).length);
