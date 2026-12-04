@@ -176,9 +176,6 @@ function townFitOne(items, towns, LW, LH, dpi, inData) {
   for (const n of orphans) { const d = got.get("\u0000" + n.t);
     if (d && inData && !inData(d.x * LW, d.y * LH)) { claimed.add(d); continue; }   // no model data there: the name stays, as it always has
     if (n.style === "italic") { if (d) claimed.add(d); continue; }                   // name-only pass / water labels
-    // t3585u: extra tight towns copied from Pacific NW (high-res) have no number slots yet.
-    // Keep them as roman names + dots (name_only); do not italicize and do not list them as bad.
-    if (n.name_only) { if (d) claimed.add(d); continue; }
     bad.push(`${n.t}: name has no value of its own`); dropNames.add(n.t); }
   return { bad, skip, dropNames, claimed, mode, dot: got };
 }
