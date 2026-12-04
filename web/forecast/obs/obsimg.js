@@ -220,8 +220,8 @@ const ObsImg = (() => {
     return `${STAR(sec, band)}${y}${p(j, 3)}${p(d.getUTCHours(), 2)}${p(d.getUTCMinutes(), 2)}_${satOf(sec)}-ABI-${TAG(sec)}-${band}-${SEC[sec].sz}.jpg`; };
   async function starTimes(id) {
     const s = SRC[id], tile = tileFor(id), now = Date.now(), band = bandOf(id);
-    if (ST.timesAt[id] && ST.starTile && ST.starTile[id] === tile && now - ST.timesAt[id] < s.refreshMin * 60e3 && ST.frames[id].length) return ST.frames[id];
-    const [wus, fd, fe] = await Promise.all([starList("wus", band), starList("fd", band), starList("fe", band).catch(() => [])]); ST.wusT = wus.slice(-30); ST.fdT = fd.slice(-30); ST.feT = fe.slice(-30); ST.feOn = !!(fe.length && fd.length && Date.parse(fe[fe.length - 1]) >= Date.parse(fd[fd.length - 1]) - 45 * 60e3);
+    if (ST.timesAt[id] && ST.starTile && ST.starTile[id] === tile && ST.starEast === eastOn() && now - ST.timesAt[id] < s.refreshMin * 60e3 && ST.frames[id].length) return ST.frames[id];
+    const [wus, fd, fe] = await Promise.all([starList("wus", band), starList("fd", band), starList("fe", band).catch(() => [])]); ST.wusT = wus.slice(-30); ST.fdT = fd.slice(-30); ST.feT = fe.slice(-30); ST.starEast = eastOn(); ST.feOn = !!(ST.starEast && fe.length && fd.length && Date.parse(fe[fe.length - 1]) >= Date.parse(fd[fd.length - 1]) - 45 * 60e3);
     const all = tile === "detail" ? await starList("pnw", band) : wus;
     // 11-17 (t3205u) one 10-min step for every sector (West US and the full disk only come every 10 min), and only times every drawn
     // sector has: a PNW frame with no same-slot West US / full disk (e.g. the newest ones, before those land) is not in the loop.
@@ -487,6 +487,7 @@ const ObsImg = (() => {
         for(int i=0;i<6;i++){float es=E*sin(ph); ph=H-2.*atan(tt*pow((1.-es)/(1.+es),E*.5));}
         lon=mod(lam/D+540.,360.)-180.; lat=ph/D;}
       vec2 uv=vec2((lon-box.x)/(box.z-box.x),(box.w-lat)/(box.w-box.y));
+      if(geo>.5&&fm>.5&&fm<1.5&&lon<=-110.){discard;}   // 12-04 GOES-East only shows east of -110 (hand-over): skip its navigation for every other pixel (keeps the draw fast; a heavy draw made swiftshader / the GPU watchdog drop the context)
       if(geo>.5){   // GOES-18 ABI fixed grid (GOES-R PUG navigation; GRS80, sub-point 137.0 W, H = 42164.16 km)
         float la=lat*D,lo=(lon-sub)*D,lc=atan(.993305616*tan(la)),cl=cos(lc),rc=6356.75231414/sqrt(1.-.00669438*cl*cl);
         float sx=42164.16-rc*cl*cos(lo),sy=-rc*cl*sin(lo),sz=rc*sin(lc);
@@ -500,7 +501,7 @@ const ObsImg = (() => {
       if(geo>.5){   // 12-04 limb fade: past ~64 deg from the satellite's sub-point (view angle > ~71 deg, 20+ km per 6 km pixel) a picture is stretched into streaks / blocks; fully transparent by ~73 deg
         fa=1.-smoothstep(1.117,1.274,acos(clamp(cos(lat*D)*cos((lon-sub)*D),-1.,1.)));if(fa<=0.){discard;}}
       if(geo>.5&&fm>.5){   // 12-04 GOES-East / GOES-West hand-over by longitude (the two disks are equally far from the point at ~106 W): east wins past ~102 W, west sectors (2 km) fade a little later
-        float ev=eV(lat,lon);
+        float ev=lon>-111.?eV(lat,lon):0.;   // the hand-over weights below are 0 west of -110 / -108
         if(fm<1.5){if(ev*smoothstep(-110.,-102.,lon)<=0.){discard;}}
         else if(fm<2.5){fa*=1.-ev*smoothstep(-110.,-102.,lon);}
         else{fa*=1.-ev*smoothstep(-108.,-100.,lon);}
@@ -565,6 +566,10 @@ const ObsImg = (() => {
     let best = null; for (const [k, r] of ST.img) { const [kid, tl, t] = k.split("|"); if (kid === id && r.ok && (tl === "detail" || tl === "wide") && (!best || t > best.t)) best = { im: r.im, tile: tl, t }; }
     return best;
   }
+  const eastOn = () => !ST.obs || viewEast(ST.obs);   // GOES-East is only fetched / needed while the view reaches east of -111 (a Washington / PNW view never shows it)
+  function viewEast(S) {   // does any part of the view show longitudes east of -111 (where GOES-East starts to blend in)?
+    for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) { const ll = inv((S.w * i / 8 - S.w / 2) / S.k + S.cx, (S.h * j / 8 - S.h / 2) / S.k + S.cy); if (!ll || ll[0] > -111 || ll[0] !== ll[0]) return true; }
+    return false; }
   function under(g, S) {
     ST.obs = S; if (!on().length) return;
     if (ST.gl && ST.gl.gl.isContextLost()) { ST.gl = null; ST.glLost = (ST.glLost || 0) + 1; }   // GPU dropped the context: start a fresh one
@@ -598,7 +603,7 @@ const ObsImg = (() => {
       if (!f) continue;
       const u = id === "radar" ? 1 : 0;
       if (SRC[id].kind === "star") {
-        const un = unders(f.tile, f.t, id), hasFe = un.some(([tl, tu]) => { const r_ = tu && tl === "fe" && ST.img.get(id + "|fe|" + tu); return !!(r_ && r_.ok); });
+        const eastSeen = viewEast(S), un = unders(f.tile, f.t, id).filter(([tl]) => tl !== "fe" || eastSeen), hasFe = un.some(([tl, tu]) => { const r_ = tu && tl === "fe" && ST.img.get(id + "|fe|" + tu); return !!(r_ && r_.ok); });   // 12-04 GOES-East is only drawn when the view reaches east of -111 (west views draw exactly what they did before it existed)
         for (const [tl, tu] of un) { if (!tu) continue; const ru = ST.img.get(id + "|" + tl + "|" + tu); if (ru && ru.ok) { draw1(tl === "fe" ? 4 : tl === "fd" ? 3 : 2, ru.im, geoBox(secOf(tl), tl === "fe" ? 1 : hasFe ? (tl === "fd" ? 2 : 3) : 0)); ST.drawn[id + ":" + tl] = tu; } }
         draw1(u, f.im, geoBox(secOf(f.tile), hasFe ? 3 : 0)); ST.shown[id] = f.t; ST.drawn[id + ":" + f.tile] = f.t; continue;
       }
@@ -693,7 +698,7 @@ const ObsImg = (() => {
   // refresh the frame lists while a layer is on and the map is showing; reload a tile when the zoom crosses detail / wide
   setInterval(() => { if (on().length && ST.obs && ST.obs.shown && !document.hidden && !ST.hold) refresh(); }, 60e3);
   let lastTiles = "";
-  setInterval(() => { if (!on().length || !ST.obs || ST.hold) return; const tl = on().map(tileFor).join(); if (tl !== lastTiles && !loading) { lastTiles = tl; refresh(); } }, 1000);   // 12-04: not while a refresh is in flight (it would be dropped and the tile change forgotten)
+  setInterval(() => { if (!on().length || !ST.obs || ST.hold) return; const tl = on().map(tileFor).join() + eastOn(); if (tl !== lastTiles && !loading) { lastTiles = tl; refresh(); } }, 1000);   // 12-04: not while a refresh is in flight (it would be dropped and the tile change forgotten)
 
   // 11-04 (Benjamin t2269u "when I refresh ... it refreshes onto the same exact product and view"): radar / satellite choice and the
   // map's zoom / pan are kept for this tab (sessionStorage) and put back after a refresh; frames always load fresh
