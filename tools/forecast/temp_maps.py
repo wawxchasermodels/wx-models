@@ -114,17 +114,40 @@ def get(url, rng=None):
         DL["sec"] += _t.perf_counter() - t0
 
 
+# 12-04 (Benjamin t3595u: ECMWF 9 km 00Z never published): ECMWF's open data is served from three identical mirrors (same files,
+# same .index byte offsets, checked 12-04 by md5 of an index and a 1 MB range). The AWS one answers S3 "503 SlowDown" for hours when a
+# new cycle lands, and the old 4-try / 30 s retry gave up on it, so ifs9 sat at 0 steps. On a 5xx / network error / 404 the
+# request now moves on to the next mirror (Google first: ~50 ms per request, no throttling seen), then backs off and goes round again.
+OPEN_DATA_MIRRORS = ("https://storage.googleapis.com/ecmwf-open-data", "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+                     "https://data.ecmwf.int/forecasts")
+
+
+def _mirror_urls(url):
+    for i, m in enumerate(OPEN_DATA_MIRRORS):
+        if url.startswith(m + "/"): return [url] + [o + url[len(m):] for j, o in enumerate(OPEN_DATA_MIRRORS) if j != i]
+    return [url]
+
+
 def _get(url, rng=None):
     h = {"User-Agent": "wx-models (personal, not scheduled)"}
     if rng: h["Range"] = "bytes=%d-%d" % rng
-    for k in range(4):   # open data servers drop the odd connection; retry with a short backoff
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=120) as r:
-                return r.read()
-        except urllib.error.HTTPError as e:
-            if e.code < 500 or k == 3: raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            if k == 3: raise
+    urls = _mirror_urls(url); rounds = 4 if len(urls) == 1 else 5
+    last = None
+    for k in range(rounds):   # open data servers drop the odd connection; retry with a short backoff
+        transient = missing = False
+        for u in urls:
+            try:
+                with urllib.request.urlopen(urllib.request.Request(u, headers=h), timeout=120) as r:
+                    return r.read()
+            except urllib.error.HTTPError as e:
+                if e.code < 500:
+                    if e.code != 404: raise
+                    missing = True; last = e   # 404: another mirror may already have the file
+                else: last = e; transient = True
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                last = e; transient = True
+        # a 404 from any mirror = the file is not out yet (the AWS mirror answers 503 SlowDown even for missing keys): no backoff
+        if missing or k == rounds - 1: raise last
         __import__("time").sleep(5 * (k + 1))
 
 
