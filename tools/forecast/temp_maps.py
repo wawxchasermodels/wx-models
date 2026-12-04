@@ -396,7 +396,7 @@ def _hits(bb, others, pad=1.5):
 # a dot or the frame is skipped (counted in the log). Benjamin 10-25-26 9:46 PM: "more cities on every state view".
 REGION_TOWNS = {   # view: (min population per tier, newest-to-oldest), max labels
     "pnwhr": ((250000, 60000, 15000), 60),
-    "pnwt": ((250000, 60000, 20000), 55),
+    "pnwt": ((250000, 60000, 15000), 60),  # t3585u: same town-selection tiers as Pacific NW (high-res)
     "nepac": ((1000000, 350000), 14),   # 11-26 (t3413u): ocean frames of the sea height anomaly (model sla): a few big coastal cities for orientation
 }
 REGION_REQUESTED = ("Seattle", "Portland", "Spokane", "Victoria", "Bellingham", "Port Angeles", "Forks", "Neah Bay",

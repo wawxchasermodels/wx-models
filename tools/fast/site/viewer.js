@@ -176,6 +176,9 @@ function townFitOne(items, towns, LW, LH, dpi, inData) {
   for (const n of orphans) { const d = got.get("\u0000" + n.t);
     if (d && inData && !inData(d.x * LW, d.y * LH)) { claimed.add(d); continue; }   // no model data there: the name stays, as it always has
     if (n.style === "italic") { if (d) claimed.add(d); continue; }                   // name-only pass / water labels
+    // t3585u: extra tight towns copied from Pacific NW (high-res) have no number slots yet.
+    // Keep them as roman names + dots (name_only); do not italicize and do not list them as bad.
+    if (n.name_only) { if (d) claimed.add(d); continue; }
     bad.push(`${n.t}: name has no value of its own`); dropNames.add(n.t); }
   return { bad, skip, dropNames, claimed, mode, dot: got };
 }
@@ -524,7 +527,13 @@ function addStudioViews(man, sv) {
 // old towns_pnwt.png no longer matched the manifest's slots (numbers sat on other towns' names). Missing file -> manifest as is.
 function viewFixes(man, vf) {
   for (const [m, vs] of Object.entries((vf && vf.models) || {})) { const M = (man.models || {})[m]; if (!M) continue;
-    for (const [vid, o] of Object.entries(vs)) if (M.views[vid] && o.towns && o.towns_png) M.views[vid] = Object.assign({}, M.views[vid], { towns: o.towns, towns_png: o.towns_png }); }
+    for (const [vid, o] of Object.entries(vs)) {
+      // t3585u: do not overlay the old pnwt v2 layer (33 slots). It hid Port Angeles / Olympia /
+      // Chehalis / Bremerton on IFS/GFS/AIFS/EPS even though the manifest already has those 36 slots,
+      // so tight did not match RRFS Pacific NW (high-res). Live labels_pnwt.json tracks the manifest.
+      if (vid === "pnwt") continue;
+      if (M.views[vid] && o.towns && o.towns_png) M.views[vid] = Object.assign({}, M.views[vid], { towns: o.towns, towns_png: o.towns_png });
+    } }
   return man;
 }
 // 11-01 9:40 AM (Benjamin t1999u "Make me a new view, just for waves right now, titled west coast"): wave-only views from
