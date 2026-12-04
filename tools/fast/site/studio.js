@@ -1455,7 +1455,8 @@ function paintStudioTowns(c, k, r, top, bot) {
   // and both frames repaint when the fonts land
   const fontsOK = !document.fonts || ["600 12px Montserrat", "italic 600 12px Montserrat", "800 12px Montserrat"].every((q) => document.fonts.check(q));
   if (!fontsOK && !window.__studioTownFontWait && document.fonts) window.__studioTownFontWait = Promise.all(["600", "italic 600", "800"].map((w) => document.fonts.load(`${w} 12px Montserrat`)))
-    .then(() => { window.__studioTownKept = {}; try { render("v"); render("h"); } catch (e) { /* frames not ready */ } }, () => null);
+    .then(() => { window.__studioTownKept = {}; if (MG.on) return;   // other modes do not paint town labels: never repaint their frames
+      try { render("v"); render("h"); } catch (e) { /* frames not ready */ } }, () => null);
   const prev = (fontsOK && store[k] && store[k].key === srcKey) ? store[k] : null;
   const nameSet = new Set(src.items.filter((t) => t.k === "t").map((t) => t.t));
   const dotGone = (it) => it.town && nameSet.has(it.town) && !kept.has(it.town);   // dot of a town whose name was left out
