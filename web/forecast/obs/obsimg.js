@@ -38,14 +38,14 @@ const ObsImg = (() => {
     // was hanging / 504ing, so those loops never started and Play did nothing.
     ir: { label: "Clean IR", kind: "star", band: "13", alpha: 1, n: 24, stepMin: 10, refreshMin: 10,
       tiles: { detail: { box: [-126, 32, -108, 50] }, wide: { box: [-160, 20, -100, 62] } },
-      credit: "Satellite: NOAA GOES-West Clean IR (band 13), NOAA/NESDIS/STAR" },
+      credit: "Satellite: NOAA GOES-West and GOES-East Clean IR (band 13), NOAA/NESDIS/STAR" },
     gc: { label: "GeoColor", kind: "star", band: "GEOCOLOR", alpha: 1, n: 24, stepMin: 10, refreshMin: 10,
       tiles: { detail: { box: [-126, 32, -108, 50] }, wide: { box: [-160, 20, -100, 62] } },
-      credit: "Satellite: NOAA GOES-West GeoColor, NOAA/NESDIS/STAR, CIRA/NOAA" },
+      credit: "Satellite: NOAA GOES-West and GOES-East GeoColor, NOAA/NESDIS/STAR, CIRA/NOAA" },
         // detail = PNW sector over the West US sector; wide = West US sector (the box is only used to pick the tile)
     wv: { label: "Water vapor", kind: "star", band: "09", alpha: 1, n: 24, stepMin: 5, refreshMin: 4,
       tiles: { detail: { box: [-126, 32, -108, 50] }, wide: { box: [-160, 20, -100, 62] } },
-      credit: "Satellite: NOAA GOES-West Mid-Level Water Vapor (band 9), NOAA/NESDIS/STAR" },
+      credit: "Satellite: NOAA GOES-West and GOES-East Mid-Level Water Vapor (band 9), NOAA/NESDIS/STAR" },
   };
   const PILL = { radar: "Radar", ir: "Satellite Clean IR (band 13)", gc: "Satellite GeoColor", wv: "Satellite Mid-Level Water Vapor (band 9)" };
   const ST = { radar: false, sat: "", frames: { radar: [], ir: [], gc: [], wv: [] }, img: new Map(), idx: -1, playing: true, timer: 0, last: 0,
@@ -188,7 +188,8 @@ const ObsImg = (() => {
   const listTile = (id) => (SRC[id].kind === "star" && ST.starTile && ST.starTile[id] ? ST.starTile[id] : tileFor(id));
   /* ---- water vapor: NOAA/NESDIS/STAR band 9 sector JPGs (ABI fixed grid), map lines / logo / time bar removed ---- */
   const bandOf = (id) => (SRC[id] && SRC[id].band) || "09";
-  const STAR = (sec, band) => `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/${sec === "fd" ? "FD" : "SECTOR/" + sec}/${band}/`, TAG = (sec) => (sec === "fd" ? "FD" : sec);
+  const satOf = (sec) => (sec === "fe" ? "GOES19" : "GOES18");   // 12-04: "fe" = the GOES-East (GOES-19) full disk, drawn in place of the stretched far-east limb of GOES-West
+  const STAR = (sec, band) => `https://cdn.star.nesdis.noaa.gov/${satOf(sec)}/ABI/${sec === "fd" || sec === "fe" ? "FD" : "SECTOR/" + sec}/${band}/`, TAG = (sec) => (sec === "fd" || sec === "fe" ? "FD" : sec);
   // g = [x0, y0, dx, dy]: scan angle (rad) of the image's left / top edge and the size of one pixel; cut = [time bar top, logo right, logo top]
   // (fractions of the image); ref = pixels (x, y pairs) that sit on NOAA's state / border lines when the sector has not moved
   const SEC = {
@@ -199,28 +200,35 @@ const ObsImg = (() => {
     fd: { sz: "1808x1808", W: 1808, H: 1808, g: [-0.151872, 0.151872, 0.000168, 0.000168], cut: [1776 / 1808, 180 / 1808, 1652 / 1808],
       crop: [40, 0, 1730, 1250],   // 11-17 kept part: the top of the disk to ~20 S, limb to limb (Full view 16:9 needs x 130-1721 / y 14-934, 9:16 y 3-1106); the time bar / logo are below it   // full disk (6 km): fills past the West US sector
       ref: [1001,24,1006,25,1196,245,1207,270,1207,271,1212,283,1236,300,1254,301,1282,309,1290,328,1297,346,1290,255,1275,293,1278,300,1341,306,1295,303,1287,303,1357,327,1359,330,1371,356,1372,359,1378,373,1360,373,1356,373,1274,199,1281,210,1338,206,1325,257,1309,234,1304,233,1334,236,1355,240,1348,288,1402,275,1397,275,1376,273,1340,270,1349,308,1363,314,1378,315,1389,327,1388,326,1400,343,1404,343,1455,357,1449,353,1433,352,1427,352,1421,313,1377,309,1375,309,1384,257,1384,257,1010,70,1000,70,972,69,938,69,934,69,925,69,913,69,902,69,909,31,928,37,934,40,935,39,936,42,941,44,949,46,952,47,954,48,954,48,956,50,961,54,961,54,961,54,963,55,968,57,973,58,977,60,986,65,1003,64,992,65,990,65,987,65,1012,70,1038,25,1033,19,1019,24,1031,25,1029,36,1026,35,1016,33,1015,33,1014,32,999,27,1164,80,1058,91,1064,102,1064,102,1070,112,1088,124,1095,129,1112,136,1106,132,1117,137,1127,143,1134,147,1144,154,1145,156,1154,161,1051,72,1106,75,1111,75,1125,79,1170,129,1178,140,1189,156,1288,114,1289,119,1290,123,1290,124,1290,125,1291,128,1294,145,1199,83,1203,84,1216,85,1179,83,1182,85,1188,89,1189,91,1216,113,1220,117,1224,121,1232,128,1242,137,1400,451,1397,446,1434,439,1433,448,1431,457,1445,473,1444,476,1369,449,1368,452,1390,456,1411,476,1429,477,1424,476,1434,482,1444,485,1422,479,1418,486,1444,445,1462,464,1458,485,1071,188,1129,191,1107,192,1098,193,1099,234,1139,191,1144,208,1149,212,1148,178,1146,176,1135,163,1169,197,1167,192,1166,191,1166,191,1173,198,1194,211,1189,207,1203,210,1228,207,1235,207,1267,209,1276,210,1157,236,1230,354,1215,310,1216,317,1215,313,1215,239,1458,298,1468,307,1465,306,1496,373,1502,390,1503,395,1527,409,1486,346,1485,337,1208,318,1153,283,1130,262,1125,244,1408,280,1410,283,1420,293,1429,307,1433,315,1405,269,1408,270,1440,325,1444,321,1461,323,1464,323,1467,323,1470,324,1486,326,1486,326,1490,407,1480,368,1489,344,1497,345,1501,346,1514,364,1525,387,1531,397,1535,405,1536,406,1324,188,1321,186,1357,225,1357,225,1349,215,1404,238,1411,243,1416,248,1417,248,1370,203,1373,211,1374,210,1407,238,1397,231,1380,219,1423,252,1431,272,1429,262,1485,318,1432,252,1435,252,1529,411,1068,187,1067,188,1059,186,1065,159,1104,161,1114,161,1142,162,1144,162,1146,162,1154,163,1180,164,1213,166,1237,168,1259,170,1265,171,1304,174,1323,176,1331,179,1332,180,1334,180,1336,181,1345,182,1347,183,1351,185,1382,190,1282,378,1254,368,1237,363,1236,362,1216,357,1330,374,1333,374,1338,375,1336,375,1348,381,1345,380,1343,378,1438,436,1430,426,1395,412,1394,417,1455,457,1457,459,1478,467,1478,467,880,24,878,30,872,59,897,73,880,67,933,78,933,78,941,83,942,84,905,74] },
+    // 12-04 GOES-East (GOES-19, sub-point 75.2 W) full disk, 6 km, kept to the part of the northern hemisphere our maps can show east of ~125 W. The far-east of a GOES-West picture
+    // (Great Lakes, Northeast, Quebec / Labrador, the Gulf coast) is seen from 65-80 deg off the vertical: 25-40 km per pixel, smeared, streaky and blocky. GOES-East sees the same
+    // places from 25-55 deg. g is NOAA's GOES-19 full-disk grid shifted 2.75 px so its burned-in map lines land on the GOES-18 ones (checked line-to-line, same lon/lat); ref = one or more pixels on every stretch of its
+    // NOAA lines (present on 6 frames spread over 10 days). GeoColor full disk has no burned-in lines: raw = no cleaning.
+    fe: { sat: "GOES19", sub: -75.2, sz: "1808x1808", W: 1808, H: 1808, g: [-0.15141, 0.151872, 0.000168, 0.000168], cut: [1776 / 1808, 180 / 1808, 1652 / 1808],
+      crop: [100, 0, 1630, 800], raw: "GEOCOLOR",
+      ref: [880,69,840,17,918,33,1129,179,754,34,658,62,843,55,696,35,959,7,1148,38,1102,66,1011,23,1059,44,1145,76,967,9,1111,26,866,57,1209,63,1247,72,962,64,565,73,459,124,429,151,483,108,420,200,520,87,448,179,547,74,545,90,862,92,1302,94,541,93,507,99,559,94,652,143,684,116,649,116,850,117,1416,163,1361,127,1389,143,505,138,1041,151,1082,139,984,155,631,195,750,163,661,162,710,168,606,165,571,195,686,147,751,155,1014,155,998,167,1028,196,1054,182,987,159,798,197,773,180,834,191,758,214,800,237,968,162,934,196,886,209,978,161,504,166,597,166,1420,170,566,168,536,171,509,173,519,173,744,179,1057,174,492,174,478,178,1068,192,1038,203,859,183,715,181,1456,189,961,183,878,188,753,195,991,188,478,198,691,194,1003,196,407,204,952,200,688,201,850,202,981,205,1482,210,953,205,1014,203,451,207,680,216,644,205,474,218,562,208,548,208,913,249,960,236,934,219,532,211,511,211,850,210,632,229,619,261,664,218,650,252,704,229,739,240,774,234,416,214,856,215,492,217,844,217,852,216,1489,218,756,229,834,223,1611,354,1589,317,1529,268,1516,238,1559,281,1625,387,436,225,816,225,561,229,611,227,842,227,831,230,862,231,895,230,810,237,905,238,703,238,693,242,903,249,363,255,344,285,332,314,470,248,828,248,437,248,423,250,453,260,430,250,540,251,415,253,527,252,393,255,508,255,490,256,684,259,880,276,866,263,874,258,910,261,386,261,557,262,582,263,804,271,775,268,697,272,728,274,528,302,550,276,790,273,798,275,901,272,379,274,750,280,693,278,472,279,636,282,714,293,368,291,700,291,635,288,887,293,665,302,629,313,1562,300,1465,295,623,296,889,300,373,302,597,298,725,298,766,299,699,301,543,301,563,301,455,307,1561,304,474,304,1570,308,534,308,559,308,889,311,374,309,425,308,1484,310,405,311,689,314,760,321,843,339,876,322,520,316,556,320,627,321,715,320,392,322,516,326,554,323,381,326,391,326,552,329,514,330,382,349,330,335,445,333,512,333,562,336,570,337,619,341,440,341,592,340,799,342,624,342,841,342,327,348,335,349,806,352,825,352,624,350,340,353,330,355,663,362,505,357,1057,359,364,360,364,371,500,368,342,375,465,370,463,383,426,374,376,374,439,376,423,381,1648,397,1663,436,759,380,778,381,719,385,729,384,712,386,1586,384,468,388,740,389,674,390,760,389,1626,390,677,395,750,394,625,394,422,398,630,395,645,397,375,398,603,401,649,398,513,403,418,407,599,401,653,402,812,407,820,439,373,405,360,413,374,419,1638,415,415,418,563,423,780,422,360,422,1643,425,554,436,808,433,385,434,346,436,793,441,866,451,853,440,1611,439,1636,442,1650,455,1623,446,804,464,553,451,350,452,367,454,1633,455,1678,477,1662,452,553,454,880,461,366,466,849,472,1660,463,549,464,862,466,393,467,898,477,543,472,1651,479,400,475,352,480,369,480,540,483,890,489,1670,487,1695,505,900,494,795,495,815,499,918,502,1658,501,790,506,860,516,1677,510,794,511,447,515,741,516,441,514,1661,524,958,516,834,521,535,521,1682,520,692,525,678,522,537,528,842,526,701,539,1708,530,524,533,644,538,867,539,524,542,941,548,951,551,1670,558,689,560,794,558,555,571,625,569,510,571,674,573,584,578,866,582,615,584,455,586,624,597,1691,605,706,608,668,609,504,611,574,616,1693,613,718,617,1699,628,752,632,595,631,722,644,756,643,1728,648,1696,650,711,651,681,662,1728,694,1705,673,749,679,698,678,956,680,705,681,1022,681,746,684,711,684,722,693,961,690,716,700,1728,698,729,700,711,703,1716,705,747,704,1100,710,724,722,764,729,780,739,1158,744,750,744,839,748,846,748,870,751,1178,752,867,754,840,757,860,758,783,758,791,765,856,763,779,768,851,772,1154,786,1199,778,1214,785,1221,792,1233,794,1246,795,1271,796] },
   };
-  const secOf = (tile) => (tile === "detail" ? "pnw" : tile === "fd" ? "fd" : "wus");
+  const secOf = (tile) => (tile === "detail" ? "pnw" : tile === "fd" ? "fd" : tile === "fe" ? "fe" : "wus");
   try { indexedDB.deleteDatabase("obsimg-wv"); } catch (e) { /* frames saved by the 11-03 browser-built loop are no longer used */ }
   const doy2iso = (s) => new Date(Date.UTC(+s.slice(0, 4), 0, +s.slice(4, 7), +s.slice(7, 9), +s.slice(9, 11))).toISOString().replace(".000Z", "Z");
   async function starList(sec, band) {
-    const x = await (await fetch(STAR(sec, band), { cache: "no-store" })).text(), re = new RegExp(`(\\d{11})_GOES18-ABI-${TAG(sec)}-${band}-${SEC[sec].sz}\\.jpg`, "g");
+    const x = await (await fetch(STAR(sec, band), { cache: "no-store" })).text(), re = new RegExp(`(\\d{11})_${satOf(sec)}-ABI-${TAG(sec)}-${band}-${SEC[sec].sz}\\.jpg`, "g");
     const set = new Set(); let m; while ((m = re.exec(x))) set.add(m[1]);
     return [...set].sort().slice(sec === "pnw" ? -48 : -40).map(doy2iso);   // PNW is every 5 min: 4 h of names covers the 2-h 10-min loop
   }
   const fname = (sec, t, band) => { const d = new Date(t), y = d.getUTCFullYear(), j = Math.round((Date.UTC(y, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(y, 0, 1)) / 864e5) + 1, p = (v, n) => String(v).padStart(n, "0");
-    return `${STAR(sec, band)}${y}${p(j, 3)}${p(d.getUTCHours(), 2)}${p(d.getUTCMinutes(), 2)}_GOES18-ABI-${TAG(sec)}-${band}-${SEC[sec].sz}.jpg`; };
+    return `${STAR(sec, band)}${y}${p(j, 3)}${p(d.getUTCHours(), 2)}${p(d.getUTCMinutes(), 2)}_${satOf(sec)}-ABI-${TAG(sec)}-${band}-${SEC[sec].sz}.jpg`; };
   async function starTimes(id) {
     const s = SRC[id], tile = tileFor(id), now = Date.now(), band = bandOf(id);
     if (ST.timesAt[id] && ST.starTile && ST.starTile[id] === tile && now - ST.timesAt[id] < s.refreshMin * 60e3 && ST.frames[id].length) return ST.frames[id];
-    const [wus, fd] = await Promise.all([starList("wus", band), starList("fd", band)]); ST.wusT = wus.slice(-30); ST.fdT = fd.slice(-30);
+    const [wus, fd, fe] = await Promise.all([starList("wus", band), starList("fd", band), starList("fe", band).catch(() => [])]); ST.wusT = wus.slice(-30); ST.fdT = fd.slice(-30); ST.feT = fe.slice(-30); ST.feOn = !!(fe.length && fd.length && Date.parse(fe[fe.length - 1]) >= Date.parse(fd[fd.length - 1]) - 45 * 60e3);
     const all = tile === "detail" ? await starList("pnw", band) : wus;
     // 11-17 (t3205u) one 10-min step for every sector (West US and the full disk only come every 10 min), and only times every drawn
     // sector has: a PNW frame with no same-slot West US / full disk (e.g. the newest ones, before those land) is not in the loop.
     const pick = [], gap = 10 * 60e3 - 30e3;
-    for (let i = all.length - 1; i >= 0 && pick.length < (tile === "detail" ? DETAIL_N : s.n) + 2; i--) { const t = Date.parse(all[i]); if (!undersOk(tile, all[i])) continue; if (!pick.length || Date.parse(pick[0]) - t >= gap) pick.unshift(all[i]); }
+    for (let i = all.length - 1; i >= 0 && pick.length < (tile === "detail" ? DETAIL_N : s.n) + 2; i--) { const t = Date.parse(all[i]); if (!undersOk(tile, all[i], id)) continue; if (!pick.length || Date.parse(pick[0]) - t >= gap) pick.unshift(all[i]); }
     // frames that failed (not on the CDN yet, or did not line up) get another try with each new list
-    for (const k of [...ST.blank]) if (k.startsWith(id + "|")) { ST.blank.delete(k); const t = k.slice(id.length + 1); for (const tl of ["detail", "wide", "fd"]) { const r = ST.img.get(id + "|" + tl + "|" + t); if (r && r.bad) ST.img.delete(id + "|" + tl + "|" + t); } }
+    for (const k of [...ST.blank]) if (k.startsWith(id + "|")) { ST.blank.delete(k); const t = k.slice(id.length + 1); for (const tl of ["detail", "wide", "fd", "fe"]) { const r = ST.img.get(id + "|" + tl + "|" + t); if (r && r.bad) ST.img.delete(id + "|" + tl + "|" + t); } }
     ST.wvMoved = false;
     ST.starTile = ST.starTile || {}; ST.starTile[id] = tile; ST.all[id] = pick; ST.timesAt[id] = now; return pickFrames(id);
   }
@@ -228,14 +236,15 @@ const ObsImg = (() => {
   // 11-17 (t3205u) the under sectors must be the SAME scan slot as the main frame (matchT). The old rule took the newest West US /
   // full disk at or before it: PNW comes every 5 min and the others every 10 (and land 10-20 min later), so the outside of the map
   // stepped every other frame and froze on the newest frames while the middle kept moving.
-  const unders = (tile, t) => [["fd", matchT(ST.fdT, t)], ...(tile === "detail" ? [["wide", matchT(ST.wusT, t)]] : [])];
-  const undersOk = (tile, t) => unders(tile, t).every((x) => !!x[1]);
+  // 12-04 "fe" (GOES-East full disk) is drawn FIRST and is optional: only when GOES-East has a scan in this slot and its image did not fail; GOES-West layers fade out over it east of ~108 W
+  const unders = (tile, t, id) => { const fe = matchT(ST.feT, t), feBad = fe && id && (ST.img.get(id + "|fe|" + fe) || {}).bad; return [...(ST.feOn && !feBad ? [["fe", fe]] : []), ["fd", matchT(ST.fdT, t)], ...(tile === "detail" ? [["wide", matchT(ST.wusT, t)]] : [])]; };   // GOES-East healthy (feOn) = it is needed like the full disk: a slot it has not scanned / published yet is not in the loop (no smeared newest frame); GOES-East down = the old GOES-West-only picture
+  const undersOk = (tile, t, id) => unders(tile, t, id).every((x) => !!x[1]);
   // 11-03 (t2248u) what is drawn under a frame so the whole map stays covered at every zoom / pan: water vapor = full disk (+ West US
   // under PNW); GIBS zoomed in = the wide box under the sharper detail box.
   // 11-10: every GIBS product (Clean IR and GeoColor) uses the wide box at the same time as the detail box, and a frame
   // is only shown once both are loaded and decoded, then swapped together. GeoColor no longer steps the wide box every 30 min
   // (that left the west side on a coarser cadence and made it jump when a nearer frame arrived).
-  const undersOf = (id, tile, t) => (SRC[id].kind === "star" ? unders(tile, t) : SRC[id].kind === "gibs" && tile === "detail" ? [["wide", t]] : []);
+  const undersOf = (id, tile, t) => (SRC[id].kind === "star" ? unders(tile, t, id) : SRC[id].kind === "gibs" && tile === "detail" ? [["wide", t]] : []);
   // red / pink map-line pixels (STAR draws them pure red; JPEG blurs them into the background). Yellow / orange (dry air) is not a line.
   const lineAt = (d, i) => { const r = d[i], g = d[i + 1], b = d[i + 2]; return (r - g > 60 && g - b < 60) || (r - g > 12 && Math.abs(g - b) < 31); };
   let procQ = Promise.resolve();
@@ -243,6 +252,7 @@ const ObsImg = (() => {
     const run = async () => {
       const S = SEC[sec], W = im.naturalWidth, H = im.naturalHeight; if (W !== S.W || H !== S.H) return "moved";
       const c0 = document.createElement("canvas"); c0.width = W; c0.height = H; const g = c0.getContext("2d", { willReadFrequently: true }); g.drawImage(im, 0, 0);
+      if (!(S.raw && S.raw === band)) {   // 12-04 GOES-East GeoColor full disk has no burned-in lines: no cleaning, only the crop
       const id = g.getImageData(0, 0, W, H), d = id.data, N = W * H, bad = new Uint8Array(N);
       // IR / GeoColor: NOAA draws thin bright white (or pale cyan) boundaries, not the pink water-vapor lines.
       // A global "isolated bright pixel" or red-minus-green test also matches cloud highlights and sunlit land;
@@ -300,10 +310,20 @@ const ObsImg = (() => {
           for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) tryAdd(x + dx, y + dy);
         }
       }
-      // grow the mask 2 px (3 on the 6 km full-disk water-vapor lines: JPEG halo), then fill it from the edges inward with the mean of the known neighbours
-      const m = new Uint8Array(N), gr = (sec === "fd" && wv) ? 3 : 2;
+      // grow the mask 2 px (JPEG halo), then fill it. 12-04: first with the mean of the known pixels in a 9x9 (then 17x17) window (summed-area tables, so the cost does not grow with the window), which leaves smooth
+      // fills; the old fill (below, still used for anything out of reach) walked the neighbour mean in from the edges and turned the many lines of the 6 km disks into blotchy Voronoi-like cells
+      const m = new Uint8Array(N), gr = 2;   // 12-04 2 px for every product (was 3 on the 6 km water-vapor disk): the windowed-mean fill below leaves no pink halo at 2
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (bad[y * W + x]) for (let yy = Math.max(0, y - gr); yy <= Math.min(H - 1, y + gr); yy++) for (let xx = Math.max(0, x - gr); xx <= Math.min(W - 1, x + gr); xx++) m[yy * W + xx] = 1;
       let todo = []; for (let p = 0; p < N; p++) if (m[p]) todo.push(p);
+      { const W1 = W + 1, T = [new Int32Array(W1 * (H + 1)), new Int32Array(W1 * (H + 1)), new Int32Array(W1 * (H + 1)), new Int32Array(W1 * (H + 1))];
+        for (let y = 0; y < H; y++) { let a = 0, b = 0, c = 0, n = 0; for (let x = 0; x < W; x++) { const p = y * W + x; if (!m[p]) { const i = p * 4; a += d[i]; b += d[i + 1]; c += d[i + 2]; n++; } const o = (y + 1) * W1 + x + 1, u = y * W1 + x + 1; T[0][o] = T[0][u] + a; T[1][o] = T[1][u] + b; T[2][o] = T[2][u] + c; T[3][o] = T[3][u] + n; } }
+        for (const rad of [4, 8]) { const fill = [], rest = [];
+          for (const p of todo) { const x = p % W, y = (p - x) / W, x0 = Math.max(0, x - rad), x1 = Math.min(W, x + rad + 1), y0 = Math.max(0, y - rad), y1 = Math.min(H, y + rad + 1);
+            const at = (t) => T[t][y1 * W1 + x1] - T[t][y0 * W1 + x1] - T[t][y1 * W1 + x0] + T[t][y0 * W1 + x0], k = at(3);
+            if (k >= 2) fill.push(p, at(0) / k, at(1) / k, at(2) / k); else rest.push(p); }
+          for (let j = 0; j < fill.length; j += 4) { const p = fill[j], i = p * 4; d[i] = fill[j + 1]; d[i + 1] = fill[j + 2]; d[i + 2] = fill[j + 3]; }
+          for (let j = 0; j < fill.length; j += 4) m[fill[j]] = 0;   // filled pixels count as known only for the next stage, not inside this one's tables
+          todo = rest; if (!todo.length) break; for (const p of todo) m[p] = 1; } }
       for (let it = 0; it < 40 && todo.length; it++) {
         const fill = [], rest = [];
         for (const p of todo) {
@@ -315,6 +335,7 @@ const ObsImg = (() => {
         todo = rest;
       }
       g.putImageData(id, 0, 0);
+      }
       // 11-17 (t3205u) the full disk is kept cropped to the part our maps can show (northern hemisphere east of the dateline): every loop
       // step now has its own same-time full disk, and 24 whole 1808 px disks under a PNW loop ran the browser out of graphics memory
       let c = c0; if (crop) { c = document.createElement("canvas"); c.width = crop[2]; c.height = crop[3]; c.getContext("2d", { willReadFrequently: true }).drawImage(c0, -crop[0], -crop[1]); c0.width = c0.height = 0; }
@@ -329,7 +350,7 @@ const ObsImg = (() => {
     return new Promise((res) => { raw.onerror = () => { r.bad = true; res(null); };
       raw.onload = async () => {
         let out = null; try { out = await starClean(raw, sec, band, SEC[sec].crop); } catch (e) { out = null; } raw.onload = raw.onerror = null; raw.src = "";   // free the raw copy
-        if (out === "moved") { ST.wvMoved = true; r.bad = true; res(null); return; }
+        if (out === "moved") { if (sec !== "fe") ST.wvMoved = true; r.bad = true; res(null); return; }
         if (!out) { r.bad = true; res(null); return; }
         r.u = URL.createObjectURL(out); r.im.onload = () => { fullPx.add(r.im); r.ok = true; r.okAt = (typeof performance !== "undefined" ? performance.now() : Date.now()); res(r.im); bump(); if (ST.obs && layersReady(id, t)) Obs.redraw(); else uiTime(); };
         r.im.onerror = () => { r.bad = true; res(null); }; r.im.src = r.u; };
@@ -345,7 +366,7 @@ const ObsImg = (() => {
   // (and West US, under a PNW frame) sector that is drawn under it.
   function needLayers(id, t) {
     if (SRC[id].kind === "gibs") return [["detail", t], ["wide", t]];
-    if (SRC[id].kind === "star") { const tile = listTile(id); return [[tile, t], ...unders(tile, t)]; }   // a null under time = never ready
+    if (SRC[id].kind === "star") { const tile = listTile(id); return [[tile, t], ...unders(tile, t, id)]; }   // a null under time = never ready
     return [[listTile(id), t]];
   }
   function layersReady(id, t) { return !!t && needLayers(id, t).every(([tl, u]) => { if (!u) return false; const r = ST.img.get(id + "|" + tl + "|" + u); return !!(r && r.ok); }); }
@@ -384,7 +405,7 @@ const ObsImg = (() => {
           // 11-10: queue every required layer of each frame (newest back), west with east, so a frame becomes ready as a pair
           const todo = []; for (const id of on()) for (const t of [...ST.frames[id]].reverse()) for (const [tl, u] of needLayers(id, t)) if (u) todo.push([id, tl, u, t]);
           await Promise.all([0, 1, 2, 3, 4, 5].map(async () => {
-          while (todo.length) { const [id, tile, t, mainT] = todo.shift(); if (on().includes(id)) { const r = getImg(id, tile, t); await r.p; if (r.bad) { ST.blank.add(id + "|" + mainT); pickFrames(id); } } } }));
+          while (todo.length) { const [id, tile, t, mainT] = todo.shift(); if (on().includes(id)) { const r = getImg(id, tile, t); await r.p; if (r.bad && tile !== "fe") { ST.blank.add(id + "|" + mainT); pickFrames(id); } } } }));
         }
       };
       const windowP = loadWindow();
@@ -394,7 +415,7 @@ const ObsImg = (() => {
         for (let tries = 0; tries < 3 && ST.frames[id].length; tries++) { const f = ST.frames[id], t = f[f.length - 1];
           const need = needLayers(id, t).filter((x) => x[1]);   // wait for west and east (and water-vapor unders) of this time
           const rs = need.map(([tl, u]) => getImg(id, tl, u));
-          if ((await Promise.all(rs.map((r) => r.p))).every(Boolean)) break;
+          { const got = await Promise.all(rs.map((r) => r.p)); if (got.every((v, i) => v || need[i][0] === "fe")) break; }   // a GOES-East image that failed never drops a frame
           if (SRC[id].kind === "star" || SRC[id].kind === "gibs") { ST.blank.add(id + "|" + t); pickFrames(id); } }   // newest real frame first; keep it on screen while the rest load
         if (SRC[id].kind === "star" && ST.wvMoved && !ST.frames[id].some((t) => { const r = ST.img.get(id + "|" + tile + "|" + t); return r && r.ok; })) ST.msg = SRC[id].label + " paused: NOAA moved its image sector, so it would not line up with this map";
       }
@@ -443,8 +464,14 @@ const ObsImg = (() => {
 
   /* ---- WebGL reprojection (lat/lon image -> obs map Lambert conformal at the current zoom / pan) ---- */
   const VS = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
-  const FS = `precision highp float;uniform sampler2D tex;uniform vec2 sz;uniform float dpr,k,cx,cy,n,F,rho0,L0,alpha,geo,lim,pt;uniform vec4 box,gg;uniform vec3 cut;
+  const FS = `precision highp float;uniform sampler2D tex;uniform vec2 sz;uniform float dpr,k,cx,cy,n,F,rho0,L0,alpha,geo,lim,pt,sub,fm;uniform vec4 box,gg,eg;uniform vec3 cut;
     const float R=6371.,D=0.017453292519943295,A=6378.137,E=0.0818191908426215,H=1.5707963267948966;
+    float eV(float lat,float lon){   // 12-04 1 where GOES-East (GOES-19, sub-point 75.2 W) has a pixel for this lon / lat (on its disk and inside the kept crop), else 0
+      float la=lat*D,lo=(lon+75.2)*D,lc=atan(.993305616*tan(la)),cl=cos(lc),rc=6356.75231414/sqrt(1.-.00669438*cl*cl);
+      float sx=42164.16-rc*cl*cos(lo),sy=-rc*cl*sin(lo),sz=rc*sin(lc);
+      if(42164.16*(42164.16-sx)<sy*sy+1.006739501*sz*sz){return 0.;}
+      vec2 u=vec2((asin(-sy/sqrt(sx*sx+sy*sy+sz*sz))-eg.x)/eg.z,(eg.y-atan(sz/sx))/eg.w);
+      return (u.x<0.||u.x>1.||u.y<0.||u.y>1.)?0.:1.;}
     void main(){vec2 css=vec2(gl_FragCoord.x,sz.y-gl_FragCoord.y)/dpr;vec2 vp=sz/dpr;
       float x=(css.x-vp.x*.5)/k+cx, y=(css.y-vp.y*.5)/k+cy, yr=rho0+y, s=sign(n), lon, lat;
       if(pt<.5){float rho=s*sqrt(x*x+yr*yr), th=atan(s*x,s*yr); lon=(L0+th/n)/D; lat=(2.*atan(pow(R*F/rho,1./n))-H)/D;}
@@ -457,16 +484,25 @@ const ObsImg = (() => {
         lon=mod(lam/D+540.,360.)-180.; lat=ph/D;}
       vec2 uv=vec2((lon-box.x)/(box.z-box.x),(box.w-lat)/(box.w-box.y));
       if(geo>.5){   // GOES-18 ABI fixed grid (GOES-R PUG navigation; GRS80, sub-point 137.0 W, H = 42164.16 km)
-        float la=lat*D,lo=(lon+137.)*D,lc=atan(.993305616*tan(la)),cl=cos(lc),rc=6356.75231414/sqrt(1.-.00669438*cl*cl);
+        float la=lat*D,lo=(lon-sub)*D,lc=atan(.993305616*tan(la)),cl=cos(lc),rc=6356.75231414/sqrt(1.-.00669438*cl*cl);
         float sx=42164.16-rc*cl*cos(lo),sy=-rc*cl*sin(lo),sz=rc*sin(lc);
         if(42164.16*(42164.16-sx)<sy*sy+1.006739501*sz*sz){discard;}   // far side of the Earth
         uv=vec2((asin(-sy/sqrt(sx*sx+sy*sy+sz*sz))-gg.x)/gg.z,(gg.y-atan(sz/sx))/gg.w);
         if(uv.y>cut.x||(uv.x<cut.y&&uv.y>cut.z)){discard;}
       }
       if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.){discard;}
-      if(cos(lat*D)*cos((lon+137.)*D)<lim){discard;}   // GIBS GOES-West: past ~81 deg from the sub-point is no-data black
+      if(cos(lat*D)*cos((lon-sub)*D)<lim){discard;}   // GIBS GOES-West: past ~81 deg from the sub-point is no-data black
+      float fa=1.;
+      if(geo>.5){   // 12-04 limb fade: past ~64 deg from the satellite's sub-point (view angle > ~71 deg, 20+ km per 6 km pixel) a picture is stretched into streaks / blocks; fully transparent by ~73 deg
+        fa=1.-smoothstep(1.117,1.274,acos(clamp(cos(lat*D)*cos((lon-sub)*D),-1.,1.)));if(fa<=0.){discard;}}
+      if(geo>.5&&fm>.5){   // 12-04 GOES-East / GOES-West hand-over by longitude (the two disks are equally far from the point at ~106 W): east wins past ~102 W, west sectors (2 km) fade a little later
+        float ev=eV(lat,lon);
+        if(fm<1.5){if(ev*smoothstep(-110.,-102.,lon)<=0.){discard;}}
+        else if(fm<2.5){fa*=1.-ev*smoothstep(-110.,-102.,lon);}
+        else{fa*=1.-ev*smoothstep(-108.,-100.,lon);}
+        if(fa<=0.){discard;}}
       vec4 c=texture2D(tex,uv);if(geo>.5&&c.r+c.g+c.b<.13){discard;}   // space / no-data black on the NOAA images
-      gl_FragColor=vec4(c.rgb*c.a*alpha,c.a*alpha);}`;
+      gl_FragColor=vec4(c.rgb*c.a*alpha*fa,c.a*alpha*fa);}`;
   function glInit() {
     if (ST.gl || ST.glFail) return ST.gl;
     const cv = document.createElement("canvas"), gl = cv.getContext("webgl", { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
@@ -476,12 +512,12 @@ const ObsImg = (() => {
       const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
       const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
       const loc = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-      const tex = [0, 1, 2, 3].map((u) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t);
+      const tex = [0, 1, 2, 3, 4].map((u) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t);
         for (const [a, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, v);
-        return t; });   // unit 0 = satellite, unit 1 = radar, unit 2 / 3 = water vapor West US / full disk under the main frame (each keeps its last frame)
+        return t; });   // unit 0 = satellite, unit 1 = radar, unit 2 / 3 = water vapor West US / full disk under the main frame (each keeps its last frame), unit 4 = GOES-East full disk
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      const U = {}; for (const u of ["tex", "sz", "dpr", "k", "cx", "cy", "n", "F", "rho0", "L0", "alpha", "box", "geo", "gg", "cut", "lim", "pt"]) U[u] = gl.getUniformLocation(pr, u);
-      ST.gl = { cv, gl, U, tex, cur: [null, null, null, null] };
+      const U = {}; for (const u of ["tex", "sz", "dpr", "k", "cx", "cy", "n", "F", "rho0", "L0", "alpha", "box", "geo", "gg", "cut", "lim", "pt", "sub", "fm", "eg"]) U[u] = gl.getUniformLocation(pr, u);
+      ST.gl = { cv, gl, U, tex, cur: [null, null, null, null, null] };
     } catch (e) { ST.glFail = "Radar / satellite could not start (" + (e.message || e) + ")"; return null; }
     return ST.gl;
   }
@@ -544,7 +580,8 @@ const ObsImg = (() => {
         else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); sz[u] = [w, h]; }
         G.cur[u] = token; }
       setBox(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); drew++; } catch (e) { ST.drawErr = (ST.drawErr || 0) + 1; G.cur[u] = null; if (G.sz) G.sz[u] = null; } };
-    const geoBox = (sec) => () => { const S_ = SEC[sec], q = S_.g, cr = S_.crop; gl.uniform1f(U.geo, 1); gl.uniform1f(U.lim, -2);
+    const FEs = SEC.fe, feG = [FEs.g[0] + FEs.crop[0] * FEs.g[2], FEs.g[1] - FEs.crop[1] * FEs.g[3], FEs.g[2] * FEs.crop[2], FEs.g[3] * FEs.crop[3]];
+    const geoBox = (sec, fm) => () => { const S_ = SEC[sec], q = S_.g, cr = S_.crop; gl.uniform1f(U.geo, 1); gl.uniform1f(U.lim, -2); gl.uniform1f(U.sub, S_.sub || -137); gl.uniform1f(U.fm, fm || 0); gl.uniform4f(U.eg, feG[0], feG[1], feG[2], feG[3]);
       if (cr) { gl.uniform4f(U.gg, q[0] + cr[0] * q[2], q[1] - cr[1] * q[3], q[2] * cr[2], q[3] * cr[3]); gl.uniform3f(U.cut, 9, -1, 9); }   // cropped full disk: no time bar / logo left to cut
       else { gl.uniform4f(U.gg, q[0], q[1], q[2] * S_.W, q[3] * S_.H); gl.uniform3f(U.cut, S_.cut[0], S_.cut[1], S_.cut[2]); } gl.uniform4f(U.box, 0, 0, 1, 1); gl.uniform1f(U.alpha, 1); };
     ST.drawn = {};
@@ -557,8 +594,9 @@ const ObsImg = (() => {
       if (!f) continue;
       const u = id === "radar" ? 1 : 0;
       if (SRC[id].kind === "star") {
-        for (const [tl, tu] of unders(f.tile, f.t)) { if (!tu) continue; const ru = ST.img.get(id + "|" + tl + "|" + tu); if (ru && ru.ok) { draw1(tl === "fd" ? 3 : 2, ru.im, geoBox(secOf(tl))); ST.drawn[id + ":" + tl] = tu; } }
-        draw1(u, f.im, geoBox(secOf(f.tile))); ST.shown[id] = f.t; ST.drawn[id + ":" + f.tile] = f.t; continue;
+        const un = unders(f.tile, f.t, id), hasFe = un.some(([tl, tu]) => { const r_ = tu && tl === "fe" && ST.img.get(id + "|fe|" + tu); return !!(r_ && r_.ok); });
+        for (const [tl, tu] of un) { if (!tu) continue; const ru = ST.img.get(id + "|" + tl + "|" + tu); if (ru && ru.ok) { draw1(tl === "fe" ? 4 : tl === "fd" ? 3 : 2, ru.im, geoBox(secOf(tl), tl === "fe" ? 1 : hasFe ? (tl === "fd" ? 2 : 3) : 0)); ST.drawn[id + ":" + tl] = tu; } }
+        draw1(u, f.im, geoBox(secOf(f.tile), hasFe ? 3 : 0)); ST.shown[id] = f.t; ST.drawn[id + ":" + f.tile] = f.t; continue;
       }
       // 11-12: do not name this "unders" — a later const unders in this block was TDZ-shadowing the
       // unders() helper, throwing ReferenceError (swallowed by Obs.hook) so STAR frames never painted.
@@ -610,7 +648,7 @@ const ObsImg = (() => {
     menuUi(root);
     const pc = root.querySelector(".obs-credit");
     if (pc && !$("oi-credit")) { const p = document.createElement("p"); p.className = "obs-credit"; p.id = "oi-credit";
-      p.innerHTML = `Radar: NOAA/NWS NCEP MRMS base reflectivity (public domain). Satellite: NOAA GOES-West (GOES-18) ABI. Clean IR (band 13), GeoColor and mid-level water vapor (band 9) from <a href="https://www.star.nesdis.noaa.gov/GOES/">NOAA/NESDIS/STAR</a>; GeoColor imagery: NOAA/NESDIS/STAR, CIRA/NOAA. NOAA's map lines, logo and time bar are removed so the image sits under this map's own lines. Not an official NOAA or NASA product.`;
+      p.innerHTML = `Radar: NOAA/NWS NCEP MRMS base reflectivity (public domain). Satellite: NOAA GOES-West (GOES-18) ABI, with NOAA GOES-East (GOES-19) ABI for the eastern US and Canada. Clean IR (band 13), GeoColor and mid-level water vapor (band 9) from <a href="https://www.star.nesdis.noaa.gov/GOES/">NOAA/NESDIS/STAR</a>; GeoColor imagery: NOAA/NESDIS/STAR, CIRA/NOAA. NOAA's map lines, logo and time bar are removed so the image sits under this map's own lines. Not an official NOAA or NASA product.`;
       pc.after(p); }
     $("oi-play").onclick = () => { ST.playing = !ST.playing; ui(); tick(); };
     { const sp = $("oi-speed"), sv = $("oi-spdv"); sp.value = String(spd()); sv.textContent = spd() + "x";
@@ -680,7 +718,16 @@ const ObsImg = (() => {
   function info() { return on().map((id) => ({ id, label: PILL[id], t: (ST.shown && ST.shown[id]) || tAt(id, Math.max(0, ST.idx)) })); }
   function hold(h) { ST.hold = !!h; if (!h) tick(); }
   function seek(p) { const L = len(); if (!L) return; ST.idx = Math.max(0, Math.min(L - 1, Math.floor(p * L * 0.999))); bump(); Obs.drawNow(); uiTime(); }
-  return { set, state: () => ({ speed: spd(), radar: ST.radar, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, drawn: ST.drawn || {}, msg: ST.msg || ST.syncNote || "", wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: ST.img.size, loaded: [...ST.img.values()].filter((r) => r.ok).length, dbg: ST.dbg || null }),
-    _imgs: () => [...ST.img.entries()].map(([k, r]) => [k, !!r.ok, !!r.bad, r.okAt || 0]), _tile: (id) => tileFor(id), _starClean: starClean,   // test hooks (QA)
+  // 12-04 satellite edge guard hook: for a ground point, the visible contribution (0-1) and the ground size of one source pixel (km) of the GOES-East and GOES-West layers, with the same
+  // limb fade + hand-over as the shader (fe drawn first, the west picture over it). A layer that is >~24 km per pixel and still visible is what shows as streaks / blocks.
+  const footprint = (lat, lon) => {
+    const D = Math.PI / 180, ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, one = (sub) => {
+      const g = Math.acos(Math.max(-1, Math.min(1, Math.cos(lat * D) * Math.cos((lon - sub) * D)))), Rs = 42164.16, R = 6371, d = Math.sqrt(R * R + Rs * Rs - 2 * R * Rs * Math.cos(g)), ct = (Rs * Math.cos(g) - R) / d;
+      return { g, fade: 1 - ss(1.117, 1.274, g), km: ct > 0.02 ? 6 * d / 35786 / ct : 1e9 }; };
+    const w = one(-137), e = one(-75.2), eh = ST.feOn ? ss(-110, -102, lon) : 0, we = ST.feOn ? e.fade : 0, ww = w.fade * (1 - eh);
+    return { fd: { w: ww, km: w.km }, fe: { w: (1 - ww) * we, km: e.km }, cover: 1 - (1 - ww) * (1 - we) };
+  };
+  return { set, state: () => ({ speed: spd(), radar: ST.radar, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, drawn: ST.drawn || {}, feOn: !!ST.feOn, feLast: (ST.feT || []).slice(-1)[0] || null, fdLast: (ST.fdT || []).slice(-1)[0] || null, msg: ST.msg || ST.syncNote || "", wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: ST.img.size, loaded: [...ST.img.values()].filter((r) => r.ok).length, dbg: ST.dbg || null }),
+    _imgs: () => [...ST.img.entries()].map(([k, r]) => [k, !!r.ok, !!r.bad, r.okAt || 0]), _tile: (id) => tileFor(id), _starClean: starClean, _footprint: footprint,   // test hooks (QA)
     active: () => on().length > 0, credits, info, hold, seek, refresh, ready: () => loading || Promise.resolve() };
 })();
