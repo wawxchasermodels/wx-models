@@ -1842,6 +1842,12 @@ def steps(m, cycle, want, out, workers, only_missing=True, deadline=None):
     PT = TM.PT; done = {}; new = []
     with ProcessPoolExecutor(workers) as ex:
         P = town_points(man, m)
+        # 12-04-26: a run that already has encoded steps keeps the point list it started with (pts_fFFF.json values are in run.json "points"
+        # order). Adding a point (Harts, Mt. Baker) must only apply to runs that start after the encoder change, never mid-run.
+        _pn = [x["n"] for x in ((run or {}).get("points") or [])] if have else []
+        if _pn:
+            _pm = {x["n"]: x for x in P}
+            if all(n_ in _pm for n_ in _pn): P = [_pm[n_] for n_ in _pn]
         for s, sizes, ranges, nb, tt in ex.map(step_job, [(m, cycle, s, crop, rd, P) for s in todo]):
             if sizes is None or key_field(m) not in (ranges or {}): print(f"{m} f{s:03d} not ready ({str(ranges)[:80]})", flush=True); continue
             done[s] = ranges; new.append(s); print(f"{m} f{s:03d} {len(ranges)} fields {sum(sizes.values())/1e3:.0f} KB grib {nb/1e6:.1f} MB {tt:.1f} s", flush=True)
@@ -1862,7 +1868,7 @@ def steps(m, cycle, want, out, workers, only_missing=True, deadline=None):
     run = dict(model=m, cycle=cycle, init=c.isoformat(), base=f"runs/{m}/{cycle}", fields=fields, grid=dict(ny=i1 - i0, nx=j1 - j0),
                runline=f"{MM['name']} {MM['res']} {c:%HZ} run {c.astimezone(PT):%-m-%-d-%y (%-I %p PT)}", steps=ordered,
                complete=len(ordered) == len(want), expected=len(want), file="single/{name}_f{f:03d}.png",
-               points=[{k: v for k, v in p_.items() if k in ("n", "k", "c")} for p_ in town_points(man, m)], pts_file="single/pts_f{f:03d}.json")
+               points=[{k: v for k, v in p_.items() if k in ("n", "k", "c")} for p_ in P], pts_file="single/pts_f{f:03d}.json")
     if m in ("gfsw", "ifsw"): run.pop("points"); run.pop("pts_file")   # wave-only model: no town meteogram points
     json.dump(run, open(rj, "w"), indent=1)
     return run, new
