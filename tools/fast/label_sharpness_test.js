@@ -16,7 +16,7 @@ const alertJs = fs.readFileSync(path.join(root, "alert/alert.js"), "utf8");
 const obs = fs.readFileSync(path.join(__dirname, "../../web/forecast/obs/obs.js"), "utf8");
 
 check(/const COAST_FS = 0\.83/.test(viewer), "COAST_FS must be 0.83 (~17% smaller, in the 15–20% range)");
-check(/const PNWT_FS = 0\.83/.test(viewer), "PNWT_FS must stay 0.83");
+check(/const PNWT_FS = PNWHR_FS/.test(viewer), "PNWT_FS must equal PNWHR_FS (tight labels same size as high-res)");
 check(/const PNWHR_FS = 0\.78/.test(viewer), "PNWHR_FS must stay 0.78");
 check(/if \(v === "coast"\) return COAST_FS;/.test(viewer), "townFs(coast) must return COAST_FS");
 check(/WT\.vid === "wawide" \? WAWIDE_FS : \(WT\.vid === "coast" \? COAST_FS : 1\)/.test(viewer),
@@ -73,7 +73,8 @@ function load() {
 const api = load().__api;
 check(api.COAST_FS === 0.83, "runtime COAST_FS is 0.83, got " + api.COAST_FS);
 check(api.townFs("coast") === 0.83, "townFs(coast) is 0.83, got " + api.townFs("coast"));
-check(api.townFs("pnwt") === 0.83, "townFs(pnwt) unchanged");
+check(api.townFs("pnwt") === 0.78, "townFs(pnwt) matches high-res 0.78");
+check(api.townFs("pnwt") === api.townFs("pnwhr"), "tight and high-res share townFs");
 check(api.townFs("pnwhr") === 0.78, "townFs(pnwhr) unchanged");
 for (const v of ["wa", "wwa", "puget", "ewa", "passes", "newa", "lm", "bc", "pnw", "na", "wc", "wawide", ""]) {
   check(api.townFs(v) === 1, "townFs(" + (v || "empty") + ") must stay 1, got " + api.townFs(v));
