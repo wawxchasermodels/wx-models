@@ -394,7 +394,11 @@ const ObsImg = (() => {
     loading = (async () => {
       ST.msg = "";
       for (const id of on()) {
-        try { await times(id); } catch (e) { ST.msg = SRC[id].label + " times unavailable"; continue; }
+        try { await times(id);
+          // 12-04: the first refresh runs before the map camera exists (tileFor() then says "detail"), so Full view started a 13-frame detail loop and swapped to the 24-frame wide one a minute+ later
+          // (the corrected refresh was dropped while this one was still loading). Re-list once now that the camera is known, before any image is requested.
+          for (let k = 0; k < 2 && SRC[id].kind === "star" && ST.starTile && ST.starTile[id] && ST.starTile[id] !== tileFor(id); k++) await times(id);
+        } catch (e) { ST.msg = SRC[id].label + " times unavailable"; continue; }
         if (!ST.frames[id].length) { ST.msg = SRC[id].label + ": no recent frames"; }
       }
       // 11-12: start the whole window now (newest first). Do not wait through hung newest GIBS tiles before loading the rest —
@@ -689,7 +693,7 @@ const ObsImg = (() => {
   // refresh the frame lists while a layer is on and the map is showing; reload a tile when the zoom crosses detail / wide
   setInterval(() => { if (on().length && ST.obs && ST.obs.shown && !document.hidden && !ST.hold) refresh(); }, 60e3);
   let lastTiles = "";
-  setInterval(() => { if (!on().length || !ST.obs || ST.hold) return; const tl = on().map(tileFor).join(); if (tl !== lastTiles) { lastTiles = tl; refresh(); } }, 1000);
+  setInterval(() => { if (!on().length || !ST.obs || ST.hold) return; const tl = on().map(tileFor).join(); if (tl !== lastTiles && !loading) { lastTiles = tl; refresh(); } }, 1000);   // 12-04: not while a refresh is in flight (it would be dropped and the tile change forgotten)
 
   // 11-04 (Benjamin t2269u "when I refresh ... it refreshes onto the same exact product and view"): radar / satellite choice and the
   // map's zoom / pan are kept for this tab (sessionStorage) and put back after a refresh; frames always load fresh
@@ -718,6 +722,10 @@ const ObsImg = (() => {
   function info() { return on().map((id) => ({ id, label: PILL[id], t: (ST.shown && ST.shown[id]) || tAt(id, Math.max(0, ST.idx)) })); }
   function hold(h) { ST.hold = !!h; if (!h) tick(); }
   function seek(p) { const L = len(); if (!L) return; ST.idx = Math.max(0, Math.min(L - 1, Math.floor(p * L * 0.999))); bump(); Obs.drawNow(); uiTime(); }
+  // 12-04 (loop sync check): ObsImg.state().imgs / .loaded count every image the CURRENT loop needs (all frames x layers), not only the ones requested so far.
+  // A loop that grows (Studio switches the picture from the detail box to the wide one, which takes 24 frames instead of 13) used to report "all loaded"
+  // before the older frames had even been requested, so a scrubber / QA step on the oldest frames saw the newest picture.
+  const need = () => { const k = new Set(); for (const id of on()) for (const t of ST.frames[id] || []) for (const [tl, u] of needLayers(id, t)) if (u) k.add(id + "|" + tl + "|" + u); return k; };
   // 12-04 satellite edge guard hook: for a ground point, the visible contribution (0-1) and the ground size of one source pixel (km) of the GOES-East and GOES-West layers, with the same
   // limb fade + hand-over as the shader (fe drawn first, the west picture over it). A layer that is >~24 km per pixel and still visible is what shows as streaks / blocks.
   const footprint = (lat, lon) => {
@@ -727,7 +735,7 @@ const ObsImg = (() => {
     const w = one(-137), e = one(-75.2), eh = ST.feOn ? ss(-110, -102, lon) : 0, we = ST.feOn ? e.fade : 0, ww = w.fade * (1 - eh);
     return { fd: { w: ww, km: w.km }, fe: { w: (1 - ww) * we, km: e.km }, cover: 1 - (1 - ww) * (1 - we) };
   };
-  return { set, state: () => ({ speed: spd(), radar: ST.radar, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, drawn: ST.drawn || {}, feOn: !!ST.feOn, feLast: (ST.feT || []).slice(-1)[0] || null, fdLast: (ST.fdT || []).slice(-1)[0] || null, msg: ST.msg || ST.syncNote || "", wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: ST.img.size, loaded: [...ST.img.values()].filter((r) => r.ok).length, dbg: ST.dbg || null }),
+  return { set, state: () => ({ speed: spd(), radar: ST.radar, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, drawn: ST.drawn || {}, feOn: !!ST.feOn, feLast: (ST.feT || []).slice(-1)[0] || null, fdLast: (ST.fdT || []).slice(-1)[0] || null, msg: ST.msg || ST.syncNote || "", wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: need().size, loaded: [...need()].filter((k) => { const r = ST.img.get(k); return r && r.ok; }).length, imgsReq: ST.img.size, dbg: ST.dbg || null }),
     _imgs: () => [...ST.img.entries()].map(([k, r]) => [k, !!r.ok, !!r.bad, r.okAt || 0]), _tile: (id) => tileFor(id), _starClean: starClean, _footprint: footprint,   // test hooks (QA)
     active: () => on().length > 0, credits, info, hold, seek, refresh, ready: () => loading || Promise.resolve() };
 })();
