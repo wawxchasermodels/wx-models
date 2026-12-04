@@ -1401,6 +1401,40 @@ function paintStudioTowns(c, k, r, top, bot) {
     if (wp && wp[2] && wp[3] && kk) typ = Math.max(f.W / wp[2], f.H / wp[3]) / kk;
   }
   const toF = (figX, figY) => [(figX * rs - r.sx) * sc, (figY * rs - r.sy) * (f.H / r.sh)];
+  // 12-04-26 (Benjamin t3588u "why are the numbers on this map all JACKED up"): one label = one unit. A town / pass
+  // name and its number were each placed at their own stored figure spot while the text was drawn typ x smaller (Wide
+  // matches Washington's on-screen size, typ ~0.6 at zoom 1, ~0.4 at a loop zoom), so on Washington (wide) numbers
+  // floated 25-200 px right of their names and the stacked pass numbers sat 35-90 px above / below them. Now only the
+  // dot / triangle is a fixed map point; the name keeps its side of the mark (offset scaled with the text) and the
+  // number is always on the name's line, 3.5 pt after the drawn name. Other views (typ = 1) keep their stacked slots.
+  const ancOf = new Map(), NUM_REF = "88.8";
+  for (const it of src.items) if (it.k === "m" && it.town && !ancOf.has(it.town)) ancOf.set(it.town, it);
+  const WIDE = (typeof S !== "undefined" ? S.view : "") === "wawide";
+  const numOfU = new Map((src.nums || []).map((n) => [n.name, n]));
+  // unitAt: name and number start points (left x, middle y) in a space given by map (figure px -> space px),
+  // ox / oy = space px per figure px, ts = text px per point-scaled figure px. Only the mark is a fixed map point;
+  // the name sits beside it at the drawn text size, and the number always follows the drawn name on its line.
+  // reserve: lay the unit out as if it had its number (a fixed "88.8"), so the kept label set is the same on number and
+  // names-only products, every run and every forecast hour
+  const unitAt = (it, map, ox, oy, ts, reserve) => {
+    const a = ancOf.get(it.t), ax = a ? a.x * src.LW : it.x * src.LW, ay = a ? a.y * src.LH : it.y * src.LH, [Ax, Ay] = map(ax, ay);
+    const P = dpi / 72 * ts, g = 3.5 * P;
+    let n = numOfU.get(it.t); if (reserve && a) n = { name: it.t, text: NUM_REF, size: (n && n.size) || (it.style === "italic" ? 9.5 : 10.5), x: it.x, y: it.y };
+    c.font = `${it.style === "italic" ? "italic " : ""}${it.w || 600} ${it.size * P}px Montserrat`; const wN = c.measureText(it.t).width;
+    // a left-of-dot name keeps one spot for any value: room is held for "88" at the slot size (the 11-21 rx rule), whatever the number is
+    let wU = 0, w88 = 0; if (n) { c.font = `800 ${n.size * P}px Montserrat`; wU = c.measureText(n.text).width; w88 = c.measureText("88").width; }
+    const sameLine = a && Math.abs(it.y * src.LH - ay) <= 3, leftOfDot = a && ax > it.x * src.LW + 1 && sameLine;
+    const NY = Ay + (it.y * src.LH - ay) * oy * typ;
+    let NX, UX, UY = NY;
+    // left of its dot ("Spokane 7 •"): the name holds a fixed spot and the number follows the name, so a short
+    // value never opens a gap between name and number (the spare room is between the number and the dot)
+    if (leftOfDot) { const R = Ax - ((a.ms || 3.6) / 2 + 3.5) * P; NX = n ? R - w88 - g - wN : R - wN; UX = NX + wN + g; }
+    else { NX = Ax + (it.x * src.LW - ax) * ox * typ; UX = NX + wN + g; }
+    // stacked number (only kept off Washington wide, where the label file was laid out that way): same cluster offset
+    if (n && !WIDE && Math.abs(n.y - it.y) * src.LH > 3) { UX = Ax + (n.x * src.LW - ax) * ox * typ; UY = Ay + (n.y * src.LH - ay) * oy * typ; }
+    return { NX, NY, UX, UY, wN, wU };
+  };
+  const unitF = (it) => unitAt(it, toF, rs * sc, rs * (f.H / r.sh), kk * typ);
   const offFrame = (b) => b[2] < 0 || b[3] < 0 || b[0] > f.W || b[1] > f.H;
   // 11-28: top chrome is the header box (and F+/logo badge if present), not a
   // full-width band. A full-width headBot cutoff hid Harts / Wash/Rainy / Sherman
@@ -1416,7 +1450,13 @@ function paintStudioTowns(c, k, r, top, bot) {
   const scaleSnap = kk * typ * (zSnap / frZ);
   const srcKey = `${(typeof S !== "undefined" ? S.view : "")}|${(last && last.cur && last.cur.pid) || ""}|${src.LW}x${src.LH}|${src.items.length}|z${zSnap}|${f.W}x${f.H}|s${scaleSnap.toFixed(4)}`;
   const store = window.__studioTownKept || (window.__studioTownKept = {});
-  const prev = (store[k] && store[k].key === srcKey) ? store[k] : null;
+  // 12-04: the kept set is only frozen once Montserrat is measured (a set picked with fallback-font widths used to stick for
+  // the whole session, so the same map showed different towns from one page load to the next); until then it is not stored
+  // and both frames repaint when the fonts land
+  const fontsOK = !document.fonts || ["600 12px Montserrat", "italic 600 12px Montserrat", "800 12px Montserrat"].every((q) => document.fonts.check(q));
+  if (!fontsOK && !window.__studioTownFontWait && document.fonts) window.__studioTownFontWait = Promise.all(["600", "italic 600", "800"].map((w) => document.fonts.load(`${w} 12px Montserrat`)))
+    .then(() => { window.__studioTownKept = {}; try { render("v"); render("h"); } catch (e) { /* frames not ready */ } }, () => null);
+  const prev = (fontsOK && store[k] && store[k].key === srcKey) ? store[k] : null;
   const nameSet = new Set(src.items.filter((t) => t.k === "t").map((t) => t.t));
   const dotGone = (it) => it.town && nameSet.has(it.town) && !kept.has(it.town);   // dot of a town whose name was left out
 
@@ -1456,21 +1496,23 @@ function paintStudioTowns(c, k, r, top, bot) {
   // Collision in pan-independent map space, typography snapped to a 5 % zoom bucket.
   const sxW = kk * (zSnap / frZ), syW = (rs * f.H / r.sh) * (zSnap / frZ);
   const wxy = (figX, figY) => [figX * sxW, figY * syW];
+  // 12-04: the kept label set is decided with a fixed-width "88.8" number (NUM_REF), so which names show never changes
+  // with the run, product or forecast hour (a "14" used to knock out a neighbor a "0" left alone).
   const hitsW = (placedW, b) => placedW.some((a) => b[0] < a[2] + 2 && b[2] > a[0] - 2 && b[1] < a[3] + 2 && b[3] > a[1] - 2);
   const pickZoomSet = () => {
     const placedW = [], names = [], numOf = new Map((src.nums || []).map((n) => [n.name, n]));
     for (const it of src.items) if (it.k === "t") {
-      const [x0, y0] = wxy(it.x * src.LW, it.y * src.LH);
+      const U = unitAt(it, wxy, sxW, syW, scaleSnap, true), x0 = U.NX, y0 = U.NY;
       const fs = it.size * dpi / 72 * scaleSnap;
       c.font = `${it.style === "italic" ? "italic " : ""}${it.w || 600} ${fs}px Montserrat`;
       const tw = c.measureText(it.t).width, hh = fs * 0.55;
       const b = [x0, y0 - hh, x0 + tw, y0 + hh * 0.75];
-      const n = numOf.get(it.t);
+      const n = ancOf.has(it.t) ? (numOf.get(it.t) || { size: it.style === "italic" ? 9.5 : 10.5 }) : numOf.get(it.t);
       let nb = null;
       if (n) {
-        const [nx, ny] = wxy(n.x * src.LW, n.y * src.LH);
+        const nx = U.UX, ny = U.UY;
         const nfs = n.size * dpi / 72 * scaleSnap; c.font = `800 ${nfs}px Montserrat`;
-        const ntw = c.measureText(n.text).width, nhh = nfs * 0.55;
+        const ntw = c.measureText(NUM_REF).width, nhh = nfs * 0.55;
         nb = [nx, ny - nhh, nx + ntw, ny + nhh * 0.75];
       }
       if (hitsW(placedW, b) || (nb && hitsW(placedW, nb))) continue;
@@ -1481,23 +1523,27 @@ function paintStudioTowns(c, k, r, top, bot) {
   };
 
   const names = (prev && prev.names && prev.names.length) ? prev.names : pickZoomSet();
-  const paintedNames = [];
+  const unitPos = new Map();
+  const paintedNames = [], paintRec = { names: [], nums: [] };   // 12-04: what this frame drew (label_pair_guard)
   const byT = new Map(src.items.filter((it) => it.k === "t").map((it) => [it.t, it]));
   const numOf = new Map((src.nums || []).map((n) => [n.name, n]));
   for (const rec of names) {
     const it = byT.get(rec.t) || rec;
-    const [x0, y0] = toF(it.x * src.LW, it.y * src.LH), fs = it.size * dpi / 72 * kk * typ;
+    const U = unitF(it), x0 = U.NX, y0 = U.NY, fs = it.size * dpi / 72 * kk * typ;
     const { base } = nameBox(it, x0, y0, fs), dx = rec.dx || 0, dy = rec.dy || 0;
     const b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
     const n = numOf.get(it.t);
-    const nb = n ? numBoxAt(n, ...toF(n.x * src.LW, n.y * src.LH), dx, dy) : null;
+    const nb = n ? numBoxAt(n, U.UX, U.UY, dx, dy) : null;
+    unitPos.set(it.t, U);
     kept.set(it.t, [dx, dy, b]);
     // Keep the name in the set even when it is off-screen or under the title; just do not draw it then.
-    if (offFrame(b) && (!nb || offFrame(nb))) continue;
+    // 12-04: a label cut by the frame edge is not drawn (name and number go together); it is back once fully inside
+    const partOff = (q) => q[0] < 0 || q[1] < 0 || q[2] > f.W || q[3] > f.H;
+    if (partOff(b) || (nb && partOff(nb))) continue;
     if (inChrome(b) || (nb && inChrome(nb))) continue;
-    placed.push(b); if (nb && !offFrame(nb)) placed.push(nb);
+    placed.push(b); if (nb) placed.push(nb);
     paintName(it, x0, y0, fs, dx, dy);
-    paintedNames.push(it.t);
+    paintedNames.push(it.t); paintRec.names.push({ t: it.t, b, italic: it.style === "italic" });
   }
   for (const it of src.items) if (it.k === "m" && !dotGone(it)) {
     const [x, y] = toF(it.x * src.LW, it.y * src.LH);
@@ -1507,15 +1553,16 @@ function paintStudioTowns(c, k, r, top, bot) {
   }
   for (const n of src.nums || []) {
     if (src.items.some((t) => t.k === "t" && t.t === n.name) && !kept.has(n.name)) continue;
-    const sh = kept.get(n.name), [x0, y0] = toF(n.x * src.LW, n.y * src.LH), dx = sh ? sh[0] : 0, dy = sh ? sh[1] : 0;
+    const Un = unitPos.get(n.name), sh = kept.get(n.name), [x0, y0] = Un ? [Un.UX, Un.UY] : toF(n.x * src.LW, n.y * src.LH), dx = sh ? sh[0] : 0, dy = sh ? sh[1] : 0;
     const b = numBoxAt(n, x0, y0, dx, dy);
-    if (offFrame(b) || inChrome(b)) continue;
+    if (b[0] < 0 || b[1] < 0 || b[2] > f.W || b[3] > f.H || inChrome(b)) continue;
     if (kept.has(n.name) && !placed.some((a) => a === (sh && sh[2]))) continue;  // name was hidden (chrome / off-frame): hold the number too
-    placed.push(b); paintNum(n, x0, y0, dx, dy);
+    placed.push(b); paintNum(n, x0, y0, dx, dy); paintRec.nums.push({ name: n.name, b });
   }
   c.restore();
+  window.__studioTownPaint = Object.assign(window.__studioTownPaint || {}, { [k]: Object.assign(paintRec, { W: f.W, H: f.H, typ, kk, bot }) });
   window.__studioTownBoxes = placed;
-  store[k] = { key: srcKey, names };
+  store[k] = fontsOK ? { key: srcKey, names } : null;
   window.__studioTownStable = Object.assign(window.__studioTownStable || {}, { [k]: { key: srcKey, names: names.map((n) => n.t).slice().sort(), z: zSnap, painted: paintedNames.slice().sort() } });
 }
 
@@ -1664,7 +1711,7 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   cbY = ensurePeakSlot(cbY, barH, peakPillMetrics(c, k, cur, r), k, f, crY);
   if (P.lows) layoutLowChrome(c, f, k, cbY, cbS, cur, r, headBot);
   else { f.lowKeyBox = f.topLowsBox = f.lowChrome = null; }
-  paintStudioTowns(c0, k, r, headBot + 10, cbY - 16);
+  paintStudioTowns(c0, k, r, headBot + 10, cbY - 45);   // 12-04: stop above the key's title ("Snow (in)"), the same band strongestMember keeps clear
   if (!colorbar(c, P, f.pad, cbY, cbW, barH, cbS)) {
     try { const im = await getKey(cur.pid, cur.V === VIEWS()[S.view] ? S.view : S.view); const s_ = cbW / im.naturalWidth; c.drawImage(im, f.pad, cbY - 30, cbW, im.naturalHeight * s_); } catch (e) { /* no key */ }
   }
