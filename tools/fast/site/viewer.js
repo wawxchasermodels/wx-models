@@ -179,7 +179,7 @@ function townFitOne(items, towns, LW, LH, dpi, inData) {
     bad.push(`${n.t}: name has no value of its own`); dropNames.add(n.t); }
   return { bad, skip, dropNames, claimed, mode, dot: got };
 }
-// Names are drawn at townFs(view) (Pacific NW tight 0.83, high-res 0.78, Coast 0.83) but the number slots were measured at full size, so
+// Names are drawn at townFs(view) (Pacific NW tight and high-res 0.78, Coast 0.83) but the number slots were measured at full size, so
 // a smaller name left a gap: a name left of its dot drifted away from it (Port Angeles / Long Beach out over the water) and every number
 // floated past its name. Keep the end of the cluster that touches the dot fixed and put the number right after the drawn name.
 function townLayout(fit, towns, LW, LH, vid) {
@@ -445,8 +445,8 @@ const WAWIDE_PASSES_PNG = "@slayers/static/towns_wawide_p1.png";
 // at the same on-screen size as Washington (paintStudioTowns typ). Coast view is unchanged (still 0.83).
 let WAWIDE_S2 = null; const WAWIDE_FS = 1;   // 11-15 (t3093u): Wide labels match Washington size; 0.83 was the 11-04 shrink
 let TOWN_AIRPORTS = {};
-const PNWT_FS = 0.83;   // Pacific NW tight only: town names + numbers ~17% smaller (still crisp canvas text)
 const PNWHR_FS = 0.78;  // Pacific NW (high-res): town names + numbers ~22% smaller (crisp canvas text; collision unchanged)
+const PNWT_FS = PNWHR_FS;  // t3585u: Pacific NW tight uses the same size as high-res (was 0.83)
 const COAST_FS = 0.83;  // Coast view only (t3008u): town names + numbers ~17% smaller (15–20%; still crisp canvas text; preferred sides / US-border placement unchanged)
 function townFs(vid) {
   const v = vid || (typeof S !== "undefined" && S.view) || "";
