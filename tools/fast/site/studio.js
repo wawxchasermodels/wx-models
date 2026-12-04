@@ -1448,7 +1448,7 @@ function paintStudioTowns(c, k, r, top, bot) {
   const frZ = Math.max(1, (typeof getFr === "function" ? (((getFr(k) || {}).zoom) || 1) : 1));
   const zSnap = Math.round(frZ * 20) / 20;
   const scaleSnap = kk * typ * (zSnap / frZ);
-  const srcKey = `${(typeof S !== "undefined" ? S.view : "")}|${(last && last.cur && last.cur.pid) || ""}|${src.LW}x${src.LH}|${src.items.length}|z${zSnap}|${f.W}x${f.H}|s${scaleSnap.toFixed(4)}`;
+  const srcKey = `${(typeof S !== "undefined" ? S.view : "")}|${(last && last.cur && last.cur.pid) || ""}|${src.LW}x${src.LH}|${src.items.length}|z${zSnap}|${f.W}x${f.H}|s${scaleSnap.toFixed(4)}|k${kk.toFixed(3)}`;   // 12-04 PM: + map scale kk (typ compensates so s stays equal, but the collision map is kk-sized: a set picked on a transient first-paint kk stuck for the session)
   const store = window.__studioTownKept || (window.__studioTownKept = {});
   // 12-04: the kept set is only frozen once Montserrat is measured (a set picked with fallback-font widths used to stick for
   // the whole session, so the same map showed different towns from one page load to the next); until then it is not stored
