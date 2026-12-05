@@ -96,10 +96,12 @@ body.phone canvas{max-height:none}
 #obsov #obs-root{flex:1;min-height:0;position:relative;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 0 calc(72px + env(safe-area-inset-bottom))}/* 11-03 t2226u: the whole Observations menu scrolls on phones (foot, notes and credits were cut off) */
 #obsov[hidden]{display:none}
 #pfbtn .sm,#mgpage .sm,#obsbtn .sm{display:none}@media (max-width:700px){#pfbtn .lg,#mgpage .lg,#obsbtn .lg{display:none}#pfbtn .sm,#mgpage .sm,#obsbtn .sm{display:inline}#mg #mgpage{padding:5px 6px}}
-#mgbody{flex:1;min-height:0;overflow:auto;padding:4px 8px calc(8px + env(safe-area-inset-bottom))}
-#mgbody canvas{display:block}
+/* 12-05 (t3629u): landscape phone — finger-scroll the Pass Forecaster / meteogram overlay.
+   Global canvas{touch-action:none} is for map pinch; on #mgc it blocked pan-y, and the chart is taller than the short view. */
+#mgbody{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:4px 8px calc(8px + env(safe-area-inset-bottom))}
+#mgbody canvas{display:block;touch-action:pan-y}
 .mg-msg{padding:20px;color:#a7abb3}.mg-note{color:#a7abb3;font-size:12px;padding:6px 4px}
-.mg-scroll{overflow-x:auto}
+.mg-scroll{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
 table.pf{border-collapse:collapse;font-size:13px;min-width:100%}
 table.pf th{position:sticky;top:0;background:#1d2027;font-weight:700;padding:6px 8px;text-align:right;border-bottom:1px solid #2c3039;white-space:nowrap}
 table.pf th:first-child,table.pf td:first-child{text-align:left;position:sticky;left:0;background:#1d2027}
@@ -134,7 +136,7 @@ table.pf td small.el{color:#a7abb3;font-weight:500;font-size:11px}table.pf td.fz
 </div>
 <div id="wrap"><canvas id="map"></canvas><div id="tip" hidden></div></div>
 <div id="dock"></div>
-<script src="viewer.js?v=20261205tick1"></script>
+<script src="viewer.js?v=20261205lscr1"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>

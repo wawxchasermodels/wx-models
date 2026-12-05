@@ -2264,6 +2264,8 @@ function setupTouchPinch(wr, onStart) {
   const mid = (a, b) => [(a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2];
   document.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 2 || (!TP.on && !(near(e.touches[0]) || near(e.touches[1])))) return;
+    // 12-05 (t3629u): Pass Forecaster / meteogram / Observations overlays sit over the map; don't pinch-zoom the hidden map or preventDefault on their touches.
+    if (document.getElementById("mg") || (document.getElementById("obsov") && !document.getElementById("obsov").hidden)) return;
     if (document.body.classList.contains("embed") && !wr.contains(e.target)) return;
     const [a, b] = e.touches; [TP.mx, TP.my] = mid(a, b); if (!TP.on && !near({ clientX: TP.mx, clientY: TP.my })) return;
     TP.on = true; TP.d = Math.max(10, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)); onStart(); e.preventDefault();

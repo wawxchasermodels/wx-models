@@ -17,6 +17,11 @@
     .chips button.extra { border-style: dashed; }
     .chips .chip-sep { flex: 0 0 auto; align-self: center; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; padding: 0 4px 0 10px; }
     #mproduct option.na { color: #888; }
+    /* 12-05 (t3629u): on a short (landscape phone) screen, don't squash the chart into 84vh; the page scrolls instead. */
+    @media (max-height: 500px) {
+      #mstage.stage, .stage.meteo { max-height: none; height: auto; overflow: visible; }
+      #mstage.stage img, .stage.meteo img { max-height: none; height: auto; width: 100%; }
+    }
   </style>
 </head>
 <body>

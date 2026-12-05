@@ -71,10 +71,12 @@ body.phone canvas{max-height:none}
 #obsov #obs-root{flex:1;min-height:0;position:relative}
 #obsov[hidden]{display:none}
 #pfbtn .sm,#mgpage .sm,#obsbtn .sm{display:none}@media (max-width:700px){#pfbtn .lg,#mgpage .lg,#obsbtn .lg{display:none}#pfbtn .sm,#mgpage .sm,#obsbtn .sm{display:inline}#mg #mgpage{padding:5px 6px}}
-#mgbody{flex:1;min-height:0;overflow:auto;padding:4px 8px calc(8px + env(safe-area-inset-bottom))}
-#mgbody canvas{display:block}
+/* 12-05 (t3629u): landscape phone — finger-scroll the Pass Forecaster / meteogram overlay.
+   Global canvas{touch-action:none} is for map pinch; on #mgc it blocked pan-y, and the chart is taller than the short view. */
+#mgbody{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:4px 8px calc(8px + env(safe-area-inset-bottom))}
+#mgbody canvas{display:block;touch-action:pan-y}
 .mg-msg{padding:20px;color:#a7abb3}.mg-note{color:#a7abb3;font-size:12px;padding:6px 4px}
-.mg-scroll{overflow-x:auto}
+.mg-scroll{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
 table.pf{border-collapse:collapse;font-size:13px;min-width:100%}
 table.pf th{position:sticky;top:0;background:#1d2027;font-weight:700;padding:6px 8px;text-align:right;border-bottom:1px solid #2c3039;white-space:nowrap}
 table.pf th:first-child,table.pf td:first-child{text-align:left;position:sticky;left:0;background:#1d2027}
@@ -110,6 +112,8 @@ html,body{overflow:auto}
 @media (min-width:821px){.sfr canvas{max-width:none;max-height:none;flex:0 0 auto}}
 .shint{color:#8e939c;font-size:12px}
 @media (max-width:820px){body{display:block;height:auto}#studio{display:block}.sfr{margin-bottom:16px}#fv canvas{height:auto;width:100%}#fh canvas{max-height:none}#bar{position:sticky;bottom:0;z-index:5}}
+/* 12-05 (t3629u): landscape iPhones are often wider than 820px, so they were getting the fixed-height desktop Studio layout and could not scroll Pass Forecaster / frames. Same stacked scrollable layout as portrait phones. hover:none leaves short desktop windows on the desktop layout. */
+@media (hover:none) and (max-height:500px){html,body{height:100dvh;max-height:100dvh;overflow:hidden}body{display:flex;flex-direction:column}#mgp{flex:0 0 auto}#studio{display:block;flex:1 1 auto;min-height:0;overflow:auto;touch-action:pan-y;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}.sfr{margin-bottom:16px}#fv canvas{height:auto;width:100%}#fh canvas{max-height:none}#bar,body.sinline #bar{flex:0 0 auto;position:static!important;top:auto!important;left:auto!important;bottom:auto!important;width:auto!important;max-width:none!important;height:auto!important;background:#1d2027;border-bottom:1px solid #2c3039;flex-wrap:wrap;pointer-events:auto!important;z-index:5}body.sinline #mgp{padding-left:0!important;min-height:0}}
 /* clean mode (OBS Browser Source): one frame at its real size, no UI */
 body.clean{background:var(--sbg,#111316);display:block;height:auto;overflow:hidden}
 body.clean #bar,body.clean #dock,body.clean .shd,body.clean .shint,body.clean #tip{display:none!important}
@@ -316,7 +320,7 @@ body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}bo
   if (q.get("from") && !q.get("f")) q.set("f", q.get("from"));
   history.replaceState(null, "", location.pathname + "?" + q.toString()); })();
 </script>
-<script src="viewer.js?v=20261205tick1"></script>
+<script src="viewer.js?v=20261205lscr1"></script>
 <script src="stormfind.js?v=20261109crop"></script>
 <script src="studio.js?v=20261204rpair3"></script>
 <script src="reqbox.js?v=20261103m"></script>
