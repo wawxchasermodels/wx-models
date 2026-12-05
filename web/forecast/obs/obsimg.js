@@ -101,12 +101,23 @@ const ObsImg = (() => {
     ST.syncNote = "";
     if (ST.radar && ST.sat && ST.all[ST.sat].length) {   // radar + satellite: the satellite times are the clock, radar takes the scan nearest each
       const R = (ST.rawR && ST.rawR.length ? ST.rawR : ST.all.radar).filter((t) => !ST.blank.has("radar|" + t)); if (!R.length) return;
-      const pairs = []; for (const t of base(ST.sat)) { const r = matchT(R, t); if (r) pairs.push([t, r]); }
+      // 11-23 (Benjamin 1:30 PM "fix the radar pairing"): radar must be within SYNC_MS of EVERY satellite image drawn at that step
+      // (the main sector AND the full disk / West US under it, and GOES-East when that view draws it), not only the main frame.
+      // At the old end of the radar server's 60-scan (~2 h) window the only scan left could be 148 s after a 19:01 PNW frame but
+      // 209 s after its 19:00 full disk; that step is now left out of the loop (same rule as a step whose under-sectors are missing)
+      // instead of drawn out of sync.
+      const pairs = []; for (const t of base(ST.sat)) { const r = matchAll(R, stepTimes(ST.sat, t)); if (r) pairs.push([t, r]); }
       const P = pairs.slice(-nOf(ST.sat));
       if (P.length >= 2) { ST.frames[ST.sat] = P.map((q) => q[0]); ST.frames.radar = P.map((q) => q[1]); }
       else { ST.frames.radar = []; ST.syncNote = "Radar hidden: no radar scans at the satellite times"; }
     }
   }
+  // every satellite time drawn at one loop step: the main frame plus its under-sectors (full disk / West US / GOES-East when on; GIBS wide = same time)
+  function stepTimes(id, t) { const tile = listTile(id);   // the same tile rule the draw uses (layersReady)
+    return [t, ...undersOf(id, tile, t).map((x) => x[1]).filter(Boolean)]; }
+  // the scan whose worst gap to all of those times is smallest, if that worst gap is within tol (null otherwise)
+  function matchAll(L, times, tol = SYNC_MS) { if (!L || !times || !times.length) return null; const X = times.map((v) => Date.parse(v)); let best = null, bd = tol + 1;
+    for (const v of L) { const y = Date.parse(v); let d = 0; for (const x of X) d = Math.max(d, Math.abs(y - x)); if (d < bd) { bd = d; best = v; } } return bd <= tol ? best : null; }
   function pickFrames(id) { syncFrames(); return ST.frames[id]; }
   function url(id, tile, t) {
     const s = SRC[id], T = s.tiles[tile], [w, so, e, n] = T.box, [W, H] = T.px;
@@ -740,7 +751,7 @@ const ObsImg = (() => {
     const w = one(-137), e = one(-75.2), eh = ST.feOn ? ss(-110, -102, lon) : 0, we = ST.feOn ? e.fade : 0, ww = w.fade * (1 - eh);
     return { fd: { w: ww, km: w.km }, fe: { w: (1 - ww) * we, km: e.km }, cover: 1 - (1 - ww) * (1 - we) };
   };
-  return { set, state: () => ({ speed: spd(), radar: ST.radar, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, drawn: ST.drawn || {}, feOn: !!ST.feOn, feLast: (ST.feT || []).slice(-1)[0] || null, fdLast: (ST.fdT || []).slice(-1)[0] || null, msg: ST.msg || ST.syncNote || "", wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: need().size, loaded: [...need()].filter((k) => { const r = ST.img.get(k); return r && r.ok; }).length, imgsReq: ST.img.size, dbg: ST.dbg || null }),
+  return { _pairTest: (R, sat, satTimes, fdT, wusT, tile, feT) => { const k = { a: ST.all[sat], f: ST.fdT, w: ST.wusT, e: ST.feT, on: ST.feOn, t: ST.starTile }; try { ST.fdT = fdT; ST.wusT = wusT; if (feT) { ST.feT = feT; ST.feOn = true; } else { ST.feT = []; ST.feOn = false; } ST.starTile = Object.assign({}, ST.starTile, { [sat]: tile }); return satTimes.map((t) => [t, matchAll(R, stepTimes(sat, t))]); } finally { ST.fdT = k.f; ST.wusT = k.w; ST.feT = k.e; ST.feOn = k.on; ST.starTile = k.t; } }, set, state: () => ({ speed: spd(), radar: ST.radar, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, drawn: ST.drawn || {}, feOn: !!ST.feOn, feLast: (ST.feT || []).slice(-1)[0] || null, fdLast: (ST.fdT || []).slice(-1)[0] || null, msg: ST.msg || ST.syncNote || "", wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: need().size, loaded: [...need()].filter((k) => { const r = ST.img.get(k); return r && r.ok; }).length, imgsReq: ST.img.size, dbg: ST.dbg || null }),
     _imgs: () => [...ST.img.entries()].map(([k, r]) => [k, !!r.ok, !!r.bad, r.okAt || 0]), _tile: (id) => tileFor(id), _starClean: starClean, _footprint: footprint,   // test hooks (QA)
     active: () => on().length > 0, credits, info, hold, seek, refresh, ready: () => loading || Promise.resolve() };
 })();
