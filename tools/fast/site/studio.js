@@ -210,6 +210,15 @@ function obsMatchTarget() {   // the Studio model view the Observations frames l
   const cur = last && last.cur; if (!cur || !cur.V || typeof Obs === "undefined") return null;
   const g = obsViewGeo(cur.V); return g ? { V: cur.V, run: cur.run, g, vid: S.view, label: cur.V.label || S.view } : null;
 }
+// 12-04 (obs radar reload flake): after a refresh in Observations the model map behind it has not drawn yet, so there was no "Same as
+// map" target for seconds: the obs view fell back to pnw and every frame's saved camera was deleted, until the map finished (15-25 s on
+// a slow machine). While the map is still pending, keep the last "Same as map" view for this exact map view / pan / size (saved
+// whenever it is applied) and leave the saved frame cameras alone. Once the map has drawn, nothing here applies (real target wins).
+const OBS_VIEW_KEY = "studio:obsmatchview";
+const obsMapPending = () => !(last && last.cur && last.cur.V);
+function obsStashKey(S_) { const f = mapFrOf("h", S.view); return `${S.view}|${f.dx},${f.dy},${f.zoom}|${S_.w}x${S_.h}`; }
+function obsStashSave(S_, v) { try { localStorage.setItem(OBS_VIEW_KEY, JSON.stringify({ key: obsStashKey(S_), v })); } catch (e) { /* private */ } }
+function obsStashLoad(S_) { try { const o = JSON.parse(localStorage.getItem(OBS_VIEW_KEY) || "null"); return o && o.key === obsStashKey(S_) ? o.v : null; } catch (e) { return null; } }
 function mapFrOf(k, vid) { try { return Object.assign({ dx: 0, dy: 0, zoom: 1 }, JSON.parse(localStorage.getItem(`studio:${k}:${vid}`) || "{}")); } catch (e) { return { dx: 0, dy: 0, zoom: 1 }; } }
 function obsMatchCam(k, M) {   // this frame's obs camera (css px per km, centre in projected km, y down) = Map's frame for M's view
   const f = F[k], frM = mapFrOf(k, M.vid), r = mapCrop(k, frM, M.V, mapBase(k, M.V, M.run), 1);
@@ -227,16 +236,21 @@ function obsMatchSync() {   // shared obs view = "Same as map" (projection + the
     b.onclick = () => { try { localStorage.setItem(OBS_MATCH_KEY, "1"); } catch (e) { /* private */ } obsMatchSync(); if (typeof renderAll === "function") renderAll(); };
     box.insertBefore(b, box.firstChild); }
   if (b) { b.hidden = !M; b.title = M ? `Line the satellite / observations up exactly with the model map (${M.label})` : ""; }
+  if (!M && obsMatchOn() && obsMapPending() && Obs._state.w) {   // map not drawn yet: show the last aligned view, never the pnw fallback
+    const sv = obsStashLoad(Obs._state); if (sv && (Obs._state.view !== "map" || !Obs._state.P || Obs._state.P.key !== sv.proj.join(","))) { Obs.setCustomView(sv); if (Obs.redraw) Obs.redraw(); }
+    return null; }
   if (!M || !obsMatchOn()) { if (Obs._state.view === "map") Obs.setCustomView(null); return null; }
   const S_ = Obs._state, cam = obsMatchCam("h", M); if (!cam) return null;
   const key = M.g.p.join(",");
   if (S_.view !== "map" || !S_.P || S_.P.key !== key || Math.abs(S_.cx - cam.cx) > 1e-6 || Math.abs(S_.k - cam.k) > 1e-9 * cam.k) {
     Obs.setCustomView({ label: "Same as map", proj: M.g.p, cx: cam.cx, cy: cam.cy, span: Math.min(S_.w, S_.h) / cam.k }); if (Obs.redraw) Obs.redraw(); }
+  obsStashSave(S_, { label: "Same as map", proj: M.g.p, cx: cam.cx, cy: cam.cy, span: Math.min(S_.w, S_.h) / cam.k });
   return M;
 }
 function obsMatchFr(k, fr, save) {   // put (or refresh) this frame's "Same as map" camera; drops stale ones when it is off
   const stale = fr && String(fr.oview || "").startsWith("map:");
   const M = OBSM() && obsMatchOn() ? obsMatchTarget() : null, cam = M && obsMatchCam(k, M);
+  if (!cam && OBSM() && obsMatchOn() && obsMapPending()) return fr;   // map not drawn yet: its saved "Same as map" camera stays (re-checked once the map is up)
   if (!cam) { if (stale || fr.om) { for (const q of ["ok", "ocx", "ocy", "oview", "oref", "osub", "om"]) delete fr[q]; fr.dx = fr.dy = 0; fr.zoom = 1; if (save) setFr(k, fr); } return fr; }
   // 11-21 sat2: a frame saved before "Same as map" (no fr.om: an old region camera, or an old obs drag / zoom) starts again from the
   // Map frame, so a browser with saved Studio state lines up too (those old cameras were in the region's own projection)
@@ -2960,7 +2974,7 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
         const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "obs/obs.css"; document.head.appendChild(l);
         const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20261123lines2"; sc.onerror = bad; document.body.appendChild(sc);
         // 11-03: radar + GOES-West layers (obs/obsimg.js, off by default); the obs map still opens if it fails to load
-        sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261204rpair2"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); }; });
+        sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261204rpair3"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); }; });
       MG.msg = "Loading observations\u2026"; osig = "";
       obsLoad.then(() => { if (OBSM()) { Obs.show(); obsMatchSync(); fitFrames(); setTimeout(() => { if (OBSM()) { obsMatchSync(); renderAll(); } }, 250); } }, () => { obsLoad = null; MG.msg = "Observations could not load."; renderAll(); });
       poll = setInterval(ograb, 400);
