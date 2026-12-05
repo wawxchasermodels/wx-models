@@ -8,7 +8,7 @@
 "use strict";
 const DATA = window.WX_DATA || "data/";
 // Same numbers the map page's pass chart draws (viewer.js MG_FLOORS). The guard compares these two objects.
-const MG_FLOORS = window.MG_FLOORS_MG = { passPrecipIn: 3, passSnow6In: 12 };
+const MG_FLOORS = window.MG_FLOORS_MG = { passPrecipIn: 0.5, passSnow6In: 12 };   // 12-05: left precip auto-scales to period data; 0.5 in is the minimum (was a fixed 3 in). Snow/6 h floor stays 12 in.
 const $ = (id) => document.getElementById(id);
 const PTZ = "America/Los_Angeles";
 const FMT = {}; const fmt = (o) => FMT[JSON.stringify(o)] || (FMT[JSON.stringify(o)] = new Intl.DateTimeFormat("en-US", Object.assign({ timeZone: PTZ }, o)));
@@ -242,12 +242,14 @@ function axes(F, box, o) {
   // data limits
   let xa = Infinity, xb = -Infinity, ya = Infinity, yb = -Infinity, xsa = null, xsb = null, ysa = null;
   const X = (v) => { if (fin(v)) { xa = Math.min(xa, v); xb = Math.max(xb, v); } }, Y = (v) => { if (fin(v)) { ya = Math.min(ya, v); yb = Math.max(yb, v); } };
+  const onR = (it) => it.axis === "right";
+  const takeY = (it, fn) => { if (!onR(it)) fn(); };
   for (const it of o.items) {
-    if (it.t === "line" || it.t === "scatter") it.x.forEach((x, i) => { if (fin(it.y[i])) { X(x); Y(it.y[i]); } });
-    else if (it.t === "fill") { it.x.forEach((x, i) => { if (fin(it.lo[i]) && fin(it.hi[i])) { X(x); Y(it.lo[i]); Y(it.hi[i]); } }); const xs = it.x.filter((x, i) => fin(it.lo[i])); if (xs.length) { xsa = xsa == null ? xs[0] : Math.min(xsa, xs[0]); xsb = xsb == null ? xs[xs.length - 1] : Math.max(xsb, xs[xs.length - 1]); } }
-    else if (it.t === "bars") it.x.forEach((x, i) => { if (!fin(it.y[i])) return; X(x - it.w / 2); X(x + it.w / 2); const b0 = it.base ? it.base[i] || 0 : 0; Y(b0); Y(b0 + it.y[i]); if (b0 === 0) ysa = 0; });
-    else if (it.t === "vlines") it.x.forEach((x, i) => { if (fin(it.lo[i])) { X(x); Y(it.lo[i]); Y(it.hi[i]); } });
-    else if (it.t === "hline") Y(it.y);
+    if (it.t === "line" || it.t === "scatter") it.x.forEach((x, i) => { if (fin(it.y[i])) { X(x); takeY(it, () => Y(it.y[i])); } });
+    else if (it.t === "fill") { it.x.forEach((x, i) => { if (fin(it.lo[i]) && fin(it.hi[i])) { X(x); takeY(it, () => { Y(it.lo[i]); Y(it.hi[i]); }); } }); const xs = it.x.filter((x, i) => fin(it.lo[i])); if (xs.length) { xsa = xsa == null ? xs[0] : Math.min(xsa, xs[0]); xsb = xsb == null ? xs[xs.length - 1] : Math.max(xsb, xs[xs.length - 1]); } }
+    else if (it.t === "bars") it.x.forEach((x, i) => { if (!fin(it.y[i])) return; X(x - it.w / 2); X(x + it.w / 2); const b0 = it.base ? it.base[i] || 0 : 0; takeY(it, () => { Y(b0); Y(b0 + it.y[i]); if (b0 === 0) ysa = 0; }); });
+    else if (it.t === "vlines") it.x.forEach((x, i) => { if (fin(it.lo[i])) { X(x); takeY(it, () => { Y(it.lo[i]); Y(it.hi[i]); }); } });
+    else if (it.t === "hline") takeY(it, () => Y(it.y));
   }
   if (!isFinite(xa)) { xa = 0; xb = 1; } if (!isFinite(ya)) { ya = 0; yb = 1; }
   if (xa === xb) { xa -= 1; xb += 1; } if (ya === yb) { ya -= 0.5; yb += 0.5; }
@@ -256,6 +258,23 @@ function axes(F, box, o) {
   if (ysa === 0 && ya >= 0) y0 = 0;                                                                        // bars: sticky at 0
   if (o.xlim) [x0, x1] = o.xlim; if (o.ylim) [y0, y1] = o.ylim(y0, y1, o);
   const px = (v) => box.l + (v - x0) / (x1 - x0) * W, py = (v) => box.b - (v - y0) / (y1 - y0) * H;
+  // Optional independent right axis (precip / snow running totals). yright without ylimR still mirrors the left axis (freezing-level panel).
+  let y0R = y0, y1R = y1, pyR = null;
+  if (o.ylimR || o.items.some(onR)) {
+    let yaR = Infinity, ybR = -Infinity, ysaR = null;
+    const YR = (v) => { if (fin(v)) { yaR = Math.min(yaR, v); ybR = Math.max(ybR, v); } };
+    for (const it of o.items) if (onR(it)) {
+      if (it.t === "line" || it.t === "scatter") it.y.forEach(YR);
+      else if (it.t === "fill") it.lo.forEach((v, i) => { YR(v); YR(it.hi[i]); });
+      else if (it.t === "bars") it.y.forEach((v, i) => { const b0 = it.base ? it.base[i] || 0 : 0; YR(b0); YR(b0 + v); if (b0 === 0) ysaR = 0; });
+      else if (it.t === "hline") YR(it.y);
+    }
+    if (!isFinite(yaR)) { yaR = 0; ybR = 1; } if (yaR === ybR) { yaR -= 0.5; ybR += 0.5; }
+    y0R = yaR - 0.05 * (ybR - yaR); y1R = ybR + 0.05 * (ybR - yaR);
+    if (ysaR === 0 && yaR >= 0) y0R = 0;
+    if (o.ylimR) [y0R, y1R] = o.ylimR(y0R, y1R, o);
+    pyR = (v) => box.b - (v - y0R) / (y1R - y0R) * H;
+  }
   // ticks
   const tickPt = o.tickPt || 11, tpx = tickPt * k, tl = (o.tickLen == null ? 3.5 : o.tickLen) * k, pad = 3.5 * k, tcol = o.tickColor || K.INK;
   const nb = Math.max(1, Math.min(9, Math.floor(H / k / (tickPt * 2))));
@@ -267,7 +286,7 @@ function axes(F, box, o) {
   // panel, patches (below grid), grid, lines
   c.fillStyle = K.PANEL; c.fillRect(box.l, box.t, W, H);
   c.save(); c.beginPath(); c.rect(box.l, box.t, W, H); c.clip();
-  const draw = (it) => drawItem(F, it, px, py);
+  const draw = (it) => drawItem(F, it, px, onR(it) && pyR ? pyR : py);
   for (const it of o.items) if (it.t === "fill" || it.t === "bars") draw(it);
   if (o.yminor) { c.save(); c.strokeStyle = K.GRID; c.globalAlpha = 0.7; c.lineWidth = 0.5 * k; for (const v of o.yminor(y0, y1)) { const yy = py(v); c.beginPath(); c.moveTo(box.l, yy); c.lineTo(box.r, yy); c.stroke(); } c.restore(); }
   c.strokeStyle = K.GRID; c.lineWidth = (o.gridLw || 0.8) * k;
@@ -281,8 +300,13 @@ function axes(F, box, o) {
   c.strokeStyle = tcol; c.lineWidth = 0.8 * k; c.fillStyle = tcol; c.font = o.tickFont || FONT(500, tpx);
   c.textAlign = "right"; c.textBaseline = "middle"; let yw = 0;
   for (const v of yt) { const yy = py(v); if (tl) { c.beginPath(); c.moveTo(box.l, yy); c.lineTo(box.l - tl, yy); c.stroke(); } const s = yf(v); yw = Math.max(yw, c.measureText(s).width); c.fillText(s, box.l - tl - pad, yy); }
-  if (o.yright) { c.textAlign = "left"; let rw = 0; for (const v of yt) { const yy = py(v); if (tl) { c.beginPath(); c.moveTo(box.r, yy); c.lineTo(box.r + tl, yy); c.stroke(); } const s = yf(v); rw = Math.max(rw, c.measureText(s).width); c.fillText(s, box.r + tl + pad, yy); }
-    if (o.ylab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = K.INK; c.translate(box.r + tl + pad + rw + 4 * k, (box.t + box.b) / 2); c.rotate(Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(o.ylab, 0, 0); c.restore(); }
+  if (o.yright) {
+    const useR = pyR && o.ylimR, ytR = useR ? (o.yticksR ? o.yticksR(y0R, y1R) : niceTicks(y0R, y1R, nb)).filter((v) => v >= y0R - 1e-9 && v <= y1R + 1e-9) : yt;
+    const yfR = useR ? (o.yfmtR || tickFmt(niceTicks(y0R, y1R, nb))) : yf, pyTick = useR ? pyR : py, tcolR = o.tickColorR || (useR ? K.INK : tcol);
+    c.strokeStyle = tcolR; c.fillStyle = tcolR; c.font = o.tickFont || FONT(500, tpx);
+    c.textAlign = "left"; let rw = 0; for (const v of ytR) { const yy = pyTick(v); if (tl) { c.beginPath(); c.moveTo(box.r, yy); c.lineTo(box.r + tl, yy); c.stroke(); } const s = yfR(v); rw = Math.max(rw, c.measureText(s).width); c.fillText(s, box.r + tl + pad, yy); }
+    const rlab = o.ylabR || (useR ? null : o.ylab);
+    if (rlab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = tcolR; c.translate(box.r + tl + pad + rw + 4 * k, (box.t + box.b) / 2); c.rotate(Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(rlab, 0, 0); c.restore(); }
     c.strokeStyle = tcol; c.fillStyle = tcol; c.font = o.tickFont || FONT(500, tpx); }
   c.textAlign = o.xAlign || "center"; c.textBaseline = "top";
   for (const t of xt) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, box.b + tl + pad); }
@@ -656,17 +680,18 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
       panels.push({ ylab: "\u00b0F", legend: "upper right", items });
     }
     if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null); if (fp) panels.push(fp); }
+    if (A) {
+      const pHi = Math.max(0, ...Pinc.filter(fin)), pFloor = town.pt.k === "pass" ? MG_FLOORS.passPrecipIn : 0.05, tot = A[A.length - 1] || 0;
+      let items = [{ t: "bars", x, y: Pinc, w: w[1] || w[0], color: K.RAIN, label: `${every}-hour precip` }, { t: "line", x, y: A, color: K.INK, lw: 2, axis: "right", label: `Running total ${tot.toFixed(2)} in (right axis)` }];
+      if (tpM) items = withBands(relabelItem(items, `Running total ${tot.toFixed(2)} in (right axis)`, `Running total (ens. mean) ${tot.toFixed(2)} in (right axis)`), withZero(tpM, c), x, K.RAIN, "Total").map((it) => it.t === "bars" ? it : Object.assign({}, it, { axis: "right" }));
+      if (R) items = items.concat(refLine(R, x, (tm) => refVal(R, "apcpTot", tm, runTime(c))).map((it) => Object.assign({}, it, { axis: "right" })));
+      panels.push({ ylab: "in", legend: "upper right", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(0.05, tot * 1.15)], items });
+    }
     if (T.gust || T.wind) {
       let items = [...(T.gust ? [{ t: "line", x, y: cut(T.gust), color: K.WARM, lw: 2, label: "Gust" }] : []), ...(T.wind ? [{ t: "line", x, y: cut(T.wind), color: K.INK, lw: 1.6, label: "Sustained" }] : [])];
       if (gstM && T.gust) items = withBands(relabelItem(items, "Gust", "Gust (ens. mean)"), gstM, x, K.WARM, "Gust");
       if (R && T.gust) items = items.concat(refLine(R, x, (tm) => refGust6(R, tm)));
       panels.push({ ylab: "mph", legend: "upper right", items });
-    }
-    if (A) {
-      let items = [{ t: "bars", x, y: Pinc, w: w[1] || w[0], color: K.RAIN, label: `${every}-hour precip` }, { t: "line", x, y: A, color: K.MEAN, lw: 2, label: `Total ${A[A.length - 1].toFixed(2)} in` }];
-      if (tpM) items = withBands(relabelItem(items, `Total ${A[A.length - 1].toFixed(2)} in`, `Total (ens. mean) ${A[A.length - 1].toFixed(2)} in`), withZero(tpM, c), x, K.RAIN, "Total");
-      if (R) items = items.concat(refLine(R, x, (tm) => refVal(R, "apcpTot", tm, runTime(c))));
-      panels.push({ ylab: "in", legend: "upper right", ylim: () => [0, Math.max(0.05, A[A.length - 1] * 1.15)], items });
     }
     const tccA = tccM ? membersAtTimes(tccM, x) : null;
     const tcc = T.tcc ? cut(T.tcc) : (tccA ? colStat({ x, m: tccA }, nanmean) : null);
@@ -690,18 +715,22 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
       const sn = T.snow ? cut(T.snow) : null, fz = T.fzinc ? cut(T.fzinc) : null;
       const sw = Pinc.map((p, i) => Math.min(p, sn ? (sn[i] || 0) / 10 : 0)), fr = Pinc.map((p, i) => Math.min(p - sw[i], fz ? fz[i] || 0 : 0)), rn = Pinc.map((p, i) => Math.max(0, p - sw[i] - fr[i]));
       const b1 = sw, b2 = sw.map((v, i) => v + fr[i]), bw = w[1] || w[0];
-      // Benjamin 11-04 t2305u: on passes the precip axis never shrinks below 3 in, for every step length (grows above it with the data)
-      const isPass = town.pt.k === "pass", pHi = Math.max(0, ...b2.map((v, i) => v + rn[i]));
-      panels.push({ ylab: `in per ${every} h`, legend: "upper left", ...(isPass ? { ylim: () => [0, Math.max(MG_FLOORS.passPrecipIn, pHi * 1.15)] } : {}), items: [{ t: "bars", x, y: sw, w: bw, color: K.SNOW, label: "Snow" }, { t: "bars", x, y: fr, base: b1, w: bw, color: K.ICE, label: "Freezing rain" },
-        { t: "bars", x, y: x.map(() => 0), w: bw, color: K.PLUM, label: "Sleet" }, { t: "bars", x, y: rn, base: b2, w: bw, color: K.RAIN, label: "Rain" }, { t: "bars", x, y: x.map(() => 0), w: bw, color: K.MUTED, label: "Type not set" }] });
+      const isPass = town.pt.k === "pass", pHi = Math.max(0, ...b2.map((v, i) => v + rn[i])), pTot = A[A.length - 1] || 0;
       const SN = T.snowTot ? cut(T.snowTot).map((v) => v || 0) : null;
       // Benjamin 10-31 ("snowfall bar graph (snow per 6 h) on the pass meteograms", same as the map page's Pass Forecaster): passes get
       // a Snow per 6 h bar panel (each bar = the 6 h window ending at a 00/06/12/18-hour step, inches) above the running total
-      if (town.pt.k === "pass" && sn) {
+      // 12-05 panel order on this chart: temperature, snowfall, precip, then the snow running-total panel.
+      if (isPass && sn) {
         const s6x = [], s6 = []; f.forEach((F_, i) => { if (F_ % 6 !== 0 || F_ === 0) return; let v = 0; f.forEach((g, j) => { if (g > F_ - 6 && g <= F_) v += sn[j] || 0; }); s6x.push(x[i] - 3 * 36e5); s6.push(v); });
         const mx = Math.max(0, ...s6), tot = s6.reduce((a_, v) => a_ + v, 0);
         if (s6.length) panels.push({ ylab: "in per 6 h", legend: "upper left", ylim: () => [0, Math.max(MG_FLOORS.passSnow6In, mx * 1.2)]   /* t2305u: at least 12 in */, items: [{ t: "bars", x: s6x, y: s6, w: 6 * 36e5 * 0.85, color: K.SNOW, label: `Snow per 6 h${T.snowEst ? " (est. 10:1 where \u2264 33\u00b0F)" : ""}  \u00b7  max ${mx.toFixed(1)} in, ${tot.toFixed(1)} in in all` }] });
       }
+      // 12-05: left axis auto-scales to period data (0.5 in minimum on passes, was a fixed 3 in); white running total on the right axis.
+      const pFloor = isPass ? MG_FLOORS.passPrecipIn : 0.05;
+      const pItems = [{ t: "bars", x, y: sw, w: bw, color: K.SNOW, label: "Snow" }, { t: "bars", x, y: fr, base: b1, w: bw, color: K.ICE, label: "Freezing rain" },
+        { t: "bars", x, y: x.map(() => 0), w: bw, color: K.PLUM, label: "Sleet" }, { t: "bars", x, y: rn, base: b2, w: bw, color: K.RAIN, label: "Rain" }, { t: "bars", x, y: x.map(() => 0), w: bw, color: K.MUTED, label: "Type not set" },
+        { t: "line", x, y: A, color: K.INK, lw: 2, axis: "right", label: `Running total ${pTot.toFixed(2)} in (right axis)` }];
+      panels.push({ ylab: `in per ${every} h`, legend: "upper left", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(0.05, pTot * 1.15)], items: pItems });
       let snowItems = [...(SN ? [{ t: "line", x, y: SN, color: K.SNOW, lw: 2.5, label: `Model snowfall ${SN[SN.length - 1].toFixed(1)} in` }] : []), { t: "line", x, y: A.map((v) => v * 10), color: K.MUTED, lw: 1.4, dash: "--", label: "10:1 of all precip" }];
       if (sfM && SN) snowItems = withBands(relabelItem(snowItems, `Model snowfall ${SN[SN.length - 1].toFixed(1)} in`, `Model snowfall (ens. mean) ${SN[SN.length - 1].toFixed(1)} in`), withZero(sfM, c), x, K.SNOW, "Snowfall");
       if (R && SN) snowItems = snowItems.concat(refLine(R, x, (tm) => refVal(R, "snowTot", tm, runTime(c))));
@@ -848,8 +877,9 @@ async function multiRun(sec, prod, town, runs, base) {
 function meteoSpecInfo(spec, sec, prod, town) {
   const panels = (spec.panels || []).map((P) => {
     let ylim = P.ylim; if (typeof ylim === "function") { try { ylim = ylim(0, 50); } catch (e) { ylim = null; } }
-    return { ylab: P.ylab, legend: P.legend, ylim, frz: !!P.frz,
-      items: (P.items || []).map((it) => ({ t: it.t, color: it.color, label: it.label || "", lw: it.lw, dash: it.dash || "", alpha: it.alpha })) };
+    let ylimR = P.ylimR; if (typeof ylimR === "function") { try { ylimR = ylimR(0, 50); } catch (e) { ylimR = null; } }
+    return { ylab: P.ylab, legend: P.legend, ylim, ylimR, yright: !!P.yright, frz: !!P.frz,
+      items: (P.items || []).map((it) => ({ t: it.t, color: it.color, label: it.label || "", lw: it.lw, dash: it.dash || "", alpha: it.alpha, axis: it.axis || "" })) };
   });
   return { fig: spec.fig, title: spec.title, hIn: spec.hIn || null, hourly: !!spec.hourly, narrow: !!spec.narrow,
     floors: { passPrecipIn: MG_FLOORS.passPrecipIn, passSnow6In: MG_FLOORS.passSnow6In },

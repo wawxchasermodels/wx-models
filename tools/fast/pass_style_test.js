@@ -26,7 +26,11 @@ check(/const K = \{ BG: "#15171c"/.test(mg) && /WARM: "#ff6a3d"/.test(mg) && /RA
 check(/const FONT = \(w, px\) => `\$\{w\} \$\{px\}px Montserrat, system-ui, sans-serif`/.test(mg),
   "charts must keep the Montserrat font");
 check(/MG_FLOORS\.passPrecipIn/.test(mg) && /MG_FLOORS\.passSnow6In/.test(mg),
-  "pass winter axes must still use MG_FLOORS (3 in precip / 12 in snow per 6 h)");
+  "pass winter axes must still use MG_FLOORS (0.5 in precip auto-scale minimum / 12 in snow per 6 h)");
+check(/passPrecipIn:\s*0\.5/.test(mg) && /passSnow6In:\s*12/.test(mg),
+  "pass precip left-axis floor must be the 0.5 in auto-scale minimum (not the old fixed 3 in); snow/6 h floor stays 12 in");
+check(/axis:\s*"right"/.test(mg) && /Running total /.test(mg) && /right axis/.test(mg),
+  "pass / summary precip panels must draw a running total on the right axis");
 check(/withBands\(/.test(mg) && /sdFill\(/.test(mg), "EPS summaries must style member spread or t2sd behind the mean line");
 check(/Temp \(ens\. mean\)/.test(mg) && /\\\u00b11 spread|±1 spread|\\\\u00b11 spread|±1 spread|\u00b11 spread/.test(mg) ||
       mg.includes("ens. mean") && mg.includes("spread"),
@@ -34,7 +38,7 @@ check(/Temp \(ens\. mean\)/.test(mg) && /\\\u00b11 spread|±1 spread|\\\\u00b11 
 check(/function meteoSpecInfo\(/.test(mg) && /window\.__meteoSpec = meteoSpecInfo/.test(mg) && /window\.__meteoStyle = \{ K, FONT, MG_SC, MG_FLOORS \}/.test(mg),
   "the style guard hook __meteoSpec / __meteoStyle must be published after a successful draw");
 check(/function sameKind\(/.test(mg), "sameKind must remain so a HRRR Surface Summary switch lands on EPS Surface Summary");
-check(/meteograms\.js\?v=20261129eps1/.test(html), "meteograms.html must cache-bust the new meteograms.js token");
+check(/meteograms\.js\?v=20261205pcp1/.test(html), "meteograms.html must cache-bust the new meteograms.js token");
 check(!/newest 00\/12Z run comes first/.test(mg) && !/runs\.filter\(\(cc\) => !short/.test(mg),
   "EPS must not prefer 00Z/12Z over a newer 06Z/18Z run");
 check(/id="mrun"/.test(html) && /const menuRun = /.test(mg) && /S\.pinRun/.test(mg),

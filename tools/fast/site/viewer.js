@@ -3168,7 +3168,7 @@ async function mgDraw() {
   const pg = $("mgpage"); if (pg) pg.href = `meteograms#s=${MG.run.split("/")[0]}&w=${encodeURIComponent(MG.town)}`;
   const T = mgTown(D, MG.town); body.innerHTML = `<canvas id="mgc"></canvas>`; mgChart($("mgc"), T, body);
 }
-const MG_FLOORS = window.MG_FLOORS = { passPrecipIn: 3, passSnow6In: 12 };
+const MG_FLOORS = window.MG_FLOORS = { passPrecipIn: 0.5, passSnow6In: 12 };   // 12-05: left precip auto-scales to period data; 0.5 in is the minimum (was a fixed 3 in). Snow/6 h floor stays 12 in.
 function mgChart(cv, T, box) {
   const dpr = Math.min(2, devicePixelRatio || 1), W = box.clientWidth, sm0 = W < 600;
   // Benjamin 10-31 8:58 AM "A snowfall graph on the pass meteograms would be cool": passes with snow data get their own Snow panel
@@ -3176,14 +3176,14 @@ function mgChart(cv, T, box) {
   const snowPan = !!(T.P && T.P.k === "pass" && (T.snow || T.snow6));
   // 12-04 (Benjamin t3615u): freezing-level panel on pass meteograms, HRRR + RRFS (same look as the Meteograms page Surface Summary)
   const frzArr = T.frz || T.frzp, frzOn = !!(T.P && T.P.k === "pass" && frzArr && frzArr.some(v => v != null) && MG_FRZ_MODELS.has(MG.run.split("/")[0]) && PASS_ELEV[MG.town]);
-  let axisPcp = null, axisSnow = null, stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
+  let axisPcp = null, axisPcpHi = null, axisPcpR = null, axisSnow = null, stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
   const npan = [T.t2m, frzOn, T.wind || T.gust, T.pcp || T.snow || T.snow6 || T.pcp6, snowPan, T.tcc].filter(Boolean).length;   // each panel has its own time axis (Benjamin 10-30)
   const H = Math.max(sm0 ? 520 : 560, 52 + 40 * npan + (sm0 ? 52 : 60) * (8 + (frzOn ? 3 : 0)), box.clientHeight - 4);
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
   const c = cv.getContext("2d"); c.scale(dpr, dpr); c.fillStyle = "#15171c"; c.fillRect(0, 0, W, H);
   const [m] = MG.run.split("/"), site = S.man.models[m].site, small = W < 600;
   const L = small ? 38 : 52, Rm = small ? 34 : 50, top = small ? 46 : 52, bot = 34, n = T.f.length;   // bot / gap = room for the time axis under each panel
-  const panels = [["temp", 3], ["frz", 3], ["wind", 2], ["pcp", 2], ["snow", 2], ["cloud", 1]].filter(([k]) => k === "temp" ? T.t2m : k === "frz" ? frzOn : k === "wind" ? (T.wind || T.gust) :
+  const panels = [["temp", 3], ["frz", 3], ["snow", 2], ["pcp", 2], ["wind", 2], ["cloud", 1]].filter(([k]) => k === "temp" ? T.t2m : k === "frz" ? frzOn : k === "wind" ? (T.wind || T.gust) :
     k === "pcp" ? (T.pcp || T.snow || T.snow6 || T.pcp6) : k === "snow" ? snowPan : T.tcc);
   const wsum = panels.reduce((a, p) => a + p[1], 0), gap = 40, ph = (H - top - bot - gap * (panels.length - 1)) / wsum;
   const t0 = Date.parse(T.t[0]), t1 = Date.parse(T.t[n - 1]), X = iso => L + (Date.parse(iso) - t0) / Math.max(1, t1 - t0) * (W - L - Rm);
@@ -3282,14 +3282,23 @@ function mgChart(cv, T, box) {
       const runS = sn ? sn.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : sn6 ? (() => { let q = 0; return sn6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : null); })() : [];
       const anySnow = (sn || sn6 || []).some(v => v > 0.05), hiS = Math.max(1, ...runS.filter(v => v != null)), topS = niceStep(hiS) * Math.ceil(hiS / niceStep(hiS)), scS = scale(0, topS);
       stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
-      const pTop = Math.max(T.P && T.P.k === "pass" ? MG_FLOORS.passPrecipIn : 0, niceStep(hiP) * Math.ceil(hiP / niceStep(hiP)));   /* t2305u: pass precip axis at least 3 in, every model and every step length */
-      axisPcp = pTop;
+      const tot = pc ? pc.reduce((a, v) => a + (v || 0), 0) : sum6(T, p6, -1, 1e9) || 0;
+      const runP = pc ? pc.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : p6 ? (() => { let q = 0; return p6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : null); })() : [];
+      const pFloor = T.P && T.P.k === "pass" ? MG_FLOORS.passPrecipIn : 0;   /* 12-05: auto-scale to period max; 0.5 in minimum on passes (was a fixed 3 in) */
+      const pTop = Math.max(pFloor, niceStep(hiP) * Math.ceil(hiP / niceStep(hiP)));
+      axisPcp = pTop; axisPcpHi = hiP; axisPcpR = null;
       const scP = scale(0, pTop); axis(0, pTop, scP, "\u2033", false, "#6fd38a");
       if (p6 && T.pcp) bars(p6.map((v, k) => T.f[k] % 6 === 0 && T.f[k] > 36 ? v : null), scP, "#3ea95888", 2.2);
       if (pc) bars(pc, scP, "#3ea958"); else if (p6) bars(p6.map((v, k) => T.f[k] % 6 === 0 ? v : null), scP, "#3ea958", 2.2);
+      const pcpRun = snowPan || !anySnow;   // passes always; towns keep the snow running total on the right when there is no snow panel
+      if (pcpRun) {
+        const hiR = Math.max(1, tot, ...runP.filter(v => v != null)), topR = niceStep(hiR) * Math.ceil(hiR / niceStep(hiR)), scR = scale(0, topR);
+        axisPcpR = topR; axis(0, topR, scR, "\u2033", true, "#f4f2ee"); line(runP, scR, "#f4f2ee", 2);
+      }
       if (anySnow && !snowPan) { axis(0, topS, scS, "\u2033", true, "#d9ecff"); line(runS, scS, "#d9ecff", 2); }
-      const tot = pc ? pc.reduce((a, v) => a + (v || 0), 0) : sum6(T, p6, -1, 1e9) || 0;
-      let dx = label(`Precip per ${pc ? (T.f[1] - T.f[0] || 1) + " h" : "6 h"} (total ${tot.toFixed(2)}\u2033)`, "#6fd38a");
+      let dx = label(`Precip per ${pc ? (T.f[1] - T.f[0] || 1) + " h" : "6 h"}`, "#6fd38a");
+      if (pcpRun) dx += label(`Running total ${tot.toFixed(2)}\u2033 (right axis)`, "#f4f2ee", dx);
+      else dx += label(`(total ${tot.toFixed(2)}\u2033)`, "#6fd38a", dx);
       if (anySnow && !snowPan) { const ts = (sn || []).reduce((a, v) => a + (v || 0), 0) || sum6(T, sn6, -1, 1e9) || 0; label(`Snow running total ${ts.toFixed(1)}\u2033${T.snowEst ? " (est.)" : ""}`, "#d9ecff", dx); }
     } else if (kind === "snow") {   // pass Snow panel: 6 h snowfall bars (each spans its 6 h window, ending at the step) + running total line
       const sn = T.snow || null, sn6 = T.snow6 || null;
@@ -3316,7 +3325,7 @@ function mgChart(cv, T, box) {
   }
   c.textAlign = "left";
   window.__mgAxisInfo = window.__mgAxisInfo || {};
-  window.__mgAxisInfo[cv.id || "chart"] = { panels: panels.map((p) => p[0]), want: ["temp", "wind", "pcp", "snow", "cloud"], pcp: axisPcp, snow: axisSnow, step: stepHours,
+  window.__mgAxisInfo[cv.id || "chart"] = { panels: panels.map((p) => p[0]), want: ["temp", "frz", "snow", "pcp", "wind", "cloud"], pcp: axisPcp, pcpHi: axisPcpHi, pcpRight: axisPcpR, snow: axisSnow, step: stepHours,
     frz: cv.__frz ? { pass: cv.__frz.pass, elev: cv.__frz.elev, nlab: cv.__frz.nlab, lo: cv.__frz.lo, hi: cv.__frz.hi } : null };
   if (cv.__frz && cv.id !== "studio_h") mgFrzReadout(cv, box);
 }
