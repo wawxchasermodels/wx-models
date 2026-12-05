@@ -1541,11 +1541,19 @@ let rafOn = false; S.waiters = [];
 // 11-04 (Benjamin t2336u "It refreshes into a different product"): the address used to change only ~0.4 s after a map finished
 // drawing, so a refresh while a new product / view / run was still loading (or one that failed to draw) reopened the previous one.
 // A product, view or run change now goes into the address right away (hour moves stay on the settled update: iOS replaceState limit).
+// 12-04 (gust24 coast reload flake): the hour is now written here too, right when it changes, not only when the frame finishes. A
+// frame can start late (requestAnimationFrame behind a busy page, a 24 h window product still loading) and a reload in that gap
+// used to reopen the previous hour (F+27 on screen, F+24 after reload). Not while the slider is dragged (written when the finger
+// lifts) and at most once per 120 ms (iOS replaceState limit); the end-of-frame write below skips an address that is already right.
+let urlAt = 0;
 function urlNow() {
   if (Q.get("clean") || !S.run) return; try { const u = new URL(location), q = u.searchParams;
-    if (q.get("prod") === S.prod && q.get("view") === S.view && q.get("run") === S.run) return;
-    q.set("prod", S.prod); q.set("view", S.view); q.set("run", S.run); q.delete("model"); const st = (S.runs[S.run] || {}).steps; if (st && st[S.i]) q.set("f", st[S.i].f);
-    history.replaceState(null, "", u);
+    const st = (S.runs[S.run] || {}).steps, fNow = st && st[S.i] ? String(st[S.i].f) : null;
+    const same = q.get("prod") === S.prod && q.get("view") === S.view && q.get("run") === S.run;
+    const hourDue = same && fNow !== null && q.get("f") !== fNow && !S.dragging && Date.now() - urlAt >= 120;
+    if (same && !hourDue) return;
+    q.set("prod", S.prod); q.set("view", S.view); q.set("run", S.run); q.delete("model"); if (fNow !== null) q.set("f", fNow);
+    urlAt = Date.now(); history.replaceState(null, "", u);
     if (!Q.get("embed") && !Q.get("id") && !Q.get("slim") && !Q.get("make")) localStorage.setItem(Q.get("studio") ? "studio:last" : "viewer:last", u.search); } catch (e) { /* replaceState limit / private mode */ } }
 function draw() {
   urlNow();
@@ -1843,7 +1851,7 @@ async function render(lite) {
   if (!Q.get("clean")) { const u = new URL(location); u.searchParams.set("prod", pid); u.searchParams.set("view", vid);
     u.searchParams.set("f", f); u.searchParams.set("run", run); u.searchParams.delete("model");
     if (isMemRun(run)) u.searchParams.set("mem", S.mem); else u.searchParams.delete("mem");
-    u.searchParams.delete("mg"); u.searchParams.delete("obs"); try { history.replaceState(null, "", u); } catch (e) {}
+    u.searchParams.delete("mg"); u.searchParams.delete("obs"); try { if (u.href !== location.href) history.replaceState(null, "", u); } catch (e) {}
     // 11-04 (t2283u): last map kept so a bare studio.html / index.html open (bookmark, home-screen app) comes back on it (not compare / embeds)
     if (!Q.get("embed") && !Q.get("id") && !Q.get("slim") && !Q.get("make")) try { localStorage.setItem(Q.get("studio") ? "studio:last" : "viewer:last", u.search); } catch (e) { /* private mode */ } }
   preload(run, pid, S.i);
@@ -3371,7 +3379,7 @@ function obsOpen() {
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "obs/obs.css"; document.head.appendChild(l);
     const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20261123lines2"; sc.onerror = bad; document.body.appendChild(sc);
     // 11-03: radar + GOES-West layers (obs/obsimg.js, off by default); the obs map still opens if it fails to load
-    sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261204rpair"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); };
+    sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261204rpair2"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); };
   });
   obsLoad.then(() => Obs.show(), () => { $("obs-root").textContent = "Observations could not load."; obsLoad = null; });
 }
