@@ -1002,7 +1002,7 @@ function frzReadoutRows(G, i) {
   const t = G.x[i], v = G.frz[i], sn = G.snow[i]; if (!fin(v)) return null;
   const what = G.pass === "Mt. Baker Ski Area" ? "base" : "pass";
   const d = (h) => { const r = Math.round((h - G.elev) / 100) * 100; return r === 0 ? `at ${what}` : `${Math.abs(r).toLocaleString("en-US")} ft ${r > 0 ? "above" : "below"} ${what}`; };
-  const rows = [["", `${fmt({ weekday: "short" }).format(t)} ${hourLab(t)}`], ["Freezing", `${ft100(v)} ft`], ["Snow \u2248", `${ft100(sn)} ft`], ["", `snow ${d(sn)}`]];
+  const rows = [["", `${fmt({ month: "numeric", day: "numeric" }).format(t)} ${hourLab(t)}`], ["Freezing", `${ft100(v)} ft`], ["Snow \u2248", `${ft100(sn)} ft`], ["", `snow ${d(sn)}`]];  // 12-05: date + time (12/14 4 PM), not weekday + time
   if (G.ens && G.ens.p25 && fin(G.ens.p25[i])) rows.splice(2, 0, ["25\u201375%", `${ft100(G.ens.p25[i])}\u2013${ft100(G.ens.p75[i])} ft`]);
   return { t, frz: Math.round(v / 100) * 100, snow: Math.round(sn / 100) * 100, rows };
 }

@@ -3354,7 +3354,7 @@ function mgFrzReadout(cv, box) {
     G.t.forEach((t, j) => { if (Math.abs(t - tm) < Math.abs(G.t[i] - tm)) i = j; });
     const v = G.frz[i], sn = G.snow[i]; if (v == null) { hide(); return false; }
     const what = G.pass === "Mt. Baker Ski Area" ? "base" : "pass", dd = Math.round((sn - G.elev) / 100) * 100, rel = dd === 0 ? `snow level at ${what}` : `snow ${Math.abs(dd).toLocaleString("en-US")} ft ${dd > 0 ? "above" : "below"} ${what}`;
-    const rows = [["", fmtPT(G.t[i], { weekday: "short", hour: "numeric" })], ["Freezing", `${ft(v)} ft`], ["Snow \u2248", `${ft(sn)} ft`], ["", rel]];
+    const rows = [["", `${fmtPT(G.t[i], { month: "numeric", day: "numeric" })} ${fmtPT(G.t[i], { hour: "numeric" })}`], ["Freezing", `${ft(v)} ft`], ["Snow \u2248", `${ft(sn)} ft`], ["", rel]];  // 12-05: date + time (12/14 4 PM), not weekday + time
     const ox = b.left - br.left + box.scrollLeft, oy = b.top - br.top + box.scrollTop, X = t => G.L + (t - t0) / Math.max(1, t1 - t0) * (G.R - G.L);
     const plot = { x: ox + G.L * sx, y: oy + G.y0 * sy, w: (G.R - G.L) * sx, h: (G.y1 - G.y0) * sy }, lx0 = ox + X(G.t[i]) * sx;
     xl.style.left = lx0 + "px"; xl.style.top = plot.y + "px"; xl.style.height = plot.h + "px"; xl.hidden = false;
