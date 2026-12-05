@@ -685,7 +685,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
       let items = [{ t: "bars", x, y: Pinc, w: w[1] || w[0], color: K.RAIN, label: `${every}-hour precip` }, { t: "line", x, y: A, color: K.INK, lw: 2, axis: "right", label: `Running total ${tot.toFixed(2)} in (right axis)` }];
       if (tpM) items = withBands(relabelItem(items, `Running total ${tot.toFixed(2)} in (right axis)`, `Running total (ens. mean) ${tot.toFixed(2)} in (right axis)`), withZero(tpM, c), x, K.RAIN, "Total").map((it) => it.t === "bars" ? it : Object.assign({}, it, { axis: "right" }));
       if (R) items = items.concat(refLine(R, x, (tm) => refVal(R, "apcpTot", tm, runTime(c))).map((it) => Object.assign({}, it, { axis: "right" })));
-      panels.push({ ylab: "in", legend: "upper right", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(0.05, tot * 1.15)], items });
+      panels.push({ ylab: "in", legend: "upper right", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, tot * 1.15)], items });
     }
     if (T.gust || T.wind) {
       let items = [...(T.gust ? [{ t: "line", x, y: cut(T.gust), color: K.WARM, lw: 2, label: "Gust" }] : []), ...(T.wind ? [{ t: "line", x, y: cut(T.wind), color: K.INK, lw: 1.6, label: "Sustained" }] : [])];
@@ -730,7 +730,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
       const pItems = [{ t: "bars", x, y: sw, w: bw, color: K.SNOW, label: "Snow" }, { t: "bars", x, y: fr, base: b1, w: bw, color: K.ICE, label: "Freezing rain" },
         { t: "bars", x, y: x.map(() => 0), w: bw, color: K.PLUM, label: "Sleet" }, { t: "bars", x, y: rn, base: b2, w: bw, color: K.RAIN, label: "Rain" }, { t: "bars", x, y: x.map(() => 0), w: bw, color: K.MUTED, label: "Type not set" },
         { t: "line", x, y: A, color: K.INK, lw: 2, axis: "right", label: `Running total ${pTot.toFixed(2)} in (right axis)` }];
-      panels.push({ ylab: `in per ${every} h`, legend: "upper left", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(0.05, pTot * 1.15)], items: pItems });
+      panels.push({ ylab: `in per ${every} h`, legend: "upper left", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, pTot * 1.15)], items: pItems });
       let snowItems = [...(SN ? [{ t: "line", x, y: SN, color: K.SNOW, lw: 2.5, label: `Model snowfall ${SN[SN.length - 1].toFixed(1)} in` }] : []), { t: "line", x, y: A.map((v) => v * 10), color: K.MUTED, lw: 1.4, dash: "--", label: "10:1 of all precip" }];
       if (sfM && SN) snowItems = withBands(relabelItem(snowItems, `Model snowfall ${SN[SN.length - 1].toFixed(1)} in`, `Model snowfall (ens. mean) ${SN[SN.length - 1].toFixed(1)} in`), withZero(sfM, c), x, K.SNOW, "Snowfall");
       if (R && SN) snowItems = snowItems.concat(refLine(R, x, (tm) => refVal(R, "snowTot", tm, runTime(c))));
