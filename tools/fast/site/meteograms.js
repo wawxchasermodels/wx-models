@@ -742,13 +742,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
       if (R && T.gust) items = items.concat(refLine(R, x, (tm) => refGust6(R, tm)));
       panels.push({ kind: "wind", ylab: "mph", legend: "upper right", items, hover: { gust: T.gust ? cut(T.gust) : null, wind: T.wind ? cut(T.wind) : null, x } });
     }
-    const tccA = tccM ? membersAtTimes(tccM, x) : null;
-    const tcc = T.tcc ? cut(T.tcc) : (tccA ? colStat({ x, m: tccA }, nanmean) : null);
-    if (tcc && tcc.some(fin)) {
-      let items = [{ t: "fill", x, lo: x.map(() => 0), hi: tcc, color: K.MUTED, alpha: 0.6, label: T.tcc ? "Cloud cover" : "Cloud cover (ens. mean)" }];
-      if (tccM) items = withBands(items, tccM, x, K.MUTED, "Cloud cover");
-      panels.push({ kind: "cloud", ylab: "%", legend: "upper right", ylim: () => [0, 100], items });
-    }
+    // 12-05 t3631u: Surface Summary no longer draws a cloud-cover panel (the dedicated Member Cloud Cover product is unchanged).
     if (!panels.length) return { empty: ["Not in this model", "This model has no surface fields at this place."] };
     return Object.assign(base, { fig: "panels", hIn: 13.5 * panels.length / 4, hourly, title: `${name} ${sec.tag} Surface Summary`, sub: runL, panels });
   }

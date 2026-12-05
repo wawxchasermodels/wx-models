@@ -3206,14 +3206,14 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
   // 12-04 (Benjamin t3615u): freezing-level panel on pass meteograms, HRRR + RRFS (same look as the Meteograms page Surface Summary)
   const frzArr = T.frz || T.frzp, frzOn = !!(T.P && T.P.k === "pass" && frzArr && frzArr.some(v => v != null) && MG_FRZ_MODELS.has(MG.run.split("/")[0]) && PASS_ELEV[MG.town]);
   let axisPcp = null, axisPcpHi = null, axisPcpR = null, axisSnow = null, stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
-  const npan = [T.t2m, frzOn, T.wind || T.gust, T.pcp || T.snow || T.snow6 || T.pcp6, snowPan, T.tcc].filter(Boolean).length;   // each panel has its own time axis (Benjamin 10-30)
+  const npan = [T.t2m, frzOn, T.wind || T.gust, T.pcp || T.snow || T.snow6 || T.pcp6, snowPan].filter(Boolean).length;   // 12-05 t3631u: no cloud panel; each remaining panel has its own time axis
   const H = Math.max(sm0 ? 520 : 560, 52 + 40 * npan + (sm0 ? 52 : 60) * (8 + (frzOn ? 3 : 0)), box.clientHeight - 4);
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
   const c = cv.getContext("2d"); c.scale(dpr, dpr); c.fillStyle = "#15171c"; c.fillRect(0, 0, W, H);
   const [m] = MG.run.split("/"), site = S.man.models[m].site, small = W < 600;
   const L = small ? 38 : 52, Rm = small ? 34 : 50, top = (small && cv.id !== "studio_h" ? 58 : small ? 46 : 52) + (PV ? (small ? 14 : 16) : 0), bot = 34, n = T.f.length;   // bot / gap = room for the time axis under each panel
-  const panels = [["temp", 3], ["frz", 3], ["snow", 2], ["pcp", 2], ["wind", 2], ["cloud", 1]].filter(([k]) => k === "temp" ? T.t2m : k === "frz" ? frzOn : k === "wind" ? (T.wind || T.gust) :
-    k === "pcp" ? (T.pcp || T.snow || T.snow6 || T.pcp6) : k === "snow" ? snowPan : T.tcc);
+  const panels = [["temp", 3], ["frz", 3], ["snow", 2], ["pcp", 2], ["wind", 2]].filter(([k]) => k === "temp" ? T.t2m : k === "frz" ? frzOn : k === "wind" ? (T.wind || T.gust) :
+    k === "pcp" ? (T.pcp || T.snow || T.snow6 || T.pcp6) : snowPan);   // 12-05 t3631u: cloud cover panel removed
   const wsum = panels.reduce((a, p) => a + p[1], 0), gap = 40, ph = (H - top - bot - gap * (panels.length - 1)) / wsum;
   const t0 = Date.parse(T.t[0]), t1 = Date.parse(T.t[n - 1]), X = iso => L + (Date.parse(iso) - t0) / Math.max(1, t1 - t0) * (W - L - Rm);
   // 12-05 previous-run overlay: same valid-time axis; running totals are counted from the displayed run's start so both lines begin at 0 together
@@ -3360,9 +3360,6 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
       let dx = label(`Snow per 6 h, inches${T.snowEst ? " (est.)" : ""}`, "#9fc8ff");
       label(`Running total ${tot.toFixed(1)}\u2033 (right axis)`, "#f4f2ee", dx);
       if (!(tot >= 0.05)) label("No snow in this run", "#a7abb3", 0, small ? 16 : 18);
-    } else {
-      const sc = scale(0, 100); c.fillStyle = "#9aa3b2"; c.beginPath(); c.moveTo(X(T.t[0]), y1); T.tcc.forEach((v, k) => c.lineTo(X(T.t[k]), sc(v || 0))); c.lineTo(X(T.t[n - 1]), y1); c.closePath(); c.globalAlpha = 0.55; c.fill(); c.globalAlpha = 1;
-      axis(0, 100, sc, "%"); label("Cloud cover", "#cfd3da");
     }
     c.restore(); tAxis(y1 + 4);
   }
@@ -3372,7 +3369,7 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
   cv.__hover = { W, H, L, R: W - Rm, t: T.t.map(Date.parse), f: T.f, pans: hoverPans, t2m: T.t2m, t2sd: T.t2sd || null,
     frz: fzA || null, snow: snA || null, elev: (PASS_ELEV[MG.town] || 0), pass: MG.town,
     s6: hS6, srun: hSrun, pinc: hPinc, prun: hPrun, pstep: hPstep, gust: T.gust || null, wind: T.wind || null };
-  window.__mgAxisInfo[cv.id || "chart"] = { panels: panels.map((p) => p[0]), want: ["temp", "frz", "snow", "pcp", "wind", "cloud"], pcp: axisPcp, pcpHi: axisPcpHi, pcpRight: axisPcpR, snow: axisSnow, step: stepHours, pvOn: !!pv, pvFrzN: pvFrz.length, pvRun: PV && PV.run || null,
+  window.__mgAxisInfo[cv.id || "chart"] = { panels: panels.map((p) => p[0]), want: ["temp", "frz", "snow", "pcp", "wind"], pcp: axisPcp, pcpHi: axisPcpHi, pcpRight: axisPcpR, snow: axisSnow, step: stepHours, pvOn: !!pv, pvFrzN: pvFrz.length, pvRun: PV && PV.run || null,
     tempLabs: 0, frz: cv.__frz ? { pass: cv.__frz.pass, elev: cv.__frz.elev, nlab: cv.__frz.nlab, lo: cv.__frz.lo, hi: cv.__frz.hi } : null };
   if (cv.id !== "studio_h") mgChartReadout(cv, box);
 }
