@@ -663,10 +663,18 @@ async function setRun() {   // model / kind / view changed: run list for the mod
   $("day").style.display = isTot() ? "none" : ""; $("win").style.display = isTot() ? "" : "none";
   if (isTot()) setTimes(); else setDays();
 }
+function writeUrl(tot) {   // the full selection (kind / view / run / model / day or window) goes into the address as soon as it is known, before the slow draw, so a refresh mid-draw comes back on the same map
+  const u = new URL(location); u.searchParams.set("kind", S.kind); u.searchParams.set("view", S.view); u.searchParams.set("run", S.c);
+  for (const k of ["day", "model", "from", "to"]) u.searchParams.delete(k);
+  u.searchParams.set("model", S.m);
+  if (tot) { u.searchParams.set("from", S.f0); u.searchParams.set("to", S.f1); } else u.searchParams.set("day", S.day);
+  try { history.replaceState(null, "", u); } catch (e) {}
+}
 async function draw() {
   const my = ++S.busy; const tot = isTot(); let d = null, w = null;
   if (tot) { const T = S.times || []; const a = T.find(t => ymdh(t.ms) === S.f0), b = T.find(t => ymdh(t.ms) === S.f1); if (!a || !b) { $("msg").textContent = "Loading times\u2026"; return; } w = attachPeriod({ f0: a.f, f1: b.f, ms0: a.ms, ms1: b.ms }); }
   else { d = S.days.find(x => x.key === S.day); if (!d) { $("msg").textContent = "No data for this day in this run."; return; } }
+  writeUrl(tot);
   $("msg").textContent = "Drawing…"; const t0 = performance.now();
   const cv = document.createElement("canvas");
   try { const info = tot ? await renderTotals(cv, S.m, S.c, S.kind, S.view, w) : await render(cv, S.c, S.kind, S.view, d); if (my !== S.busy) return;
@@ -678,11 +686,6 @@ async function draw() {
       : S.kind === "kuchera" ? `sum of ${info.n} Kuchera increments` : S.kind === "snod" ? "snow depth now minus at the window start, from 0\"" 
       : S.m === "nbm" ? `sum of ${info.n} NBM 6 h amounts` : "run total at the end minus at the start";
     $("msg").textContent = `${R_.runline} · ${how} · ${Math.round(performance.now() - t0)} ms`;
-    const u = new URL(location); u.searchParams.set("kind", S.kind); u.searchParams.set("view", S.view); u.searchParams.set("run", S.c);
-    for (const k of ["day", "model", "from", "to"]) u.searchParams.delete(k);
-    u.searchParams.set("model", S.m);
-    if (tot) { u.searchParams.set("from", S.f0); u.searchParams.set("to", S.f1); } else u.searchParams.set("day", S.day);
-    try { history.replaceState(null, "", u); } catch (e) {}
     window.__drawn = (window.__drawn || 0) + 1;
   } catch (e) { if (my === S.busy && $("msg")) $("msg").textContent = "Could not draw: " + (e && e.message || e); }
 }
