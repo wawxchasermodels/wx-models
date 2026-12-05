@@ -185,7 +185,7 @@ function townSeries(D, name) {   // per-step values of one place (same derivatio
   const corr = (a) => a.map((v) => (v == null ? v : v + (P.c || 0)));
   if (has("t2m")) T.t2m = corr(col("t2m"));
   if (has("d2m")) T.d2m = corr(col("d2m"));
-  for (const k of ["t2sd", "p32", "gust", "tcc", "mslp", "frz", "t850", "mucape", "pw", "tstm", "dsnod"]) if (has(k)) T[k] = col(k);
+  for (const k of ["t2sd", "p32", "gust", "tcc", "mslp", "frz", "frzp", "t850", "mucape", "pw", "tstm", "dsnod"]) if (has(k)) T[k] = col(k);
   if (has("maxt")) T.maxt = corr(col("maxt")); if (has("mint")) T.mint = corr(col("mint"));
   if (has("u10")) { const u = col("u10"), v = col("v10"); T.wind = u.map((x, k) => (x == null ? null : Math.hypot(x, v[k]) * 2.23694 / 1.94384)); }
   const inc = (a) => a.map((x, k) => (x == null ? null : Math.max(0, k ? x - (a[k - 1] ?? 0) : x)));
@@ -565,7 +565,7 @@ function sdFill(x, mean, sd, color) {
 // Blue = model 0°C height, light blue = snow level (approx., freezing - 1,000 ft), bold dashed white = pass summit, labelled
 // at both ends; values every 12 h (00/12Z, nearest 100 ft) just above the line; 250 ft grid, numbers every 1,000 ft both sides.
 // Drag / hover / press-and-hold readout on the page (bindFrzReadout). Not GFS / AIFS / AIFS ENS.
-const FRZ_SECS = new Set(["hrrr", "rrfs"]);
+const FRZ_SECS = new Set(["hrrr", "rrfs", "ifs", "aifs"]);   // ifs / aifs: derived "frzp" (12-04 t3615u); never GFS / EPS / AIFS ENS
 // Pass summit elevations, ft (same table as viewer.js PASS_ELEV: WSDOT MountainPass feed, DriveBC summits)
 const PASS_ELEV = { Snoqualmie: 3022, Stevens: 4061, White: 4500, Chinook: 5430, Blewett: 4102, Sherman: 5575, Satus: 3107, Harts: 6200,
                     "Mt. Baker Ski Area": 4300, Wauconda: 4310, Disautel: 3252, Coquihalla: 4081, Allison: 4403, Duffey: 4199 };
@@ -655,7 +655,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
       items = dressTemp(items, cut(T.t2m), T.t2sd ? cut(T.t2sd) : null);
       panels.push({ ylab: "\u00b0F", legend: "upper right", items });
     }
-    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && T.frz) { const fp = frzPanel(x, cut(T.frz), pn, null); if (fp) panels.push(fp); }
+    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null); if (fp) panels.push(fp); }
     if (T.gust || T.wind) {
       let items = [...(T.gust ? [{ t: "line", x, y: cut(T.gust), color: K.WARM, lw: 2, label: "Gust" }] : []), ...(T.wind ? [{ t: "line", x, y: cut(T.wind), color: K.INK, lw: 1.6, label: "Sustained" }] : [])];
       if (gstM && T.gust) items = withBands(relabelItem(items, "Gust", "Gust (ens. mean)"), gstM, x, K.WARM, "Gust");

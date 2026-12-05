@@ -3115,7 +3115,7 @@ function mgTown(D, name) {   // per-step values of one town; derived wind / incr
   if (has("t2m")) T.t2m = col("t2m").map(v => v == null ? v : v + (P.c || 0));
   if (has("t2sd")) T.t2sd = col("t2sd"); if (has("p32")) T.p32 = col("p32");
   if (has("u10")) { const u = col("u10"), v = col("v10"); T.wind = u.map((x, k) => x == null ? null : Math.hypot(x, v[k]) * 2.23694 / 1.94384); T.wdir = u.map((x, k) => x == null ? null : (Math.atan2(-x, -v[k]) * 180 / Math.PI + 360) % 360); }
-  if (has("gust")) T.gust = col("gust"); if (has("tcc")) T.tcc = col("tcc"); if (has("mslp")) T.mslp = col("mslp"); if (has("frz")) T.frz = col("frz");
+  if (has("gust")) T.gust = col("gust"); if (has("tcc")) T.tcc = col("tcc"); if (has("mslp")) T.mslp = col("mslp"); if (has("frz")) T.frz = col("frz"); if (has("frzp")) T.frzp = col("frzp");   // frzp: ECMWF IFS / AIFS, derived from pressure levels; the Pass Forecaster table reads T.frz only
   const inc = a => a.map((x, k) => x == null ? null : Math.max(0, k ? x - (a[k - 1] ?? 0) : x));   // run totals -> per-step amounts
   if (has("apcp")) T.pcp = inc(col("apcp")); else if (has("nq1")) T.pcp = col("nq1").map((x, k) => (T.f[k] <= 36 ? x : null)), T.pcp6 = col("nq6");
   if (has("asnow")) T.snow = inc(col("asnow"));
@@ -3175,7 +3175,7 @@ function mgChart(cv, T, box) {
   // (bars = snow per 6 h, inches; line = running total, right axis); the precip panel then shows precip only. Towns unchanged.
   const snowPan = !!(T.P && T.P.k === "pass" && (T.snow || T.snow6));
   // 12-04 (Benjamin t3615u): freezing-level panel on pass meteograms, HRRR + RRFS (same look as the Meteograms page Surface Summary)
-  const frzOn = !!(T.P && T.P.k === "pass" && T.frz && T.frz.some(v => v != null) && MG_FRZ_MODELS.has(MG.run.split("/")[0]) && PASS_ELEV[MG.town]);
+  const frzArr = T.frz || T.frzp, frzOn = !!(T.P && T.P.k === "pass" && frzArr && frzArr.some(v => v != null) && MG_FRZ_MODELS.has(MG.run.split("/")[0]) && PASS_ELEV[MG.town]);
   let axisPcp = null, axisSnow = null, stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
   const npan = [T.t2m, frzOn, T.wind || T.gust, T.pcp || T.snow || T.snow6 || T.pcp6, snowPan, T.tcc].filter(Boolean).length;   // each panel has its own time axis (Benjamin 10-30)
   const H = Math.max(sm0 ? 520 : 560, 52 + 40 * npan + (sm0 ? 52 : 60) * (8 + (frzOn ? 3 : 0)), box.clientHeight - 4);
@@ -3245,7 +3245,7 @@ function mgChart(cv, T, box) {
         c.font = `800 ${small ? 10 : 12}px Montserrat`; c.textAlign = "center"; c.fillStyle = "#ffb0b2"; c.textBaseline = "bottom"; c.fillText(Math.round(T.t2m[kH]), X(T.t[kH]), sc(T.t2m[kH]) - 3);
         c.fillStyle = "#9fd0ff"; c.textBaseline = "top"; c.fillText(Math.round(T.t2m[kL]), X(T.t[kL]), sc(T.t2m[kL]) + 3); c.textAlign = "left"; }
     } else if (kind === "frz") {   // blue = 0°C height, light blue = snow level (approx., -1,000 ft), bold dashed white = pass summit
-      const elev = PASS_ELEV[MG.town], frz = T.frz, snw = frz.map(v => v == null ? null : Math.max(0, v - MG_FRZ_SNOW));
+      const elev = PASS_ELEV[MG.town], frz = T.frz || T.frzp, snw = frz.map(v => v == null ? null : Math.max(0, v - MG_FRZ_SNOW));
       let lo = elev - 3000, hi = elev + 3000; for (const v of [...frz, ...snw]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
       lo = Math.max(0, lo); hi += Math.max(200, 0.06 * (hi - lo)); const sc = scale(lo, hi), fs = small ? 9 : 11;
       c.strokeStyle = "#2c3039"; c.lineWidth = 1; c.font = `500 ${fs}px Montserrat`; c.fillStyle = "#a7abb3"; c.textBaseline = "middle";
@@ -3322,7 +3322,7 @@ function mgChart(cv, T, box) {
 }
 // 12-04: freezing-level readout on the map Meteogram (Studio tide pattern, t3052u / t3060u): mouse = hover; touch = tap, or press and
 // hold 400 ms then drag. Snaps to the nearest model step; the strip sits just outside the freezing panel, never over its lines.
-const MG_FRZ_MODELS = new Set(["hrrr", "rrfs"]), MG_FRZ_SNOW = 1000, MG_FRZ_EVERY = 12;
+const MG_FRZ_MODELS = new Set(["hrrr", "rrfs", "ifs", "aifs"]), MG_FRZ_SNOW = 1000, MG_FRZ_EVERY = 12;
 function mgFrzReadout(cv, box) {
   if (getComputedStyle(box).position === "static") box.style.position = "relative";
   if (!document.getElementById("frzTipCSS")) { const st = document.createElement("style"); st.id = "frzTipCSS"; st.textContent = ".frz-tip[hidden],.frz-x[hidden]{display:none!important}.frz-tip span{white-space:nowrap}.frz-tip b{color:#5fa8ff;font-weight:700}"; document.head.appendChild(st); }
