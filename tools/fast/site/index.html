@@ -87,6 +87,7 @@ body.phone canvas{max-height:none}
 /* 10-30 stage 5: meteogram / Pass Forecaster overlay (map page underneath is unchanged) */
 #mg{position:fixed;inset:0;z-index:15;background:#15171c;display:flex;flex-direction:column}
 #mg .mg-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:#1d2027;border-bottom:1px solid #2c3039}
+#mg .mg-cmp{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}#mg .mg-cmp input{width:18px;height:18px;margin:0}#mg .mg-cmp .sm{display:none}@media (max-width:700px){#mg .mg-cmp .lg{display:none}#mg .mg-cmp .sm{display:inline}}
 #mg select,#mg button{background:#262931;color:#f4f2ee;border:1px solid #7d828c;border-radius:6px;padding:5px 8px;font:inherit;touch-action:manipulation}
 #mg #mgpage{margin-left:auto;color:#f4f2ee;background:#262931;border:1px solid #7d828c;border-radius:6px;padding:5px 8px;text-decoration:none;font-size:13px}#mg #mgpage+#mgx{margin-left:0}#mg #mgx{margin-left:auto}
 #obsov{position:fixed;inset:0;z-index:15;background:#15171c;display:flex;flex-direction:column}
@@ -136,7 +137,7 @@ table.pf td small.el{color:#a7abb3;font-weight:500;font-size:11px}table.pf td.fz
 </div>
 <div id="wrap"><canvas id="map"></canvas><div id="tip" hidden></div></div>
 <div id="dock"></div>
-<script src="viewer.js?v=20261205lscr1"></script>
+<script src="viewer.js?v=20261205prev1"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>

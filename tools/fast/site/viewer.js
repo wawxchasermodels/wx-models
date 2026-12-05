@@ -3080,7 +3080,26 @@ function paintLowPanel(ctx, st, V, g) {   // ens_maps.low_panel, drawn inside th
 }
 // ---- Stage 5 (10-30): meteograms + Pass Forecaster. The runner samples every town / pass slot at full precision each step
 // (single/pts_fFFF.json, order = run.json "points"), so a meteogram is ~1 small JSON per step, never map images.
-const MG = { open: null, town: Q.get("town") || "Seattle", run: null, cache: new Map() };
+const MG = { open: null, town: Q.get("town") || "Seattle", run: null, cmp: false, cache: new Map() };
+// 12-05 (Benjamin t3627u "access the previous run on forecaster and meteograms too"): run picker + compare-to-previous-run overlay.
+// Every cycle the manifest keeps town points for (runs + mgruns: 4 per model) is selectable. Read-only: no new data files.
+function mgCycles(m) { return [...new Set([...(S.man.runs[m] || []), ...((S.man.mgruns || {})[m] || [])])].sort().reverse().filter(c => !(S.runs[`${m}/${c}`] && !S.runs[`${m}/${c}`].points)); }
+function mgRank(run) { const [m, c] = run.split("/"), i = mgCycles(m).indexOf(c); return i < 0 ? 0 : i; }
+const mgCycLabel = c => `${c.slice(8)}Z ${c.slice(4, 6)}-${c.slice(6, 8)}`;
+const mgRankWord = i => i === 0 ? "Latest" : i === 1 ? "Previous" : "Older";
+function mgPrevRun(run) { const [m, c] = run.split("/"), cs = mgCycles(m), i = cs.indexOf(c); return i >= 0 && i + 1 < cs.length ? `${m}/${cs[i + 1]}` : null; }
+let mgTok = 0;
+function mgSyncUrl() {   // pickers into the address (hash), so a reload keeps them; cleared when the window closes
+  if (Q.get("studio") || Q.get("embed") || !MG.open) return;
+  try { const h = new URLSearchParams({ mg: MG.open, mgr: MG.run }); if (MG.open === "town") { h.set("mgw", MG.town); if (MG.cmp) h.set("mgc", "1"); }
+    const u = new URL(location); if (u.hash.slice(1) !== h.toString()) { u.hash = h.toString(); history.replaceState(null, "", u); } } catch (e) { /* replaceState limit / private mode */ }
+}
+function mgSyncPickers() {
+  const run = $("mgrun"); if (!run) return; const [m] = MG.run.split("/"), rs = mgRuns();
+  fill(run, rs.map(r => { const [mm, c] = r.split("/"); return [r, `${S.man.models[mm].site}${MG_MEAN_LABEL.has(mm) ? " mean" : ""}${mm === "eps" ? " " + mgCycLabel(c) : ""}`]; }), rs.includes(MG.run) ? MG.run : (rs.find(r => r.startsWith(m + "/")) || MG.run));
+  const cyc = $("mgcyc"), cs = mgCycles(m); if (cyc) fill(cyc, cs.map((c, i) => [`${m}/${c}`, `${mgRankWord(i)} ${mgCycLabel(c)}`]), MG.run);
+  const cmp = $("mgcmp"); if (cmp) { const pr = mgPrevRun(MG.run); cmp.checked = !!(MG.cmp && pr); cmp.disabled = !pr; cmp.parentNode.title = pr ? `Draw the ${mgCycLabel(pr.split("/")[1])} run as faint dashed lines` : "No older run is kept for this model"; }
+}
 const PTZ = "America/Los_Angeles";
 const fmtPT = (iso, o) => new Intl.DateTimeFormat("en-US", Object.assign({ timeZone: PTZ }, o)).format(new Date(iso));
 function mgRuns() {   // newest run of each model that carries town points; EPS lists every available cycle (newest first, incl. 06Z/18Z)
@@ -3143,35 +3162,43 @@ function mgRunFor(sr) {
   if (mm) { if (rs.includes(`${mm}/${c}`)) return `${mm}/${c}`; const any = rs.find(r => r.startsWith(mm + "/")); if (any) return any; }
   return rs[0] || sr;
 }
-function mgOpen(kind) {
-  mgClose(); MG.open = kind; try { if (!Q.get("studio") && !Q.get("embed")) sessionStorage.setItem("vw:mg", kind); } catch (e) { /* private mode */ } MG.run = S.runs[S.run] && S.runs[S.run].points ? S.run : mgRunFor(S.run);
+function mgOpen(kind, opts) {
+  const hs = new URLSearchParams(location.hash.slice(1)), restore = !opts && hs.get("mg") === kind ? hs : null;   // hash only restores a window that was open (reload), never opens one
+  mgClose(true); MG.open = kind; try { if (!Q.get("studio") && !Q.get("embed")) sessionStorage.setItem("vw:mg", kind); } catch (e) { /* private mode */ } MG.run = S.runs[S.run] && S.runs[S.run].points ? S.run : mgRunFor(S.run);
+  if (opts && opts.run) MG.run = opts.run;
+  if (restore) { const r = restore.get("mgr"); if (r && /^[a-z0-9]+\/\d{10}$/.test(r) && S.man.models[r.split("/")[0]] && mgCycles(r.split("/")[0]).includes(r.split("/")[1])) MG.run = r; if (restore.get("mgw")) MG.town = restore.get("mgw"); MG.cmp = restore.get("mgc") === "1"; }
   const o = document.createElement("div"); o.id = "mg";
   o.innerHTML = `<div class="mg-top"><b>${kind === "pass" ? "Pass Forecaster" : "Meteogram"}</b>
-    <label>Model <select id="mgrun"></select></label>${kind === "pass" ? "" : `<label>Place <select id="mgtown"></select></label>`}
+    <label>Model <select id="mgrun"></select></label><label>Run <select id="mgcyc"></select></label>${kind === "pass" ? "" : `<label>Place <select id="mgtown"></select></label><label class="mg-cmp"><input type="checkbox" id="mgcmp"> <span class="lg">Compare to previous run</span><span class="sm">Compare</span></label>`}
     <a id="mgpage" href="meteograms" title="Full meteograms page (old-site layout: plumes, member grids, multi-run)"><span class="lg">Meteograms page</span><span class="sm">Full page</span></a><button type="button" id="mgsave" title="Save this graphic as a picture (phones: Share / Save Image)">Save image</button><button type="button" id="mgx">Close</button></div><div id="mgbody"><div class="mg-msg">Loading\u2026</div></div>`;
-  document.body.appendChild(o); $("mgx").onclick = mgClose; $("mgsave").onclick = mgSave;
-  const runLabel = r => { const [m, c] = r.split("/"); return `${S.man.models[m].site}${MG_MEAN_LABEL.has(m) ? " mean" : ""} ${c.slice(8)}Z ${c.slice(4, 6)}-${c.slice(6, 8)}`; };
-  const rs = mgRuns(); if (!rs.includes(MG.run)) rs.unshift(MG.run);
-  fill($("mgrun"), rs.map(r => [r, runLabel(r)]), MG.run);
+  document.body.appendChild(o); $("mgx").onclick = () => mgClose(); $("mgsave").onclick = mgSave;
+  mgSyncPickers();
   $("mgrun").onchange = e => { MG.run = e.target.value; mgDraw(); };
+  $("mgcyc").onchange = e => { MG.run = e.target.value; mgDraw(); };
+  if ($("mgcmp")) $("mgcmp").onchange = e => { MG.cmp = e.target.checked; mgDraw(); };
   if ($("mgtown")) $("mgtown").onchange = e => { MG.town = e.target.value; mgDraw(); };
   addEventListener("resize", mgResize); mgDraw();
 }
-function mgClose() { try { sessionStorage.removeItem("vw:mg"); } catch (e) { /* private mode */ } const o = $("mg"); if (o) o.remove(); MG.open = null; removeEventListener("resize", mgResize); }
+function mgClose(re) { try { sessionStorage.removeItem("vw:mg"); } catch (e) { /* private mode */ } if (!re && !Q.get("studio") && !Q.get("embed")) try { const u = new URL(location); if (/(^|&)mg=/.test(u.hash.slice(1))) { u.hash = ""; history.replaceState(null, "", u); } } catch (e) { /* private mode */ } const o = $("mg"); if (o) o.remove(); MG.open = null; removeEventListener("resize", mgResize); }
 let mgT = null; function mgResize() { clearTimeout(mgT); mgT = setTimeout(() => MG.open && mgDraw(), 150); }
 async function mgDraw() {
-  const body = $("mgbody"), D = await mgSeries(MG.run); if (!MG.open) return;
+  const tok = ++mgTok; mgSyncPickers(); mgSyncUrl();
+  const body = $("mgbody"), D = await mgSeries(MG.run); if (!MG.open || tok !== mgTok) return;
   if (!D) { body.innerHTML = `<div class="mg-msg">This run was made before town forecasts were added. Pick a newer run.</div>`; return; }
   if (MG.open === "pass") return passTable(body, D);
   const sel = $("mgtown"), towns = D.points.filter(p => p.k !== "pass"), passes = D.points.filter(p => p.k === "pass");
   if (!D.points.some(p => p.n === MG.town)) MG.town = (D.points.find(p => p.n === "Seattle") || D.points[0]).n;
   sel.innerHTML = [["Towns (A\u2013Z)", towns], ["Mountain passes (A\u2013Z)", passes]].filter(g => g[1].length).map(([l, a]) =>
     `<optgroup label="${l}">` + a.map(p => `<option${p.n === MG.town ? " selected" : ""}>${p.n}</option>`).join("") + "</optgroup>").join("");
-  const pg = $("mgpage"); if (pg) pg.href = `meteograms#s=${MG.run.split("/")[0]}&w=${encodeURIComponent(MG.town)}`;
-  const T = mgTown(D, MG.town); body.innerHTML = `<canvas id="mgc"></canvas>`; mgChart($("mgc"), T, body);
+  mgSyncUrl();
+  const pg = $("mgpage"); if (pg) pg.href = `meteograms#s=${MG.run.split("/")[0]}&w=${encodeURIComponent(MG.town)}&r=${MG.run.split("/")[1]}${MG.cmp ? "&cmp=1" : ""}`;
+  let PV = null;   // previous run (next older cycle of the same model) drawn as faint dashed lines
+  const pr = MG.cmp ? mgPrevRun(MG.run) : null;
+  if (pr) { const Dp = await mgSeries(pr).catch(() => null); if (!MG.open || tok !== mgTok) return; const Tp = Dp ? mgTown(Dp, MG.town) : null; PV = { run: pr, T: Tp }; }
+  const T = mgTown(D, MG.town); body.innerHTML = `<canvas id="mgc"></canvas>`; mgChart($("mgc"), T, body, PV);
 }
 const MG_FLOORS = window.MG_FLOORS = { passPrecipIn: 0.5, passSnow6In: 12 };   // 12-05: left precip auto-scales to period data; 0.5 in is the minimum (was a fixed 3 in). Snow/6 h floor stays 12 in.
-function mgChart(cv, T, box) {
+function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dashed (only the map Meteogram window passes it)
   const dpr = Math.min(2, devicePixelRatio || 1), W = box.clientWidth, sm0 = W < 600;
   // Benjamin 10-31 8:58 AM "A snowfall graph on the pass meteograms would be cool": passes with snow data get their own Snow panel
   // (bars = snow per 6 h, inches; line = running total, right axis); the precip panel then shows precip only. Towns unchanged.
@@ -3184,15 +3211,27 @@ function mgChart(cv, T, box) {
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
   const c = cv.getContext("2d"); c.scale(dpr, dpr); c.fillStyle = "#15171c"; c.fillRect(0, 0, W, H);
   const [m] = MG.run.split("/"), site = S.man.models[m].site, small = W < 600;
-  const L = small ? 38 : 52, Rm = small ? 34 : 50, top = small ? 46 : 52, bot = 34, n = T.f.length;   // bot / gap = room for the time axis under each panel
+  const L = small ? 38 : 52, Rm = small ? 34 : 50, top = (small && cv.id !== "studio_h" ? 58 : small ? 46 : 52) + (PV ? (small ? 14 : 16) : 0), bot = 34, n = T.f.length;   // bot / gap = room for the time axis under each panel
   const panels = [["temp", 3], ["frz", 3], ["snow", 2], ["pcp", 2], ["wind", 2], ["cloud", 1]].filter(([k]) => k === "temp" ? T.t2m : k === "frz" ? frzOn : k === "wind" ? (T.wind || T.gust) :
     k === "pcp" ? (T.pcp || T.snow || T.snow6 || T.pcp6) : k === "snow" ? snowPan : T.tcc);
   const wsum = panels.reduce((a, p) => a + p[1], 0), gap = 40, ph = (H - top - bot - gap * (panels.length - 1)) / wsum;
   const t0 = Date.parse(T.t[0]), t1 = Date.parse(T.t[n - 1]), X = iso => L + (Date.parse(iso) - t0) / Math.max(1, t1 - t0) * (W - L - Rm);
+  // 12-05 previous-run overlay: same valid-time axis; running totals are counted from the displayed run's start so both lines begin at 0 together
+  const pv = PV && PV.T && PV.T.t ? PV.T : null, pvMs = pv ? pv.t.map(Date.parse) : [], Xms = ms => L + (ms - t0) / Math.max(1, t1 - t0) * (W - L - Rm);
+  const pvArr = a => a ? pvMs.map((ms, k) => [ms, a[k]]).filter(([ms, v]) => v != null && ms >= t0 && ms <= t1) : [];
+  const pvRun = cum => { if (!cum) return []; let base = 0; pvMs.forEach((ms, k) => { if (ms <= t0 && cum[k] != null) base = cum[k]; });
+    return pvMs.map((ms, k) => [ms, cum[k] == null ? null : Math.max(0, cum[k] - base)]).filter(([ms, v]) => v != null && ms >= t0 && ms <= t1); };
+  const cumP = pv ? (() => { const pc = pv.pcp6 && !pv.pcp ? null : pv.pcp, p6 = pv.pcp6 || null; return pc ? pc.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : p6 ? (() => { let q = 0; return p6.map((v, k) => pv.f[k] % 6 === 0 ? (q += v || 0) : null); })() : null; })() : null;
+  const cumS = pv ? (() => { const sn = pv.snow || null, sn6 = pv.snow6 || null; return sn ? sn.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : sn6 ? (() => { let q = 0; return sn6.map((v, k) => pv.f[k] % 6 === 0 ? (q += v || 0) : null); })() : null; })() : null;
+  const pvFrz = pv ? pvArr(pv.frz || pv.frzp) : [], pvSnowRun = pvRun(cumS), pvPcpRun = pvRun(cumP);
   c.font = `800 ${small ? 14 : 17}px Montserrat`; c.fillStyle = "#f4f2ee"; c.textBaseline = "top";
-  c.fillText(`${MG.town}${T.P.k === "pass" ? (MG.town === "Mt. Baker Ski Area" ? " (ski area base)" : " (pass)") : ""} \u2013 ${site} ${MG.run.split("/")[1].slice(8)}Z`, L, 8);
+  c.fillText(`${MG.town}${T.P.k === "pass" ? (MG.town === "Mt. Baker Ski Area" ? " (ski area base)" : " (pass)") : ""} \u2013 ${site} ${cv.id === "studio_h" ? MG.run.split("/")[1].slice(8) + "Z" : mgCycLabel(MG.run.split("/")[1])}`, L, 8);   // Studio export keeps its old title and header rows
   c.font = `500 ${small ? 10 : 12}px Montserrat`; c.fillStyle = "#a7abb3";
-  c.fillText(`Times are Pacific. ${T.P.c !== undefined ? `Temperature corrected to ${MG.town === "Mt. Baker Ski Area" ? "ski area base" : "pass summit"} height. ` : ""}${T.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F." : ""}`, L, small ? 26 : 30);
+  const cy0 = MG.run.split("/")[1], runTag = `${mgRankWord(mgRank(MG.run))} run, ${fmtPT(new Date(Date.UTC(+cy0.slice(0, 4), +cy0.slice(4, 6) - 1, +cy0.slice(6, 8), +cy0.slice(8))).toISOString(), { weekday: "short", hour: "numeric" })} PT.`;
+  const stuC = cv.id === "studio_h"; if (!stuC) { c.fillStyle = mgRank(MG.run) ? "#ffd27a" : "#cfd3da"; c.fillText(runTag, L, small ? 26 : 30); } const tagW = stuC ? 0 : c.measureText(runTag).width + 6; c.fillStyle = "#a7abb3";
+  if (PV) { const pcy = PV.run.split("/")[1], ry = small ? 50 : 45; c.save(); c.strokeStyle = "#cfd3da"; c.globalAlpha = 0.7; c.lineWidth = 2; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(L, ry + 6); c.lineTo(L + 22, ry + 6); c.stroke(); c.restore();
+    c.fillStyle = "#cfd3da"; c.fillText(`Dashed = previous run ${mgCycLabel(pcy)}${!pv ? " (no data at this place)" : pvFrz.length || !frzOn ? "" : " (no freezing level in that run)"}`, L + 28, ry); c.fillStyle = "#a7abb3"; }
+  c.fillText(`Times are Pacific. ${T.P.c !== undefined ? `Temperature corrected to ${MG.town === "Mt. Baker Ski Area" ? "ski area base" : "pass summit"} height. ` : ""}${T.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F." : ""}`, small && !stuC ? L : L + tagW, small && !stuC ? 38 : small ? 26 : 30);   // phone: the run line gets its own row so nothing runs off the edge
   let y = top;
   const tAxis = yb => {   // hours row + day row (Pacific) under one panel; ticks from clock time, so 3 h / 6 h steps label too
     const x0 = Date.parse(T.t[0]), x1 = Date.parse(T.t[n - 1]), span = (x1 - x0) / 36e5;
@@ -3224,15 +3263,18 @@ function mgChart(cv, T, box) {
         c.fillText(+v.toFixed(2) + unit, right ? W - Rm + 4 : L - 4, yy); } c.textAlign = "left"; };
     const line = (a, sc, color, lw, dash) => { c.strokeStyle = color; c.lineWidth = lw; c.setLineDash(dash || []); c.beginPath(); let on = false;
       a.forEach((v, k) => { if (v == null) { on = false; return; } const xx = X(T.t[k]), yy = sc(v); on ? c.lineTo(xx, yy) : c.moveTo(xx, yy); on = true; }); c.stroke(); c.setLineDash([]); };
+    const pvLine = (pts, sc, color, lw) => { if (pts.length < 2) return; c.save(); c.beginPath(); c.rect(L, y0, W - L - Rm, h); c.clip(); c.globalAlpha = 0.75; c.strokeStyle = color; c.lineWidth = lw; c.setLineDash([6, 4]); c.lineJoin = "round"; c.beginPath();
+      pts.forEach(([ms, v], i) => { const xx = Xms(ms), yy = sc(v); i ? c.lineTo(xx, yy) : c.moveTo(xx, yy); }); c.stroke(); c.restore(); };   // previous run: faint dashed, never past the plot box
     const label = (s, color, dx, dy) => { c.font = `700 ${small ? 10 : 12}px Montserrat`; c.fillStyle = color; c.textBaseline = "top"; c.fillText(s, L + 6 + (dx || 0), y0 + 4 + (dy || 0)); return c.measureText(s).width + 14; };
     const bars = (a, sc, color, wfrac) => { c.fillStyle = color; const bw = Math.max(1.5, (W - L - Rm) / n * (wfrac || 0.7)); a.forEach((v, k) => { if (v == null || v <= 0) return; const xx = X(T.t[k]); c.fillRect(xx - bw / 2, sc(v), bw, y1 - sc(v)); }); };
     if (kind === "temp") {
       const a = T.t2m.filter(v => v != null), sd = T.t2sd;
       let lo = Math.min(...a, 32), hi = Math.max(...a, 32); if (sd) { lo = Math.min(lo, ...T.t2m.map((v, k) => v - (sd[k] || 0))); hi = Math.max(hi, ...T.t2m.map((v, k) => v + (sd[k] || 0))); }
+      if (pv) for (const [, v] of pvArr(pv.t2m)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
       lo = Math.floor(lo / 5) * 5 - 2; hi = Math.ceil(hi / 5) * 5 + 2; const sc = scale(lo, hi); axis(lo, hi, sc, "\u00b0");
       if (sd) { c.fillStyle = "#e0484d33"; c.beginPath(); T.t2m.forEach((v, k) => { const xx = X(T.t[k]); k ? c.lineTo(xx, sc(v + sd[k])) : c.moveTo(xx, sc(v + sd[k])); });
         for (let k = n - 1; k >= 0; k--) c.lineTo(X(T.t[k]), sc(T.t2m[k] - sd[k])); c.fill(); }
-      line(T.t2m.map(() => 32), sc, "#5aa9ff", 1.5, [6, 4]); line(T.t2m, sc, "#ff5a5f", 2.5);
+      line(T.t2m.map(() => 32), sc, "#5aa9ff", 1.5, [6, 4]); if (pv) pvLine(pvArr(pv.t2m), sc, "#ffb0b2", 2); line(T.t2m, sc, "#ff5a5f", 2.5);
       let dx = label(sd ? "Temperature \u00b0F (ens. mean, shading = \u00b11 spread)" : "Temperature \u00b0F", "#ff8a8e");
       // Benjamin 10-31 1:20 AM: say what the dashed blue line is (dash sample + "= freezing (32°F)"), next to the title or on the next row
       const rowH = small ? 14 : 16; c.font = `700 ${small ? 10 : 12}px Montserrat`;
@@ -3253,11 +3295,12 @@ function mgChart(cv, T, box) {
         c.fillStyle = "#9fd0ff"; c.textBaseline = "top"; c.fillText(Math.round(T.t2m[kL]), X(T.t[kL]), sc(T.t2m[kL]) + 3); c.textAlign = "left"; }
     } else if (kind === "frz") {   // blue = 0°C height, light blue = snow level (approx., -1,000 ft), bold dashed white = pass summit
       const elev = PASS_ELEV[MG.town], frz = T.frz || T.frzp, snw = frz.map(v => v == null ? null : Math.max(0, v - MG_FRZ_SNOW));
-      let lo = elev - 3000, hi = elev + 3000; for (const v of [...frz, ...snw]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      let lo = elev - 3000, hi = elev + 3000; for (const v of [...frz, ...snw, ...pvFrz.map(q => q[1]), ...pvFrz.map(q => Math.max(0, q[1] - MG_FRZ_SNOW))]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
       lo = Math.max(0, lo); hi += Math.max(200, 0.06 * (hi - lo)); const sc = scale(lo, hi), fs = small ? 9 : 11;
       c.strokeStyle = "#2c3039"; c.lineWidth = 1; c.font = `500 ${fs}px Montserrat`; c.fillStyle = "#a7abb3"; c.textBaseline = "middle";
       for (let v = Math.ceil(lo / 250) * 250; v <= hi + 1e-9; v += 250) { const yy = sc(v); c.globalAlpha = v % 1000 ? 0.5 : 1; c.beginPath(); c.moveTo(L, yy); c.lineTo(W - Rm, yy); c.stroke(); c.globalAlpha = 1;
         if (v % 1000 === 0) { const s = v.toLocaleString("en-US"); c.textAlign = "right"; c.fillText(s, L - 4, yy); c.textAlign = "left"; c.fillText(s, W - Rm + 4, yy); } }
+      if (pvFrz.length) { pvLine(pvFrz.map(([ms, v]) => [ms, Math.max(0, v - MG_FRZ_SNOW)]), sc, "#8fd3ff", 1.5); pvLine(pvFrz, sc, "#5fa8ff", 2); }
       line(snw, sc, "#8fd3ff", 1.7); line(frz, sc, "#5fa8ff", 2.5);
       const yp = sc(elev); c.strokeStyle = "#f4f2ee"; c.lineWidth = 2.8; c.setLineDash(small ? [8, 5] : [11, 6]); c.beginPath(); c.moveTo(L, yp); c.lineTo(W - Rm, yp); c.stroke(); c.setLineDash([]);
       const taken = [], halo = (s, x, yy, color, px, align, base) => { c.font = `700 ${px}px Montserrat`; c.textAlign = align; c.textBaseline = base; c.lineJoin = "round"; c.lineWidth = 3; c.strokeStyle = "#1d2027"; c.strokeText(s, x, yy); c.fillStyle = color; c.fillText(s, x, yy);
@@ -3287,7 +3330,7 @@ function mgChart(cv, T, box) {
       const pc = T.pcp6 && !T.pcp ? null : T.pcp, sn = T.snow || null, sn6 = T.snow6 || null, p6 = T.pcp6 || null;
       const hiP = Math.max(0.1, ...(pc || []).filter(v => v != null), ...(p6 || []).filter(v => v != null));
       const runS = sn ? sn.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : sn6 ? (() => { let q = 0; return sn6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : null); })() : [];
-      const anySnow = (sn || sn6 || []).some(v => v > 0.05), hiS = Math.max(1, ...runS.filter(v => v != null)), topS = niceStep(hiS) * Math.ceil(hiS / niceStep(hiS)), scS = scale(0, topS);
+      const anySnow = (sn || sn6 || []).some(v => v > 0.05), hiS = Math.max(1, ...runS.filter(v => v != null), ...pvSnowRun.map(q => q[1])), topS = niceStep(hiS) * Math.ceil(hiS / niceStep(hiS)), scS = scale(0, topS);
       stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
       const tot = pc ? pc.reduce((a, v) => a + (v || 0), 0) : sum6(T, p6, -1, 1e9) || 0;
       const runP = pc ? pc.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : p6 ? (() => { let q = 0; return p6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : null); })() : [];
@@ -3299,10 +3342,10 @@ function mgChart(cv, T, box) {
       if (pc) bars(pc, scP, "#3ea958"); else if (p6) bars(p6.map((v, k) => T.f[k] % 6 === 0 ? v : null), scP, "#3ea958", 2.2);
       const pcpRun = snowPan || !anySnow;   // passes always; towns keep the snow running total on the right when there is no snow panel
       if (pcpRun) {
-        const hiR = Math.max(1, tot, ...runP.filter(v => v != null)), topR = niceStep(hiR) * Math.ceil(hiR / niceStep(hiR)), scR = scale(0, topR);
-        axisPcpR = topR; axis(0, topR, scR, "\u2033", true, "#f4f2ee"); line(runP, scR, "#f4f2ee", 2);
+        const hiR = Math.max(1, tot, ...runP.filter(v => v != null), ...pvPcpRun.map(q => q[1])), topR = niceStep(hiR) * Math.ceil(hiR / niceStep(hiR)), scR = scale(0, topR);
+        axisPcpR = topR; axis(0, topR, scR, "\u2033", true, "#f4f2ee"); pvLine(pvPcpRun, scR, "#f4f2ee", 2); line(runP, scR, "#f4f2ee", 2);
       }
-      if (anySnow && !snowPan) { axis(0, topS, scS, "\u2033", true, "#d9ecff"); line(runS, scS, "#d9ecff", 2); }
+      if (anySnow && !snowPan) { axis(0, topS, scS, "\u2033", true, "#d9ecff"); pvLine(pvSnowRun, scS, "#d9ecff", 2); line(runS, scS, "#d9ecff", 2); }
       let dx = label(`Precip per ${pc ? (T.f[1] - T.f[0] || 1) + " h" : "6 h"}`, "#6fd38a");
       if (pcpRun) dx += label(`Running total ${tot.toFixed(2)}\u2033 (right axis)`, "#f4f2ee", dx);
       else dx += label(`(total ${tot.toFixed(2)}\u2033)`, "#6fd38a", dx);
@@ -3313,14 +3356,14 @@ function mgChart(cv, T, box) {
       let q = 0; const runS = sn ? sn.map(v => (q += v || 0)) : sn6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : null), tot = q;
       const hiB = Math.max(MG_FLOORS.passSnow6In, ...s6.filter(v => v != null))   /* t2305u: pass snow per 6 h axis at least 12 in */, topB = niceStep(hiB) * Math.ceil(hiB / niceStep(hiB)), scB = scale(0, topB);
       axisSnow = topB;
-      const hiR = Math.max(1, ...runS.filter(v => v != null)), topR = niceStep(hiR) * Math.ceil(hiR / niceStep(hiR)), scR = scale(0, topR);
+      const hiR = Math.max(1, ...runS.filter(v => v != null), ...pvSnowRun.map(q => q[1])), topR = niceStep(hiR) * Math.ceil(hiR / niceStep(hiR)), scR = scale(0, topR);
       axis(0, topB, scB, "\u2033", false, "#9fc8ff"); axis(0, topR, scR, "\u2033", true, "#f4f2ee");
       c.fillStyle = "#5b9dff"; const gap6 = Math.max(1, (X(T.t[n - 1]) - X(T.t[0])) / Math.max(1, (t1 - t0) / 216e5) * 0.12);
       s6.forEach((v, k) => { if (v == null || v < 0.05) return; const xb = X(T.t[k]), xa = X(new Date(Date.parse(T.t[k]) - 216e5).toISOString());
         const x0 = Math.max(L, xa + gap6 / 2), x1 = xb - gap6 / 2; if (x1 > x0) c.fillRect(x0, scB(v), x1 - x0, y1 - scB(v));
         if (x1 - x0 > (small ? 16 : 22) && v >= 0.5) { c.font = `700 ${small ? 9 : 11}px Montserrat`; c.fillStyle = "#d9ecff"; c.textAlign = "center"; c.textBaseline = "bottom";
           c.fillText(v.toFixed(v < 10 ? 1 : 0), (x0 + x1) / 2, scB(v) - 2); c.textAlign = "left"; c.fillStyle = "#5b9dff"; } });
-      line(runS, scR, "#f4f2ee", 2);
+      pvLine(pvSnowRun, scR, "#f4f2ee", 2); line(runS, scR, "#f4f2ee", 2);
       let dx = label(`Snow per 6 h, inches${T.snowEst ? " (est.)" : ""}`, "#9fc8ff");
       label(`Running total ${tot.toFixed(1)}\u2033 (right axis)`, "#f4f2ee", dx);
       if (!(tot >= 0.05)) label("No snow in this run", "#a7abb3", 0, small ? 16 : 18);
@@ -3426,14 +3469,14 @@ async function passTable(body, D) {
       if (passes.some(p => lo(p) != null)) { frzOf = lo; frzSrc = `${S.man.models[m].site} ${c.slice(8)}Z`; break; }
     }
   }
-  let h = `<div class="mg-note">Run start ${fmtPT(new Date(Date.parse(T0.t[0]) - T0.f[0] * 36e5).toISOString(), { weekday: "short", month: "numeric", day: "numeric", hour: "numeric" })} PT. Elevation = highway summit (WSDOT); Harts Pass = summit road (USGS); Mt. Baker Ski Area = Heather Meadows base area (4,300 ft). Temperatures corrected to summit height. Freezing level shaded blue when it is below the pass. ${MG_MEAN_LABEL.has(MG.run.split("/")[0]) ? "Ensemble mean of all members. " : ""}${T0.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F. " : ""}Tap a pass for its meteogram.</div>
+  let h = `<div class="mg-note">${$("mgcyc") ? `<b style="color:${mgRank(MG.run) ? "#ffd27a" : "#cfd3da"}">${mgRankWord(mgRank(MG.run))} run: ${S.man.models[MG.run.split("/")[0]].site} ${mgCycLabel(MG.run.split("/")[1])}.</b> ` : ""}Run start ${fmtPT(new Date(Date.parse(T0.t[0]) - T0.f[0] * 36e5).toISOString(), { weekday: "short", month: "numeric", day: "numeric", hour: "numeric" })} PT. Elevation = highway summit (WSDOT); Harts Pass = summit road (USGS); Mt. Baker Ski Area = Heather Meadows base area (4,300 ft). Temperatures corrected to summit height. Freezing level shaded blue when it is below the pass. ${MG_MEAN_LABEL.has(MG.run.split("/")[0]) ? "Ensemble mean of all members. " : ""}${T0.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F. " : ""}Tap a pass for its meteogram.</div>
   <div class="mg-scroll"><table class="pf"><thead><tr><th>Pass<br><small>summit ft</small></th><th>Freezing lvl<br><small>lowest ft, ${span} h${frzSrc ? `<br>from ${frzSrc}` : ""}</small></th>${wins.map((w, k) => `<th>Snow \u2033<br><small>${hdr[k]}</small></th>`).join("")}${T0.kuch ? wins.map((w, k) => `<th>Kuchera \u2033<br><small>${hdr[k]}</small></th>`).join("") : ""}<th>Low \u00b0F<br><small>first ${span} h</small></th><th>High \u00b0F<br><small>first ${span} h</small></th><th>Precip \u2033<br><small>first ${span} h</small></th><th>Max gust<br><small>mph, ${span} h</small></th></tr></thead><tbody>`;
   for (const p of passes) { const T = mgTown(D, p.n), sn = wins.map(([a, b]) => snowWin(T, a, b)), el = PASS_ELEV[p.n], fz = frzOf(p);
     const col = x => x == null ? "" : x >= 12 ? ' class="s3"' : x >= 6 ? ' class="s2"' : x >= 1 ? ' class="s1"' : "";
     const fzc = fz != null && el && fz <= el ? ' class="fzb"' : "";
     h += `<tr data-n="${p.n}"><td>${p.n}<br><small class="el">${el ? el.toLocaleString("en-US") + " ft" : ""}</small></td><td${fzc}>${ft(fz)}</td>${sn.map(x => `<td${col(x)}>${f1(x)}</td>`).join("")}${T0.kuch ? wins.map(([a, b]) => { const x = sumWin(T, T.kuch, a, b); return `<td${col(x)}>${f1(x)}</td>`; }).join("") : ""}<td>${r0(ext(T, T.t2m, -1, span, Math.min))}</td><td>${r0(ext(T, T.t2m, -1, span, Math.max))}</td><td>${f2(pcpWin(T, -1, span))}</td><td>${g0(ext(T, T.gust, -1, span, Math.max))}</td></tr>`; }
   body.innerHTML = h + "</tbody></table></div>";
-  body.querySelectorAll("tr[data-n]").forEach(tr => tr.onclick = () => { MG.town = tr.dataset.n; const r = MG.run; mgOpen("town"); MG.run = r; $("mgrun").value = r; mgDraw(); });
+  body.querySelectorAll("tr[data-n]").forEach(tr => tr.onclick = () => { MG.town = tr.dataset.n; mgOpen("town", { run: MG.run }); });
 }
 // 11-04 (Benjamin t2292u "Pass forecaster mode needs to have a studio tab usable for both views"): Studio > Pass Forecaster builds the same
 // table (same data, same freezing-level borrowing) into a detached box and draws it in both frames. These hooks only read data.

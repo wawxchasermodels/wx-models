@@ -16,7 +16,7 @@ const ptHour = (ms) => +fmt({ hour: "numeric", hourCycle: "h23" }).format(ms) % 
 const ptDate = (ms) => fmt({ year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
 const dayLab = (ms) => fmt({ weekday: "short", month: "numeric", day: "numeric" }).format(ms).replace(",", "");     // Sat 10/24
 const hourLab = (ms) => fmt({ hour: "numeric" }).format(ms);                                                        // 5 PM
-const S = { man: null, sec: "", town: "", prod: "", run: "", pinRun: false, tok: 0 };
+const S = { man: null, sec: "", town: "", prod: "", run: "", pinRun: false, cmp: false, tok: 0 };   // cmp (12-05): draw the previous run as faint dashed lines
 
 /* ---------------- products (old site order and ids, so old links map 1:1) ---------------- */
 const NA_XSEC = "Needs model levels at each town (vertical profiles). The fast data stores surface and single-level fields only, so this chart is not drawn yet.";
@@ -549,8 +549,8 @@ const ampm = (t) => hourLab(t);   // "5 PM"
 const runLine = (sec, c, every) => { const t = runTime(c); return `${sec.rl}, ${c.slice(8)}Z run ${fmt({ month: "numeric", day: "numeric", year: "2-digit" }).format(t).replace(/\//g, "-")} (${ampm(t)} PT)` + (every ? `, every ${every} h` : ""); };
 // old caption: "EPS 00Z run 10-23 (5 PM PT)"
 const capRun = (sec, c) => { const t = runTime(c); return `${sec.tag} ${c.slice(8)}Z run ${fmt({ month: "numeric", day: "numeric" }).format(t).replace("/", "-")} (${ampm(t)} PT)`; };   // 11-02: PT date (00Z 11-2 = 4 PM PT 11-1)
-const menuRun = (m, c) => { const t = runTime(c), md = fmt({ month: "numeric", day: "numeric" }).format(t).replace("/", "-"), short = m === "eps" && ["06", "18"].includes(c.slice(8, 10));
-  return `${c.slice(8)}Z ${md} (${ampm(t)} PT)` + (m === "eps" ? (short ? "  \u00b7  to 144 h" : "  \u00b7  to 360 h") : ""); };
+const menuRun = (m, c) => { const rk = runsOf(m).indexOf(c), t = runTime(c), md = fmt({ month: "numeric", day: "numeric" }).format(t).replace("/", "-"), short = m === "eps" && ["06", "18"].includes(c.slice(8, 10));
+  return (rk === 0 ? "Latest: " : rk === 1 ? "Previous: " : rk > 1 ? "Older: " : "") + `${c.slice(8)}Z ${md} (${ampm(t)} PT)` + (m === "eps" ? (short ? "  \u00b7  to 144 h" : "  \u00b7  to 360 h") : ""); };
 const mrLabel = (c) => `${c.slice(8)}Z ${+c.slice(4, 6)}/${+c.slice(6, 8)}`;
 const SHADES = ["#b5b7bb", "#8c8f95", "#6c6f75"];
 const floor0 = (top) => (lo, hi) => [0, Math.max(hi, top == null ? 0.25 : top)];
@@ -635,16 +635,19 @@ function haloText(F, s, x, y, color, pt, align, base) {
   return { x: x0, y: y0, w, h };
 }
 // x: valid ms, frz: ft per step; ens: {p10, p25, p75, p90} (ft) for EPS. Returns a figPanels panel or null.
-function frzPanel(x, frz, pname, ens) {
+function frzPanel(x, frz, pname, ens, pv) {
   const elev = PASS_ELEV[pname]; if (!elev || !frz || !frz.some(fin)) return null;
   const snow = frz.map((v) => (fin(v) ? Math.max(0, v - FRZ_SNOW_OFFSET) : null)), passLab = `${pname} ${elev.toLocaleString("en-US")} ft`;
   const items = [];
   if (ens && ens.p10) items.push({ t: "fill", x, lo: ens.p10, hi: ens.p90, color: K.COLD, alpha: 0.16, label: "Freezing 10\u201390%" });
   if (ens && ens.p25) items.push({ t: "fill", x, lo: ens.p25, hi: ens.p75, color: K.COLD, alpha: 0.3, label: "Freezing 25\u201375%" });
+  if (pv && !pv.pr) items.push({ t: "line", x, y: x.map(() => null), color: K.COLD, lw: 2, dash: "--", alpha: 0.75, label: `Freezing level, ${pv.tag}: none in that run` });   // older IFS / AIFS runs were encoded before the frzp field
+  if (pv && pv.pr) items.push({ t: "line", x: pv.pr.x, y: pv.pr.y.map((v) => Math.max(0, v - FRZ_SNOW_OFFSET)), color: K.SNOW, lw: 1.5, dash: "--", alpha: 0.6, label: `Snow level, ${pv.tag}` },
+    { t: "line", x: pv.pr.x, y: pv.pr.y, color: K.COLD, lw: 2, dash: "--", alpha: 0.6, label: `Freezing level, ${pv.tag}` });
   items.push({ t: "line", x, y: snow, color: K.SNOW, lw: 1.7, label: "Snow level (approx.)" },
     { t: "line", x, y: frz, color: K.COLD, lw: 2.5, label: ens ? "Freezing level (ens. mean)" : "Freezing level" },
     { t: "hline", y: elev, color: K.INK, lw: 2.8, dash: [7, 4], label: passLab });
-  const rng = frzRange([frz, snow, ens && ens.p10, ens && ens.p90], elev);
+  const rng = frzRange([frz, snow, ens && ens.p10, ens && ens.p90, pv && pv.pr && pv.pr.y, pv && pv.pr && pv.pr.y.map((v) => Math.max(0, v - FRZ_SNOW_OFFSET))], elev);
   const steps = (y0, y1, d) => { const out = []; for (let v = Math.ceil(y0 / d - 1e-9) * d; v <= y1 + 1e-9; v += d) out.push(v); return out; };
   // key in the top corner the lines use least; if both corners are used, the axis grows so the key sits above the lines
   const xs = (t) => (t - x[0]) / Math.max(1, x[x.length - 1] - x[0]);
@@ -680,13 +683,20 @@ function frzPanel(x, frz, pname, ens) {
 }
 // Shared HRRR / EPS / AIFS ENS stacked summaries (figPanels, same colours, fonts, axes, floors).
 // Ensemble: mean from pts, plus member 10-90 / 25-75 bands (else t2sd \u00b11 spread) and the IFS baseline on EPS.
-function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
+function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
   const k = prod.kind, pn = town.pt.n, corr = town.pt.c || 0;
   const lim = T.f.map((f) => f <= maxF), cut = (a) => a && a.filter((_, i) => lim[i]);
   const x = cut(T.x), f = cut(T.f), every = f.length > 1 ? f[1] - f[0] : 1, hourly = !!sec.hrs;
   const stepH = f.map((v, i) => (i ? v - f[i - 1] : every)), w = stepH.map((h) => h * 36e5 * 0.85);
   const A = T.apcpTot ? cut(T.apcpTot).map((v) => v || 0) : null, Pinc = A ? A.map((v, i) => Math.max(0, i ? v - A[i - 1] : v)) : null;
-  const runL = runLine(sec, c, every);
+  // 12-05 previous-run overlay: faint dashed lines on the same valid-time axis; running totals count from this run's start so both begin at 0 together.
+  const pvPair = (a) => { if (!PV || !a) return null; const px_ = [], py_ = []; PV.T.x.forEach((t, i) => { if (t >= x[0] && t <= x[x.length - 1] && fin(a[i])) { px_.push(t); py_.push(a[i]); } }); return px_.length > 1 ? { x: px_, y: py_ } : null; };
+  const pvRunTot = (tot) => { if (!PV || !tot) return null; let b0 = 0; PV.T.x.forEach((t, i) => { if (t <= x[0] && fin(tot[i])) b0 = tot[i]; }); return pvPair(tot.map((v) => (fin(v) ? Math.max(0, v - b0) : null))); };
+  const pvTag = PV ? `${PV.c.slice(8)}Z ${fmt({ month: "numeric", day: "numeric" }).format(runTime(PV.c)).replace("/", "-")}` : "";
+  const pvItem = (pr, color, lw, label, extra) => (pr ? [Object.assign({ t: "line", x: pr.x, y: pr.y, color, lw, dash: "--", alpha: 0.75, label }, extra || {})] : []);
+  const pvLast = (pr) => (pr ? pr.y[pr.y.length - 1] : 0), pvMax = (pr) => (pr ? Math.max(...pr.y) : 0);
+  const pvFrzAll = PV ? pvPair(PV.T.frz || PV.T.frzp) : null, pvFrzArg = PV ? { pr: pvFrzAll, tag: pvTag } : null;
+  const runL = runLine(sec, c, every);   // the dashed lines say which run they are in the panel legends (e.g. "Temp, 00Z 12-4")
   const t2M = M ? memTown(M, pn, "2t", (v) => v + corr, maxF) : null;
   const gstM = M ? memTown(M, pn, "10fg", (v) => v, maxF) : null;
   const tpM = M ? memTown(M, pn, "tp", (v) => v, maxF) : null;
@@ -697,6 +707,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
     if (t2M) out = withBands(relabelItem(out, "Temp", "Temp (ens. mean)"), t2M, x, K.WARM, "Temp");
     else if (sd) out = [sdFill(x, mean, sd, K.WARM), ...relabelItem(out, "Temp", "Temp (ens. mean)")];
     if (R) out = out.concat(refLine(R, x, (tm) => refVal(R, "t2m", tm)));
+    out = out.concat(pvItem(pvPair(PV && PV.T.t2m), "#ffb0b2", 1.8, `Temp, ${pvTag}`));
     return out;
   };
   if (k === "summary") {
@@ -706,13 +717,14 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
       items = dressTemp(items, cut(T.t2m), T.t2sd ? cut(T.t2sd) : null);
       panels.push({ ylab: "\u00b0F", legend: "upper right", items });
     }
-    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null); if (fp) panels.push(fp); }
+    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null, pvFrzArg); if (fp) panels.push(fp); }
     if (A) {
       const pHi = Math.max(0, ...Pinc.filter(fin)), pFloor = town.pt.k === "pass" ? MG_FLOORS.passPrecipIn : 0.05, tot = A[A.length - 1] || 0;
       let items = [{ t: "bars", x, y: Pinc, w: w[1] || w[0], color: K.RAIN, label: `${every}-hour precip` }, { t: "line", x, y: A, color: K.INK, lw: 2, axis: "right", label: `Running total ${tot.toFixed(2)} in (right axis)` }];
       if (tpM) items = withBands(relabelItem(items, `Running total ${tot.toFixed(2)} in (right axis)`, `Running total (ens. mean) ${tot.toFixed(2)} in (right axis)`), withZero(tpM, c), x, K.RAIN, "Total").map((it) => it.t === "bars" ? it : Object.assign({}, it, { axis: "right" }));
       if (R) items = items.concat(refLine(R, x, (tm) => refVal(R, "apcpTot", tm, runTime(c))).map((it) => Object.assign({}, it, { axis: "right" })));
-      panels.push({ ylab: "in", legend: "upper right", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, tot * 1.15)], items });
+      const pvP = pvRunTot(PV && PV.T.apcpTot); items = items.concat(pvItem(pvP, K.INK, 1.8, `Running total, ${pvTag} ${pvLast(pvP).toFixed(2)} in`, { axis: "right" }));
+      panels.push({ ylab: "in", legend: PV ? "upper left" : "upper right", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, Math.max(tot, pvMax(pvP)) * 1.15)], items });   // compare adds a legend row: keep it off the rising running total
     }
     if (T.gust || T.wind) {
       let items = [...(T.gust ? [{ t: "line", x, y: cut(T.gust), color: K.WARM, lw: 2, label: "Gust" }] : []), ...(T.wind ? [{ t: "line", x, y: cut(T.wind), color: K.INK, lw: 1.6, label: "Sustained" }] : [])];
@@ -757,10 +769,12 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
       const pItems = [{ t: "bars", x, y: sw, w: bw, color: K.SNOW, label: "Snow" }, { t: "bars", x, y: fr, base: b1, w: bw, color: K.ICE, label: "Freezing rain" },
         { t: "bars", x, y: x.map(() => 0), w: bw, color: K.PLUM, label: "Sleet" }, { t: "bars", x, y: rn, base: b2, w: bw, color: K.RAIN, label: "Rain" }, { t: "bars", x, y: x.map(() => 0), w: bw, color: K.MUTED, label: "Type not set" },
         { t: "line", x, y: A, color: K.INK, lw: 2, axis: "right", label: `Running total ${pTot.toFixed(2)} in (right axis)` }];
-      panels.push({ ylab: `in per ${every} h`, legend: "upper left", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, pTot * 1.15)], items: pItems });
+      const pvP = pvRunTot(PV && PV.T.apcpTot); pItems.push(...pvItem(pvP, K.INK, 1.8, `Running total, ${pvTag} ${pvLast(pvP).toFixed(2)} in`, { axis: "right" }));
+      panels.push({ ylab: `in per ${every} h`, legend: "upper left", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, Math.max(pTot, pvMax(pvP)) * 1.15)], items: pItems });
       let snowItems = [...(SN ? [{ t: "line", x, y: SN, color: K.SNOW, lw: 2.5, label: `Model snowfall ${SN[SN.length - 1].toFixed(1)} in` }] : []), { t: "line", x, y: A.map((v) => v * 10), color: K.MUTED, lw: 1.4, dash: "--", label: "10:1 of all precip" }];
       if (sfM && SN) snowItems = withBands(relabelItem(snowItems, `Model snowfall ${SN[SN.length - 1].toFixed(1)} in`, `Model snowfall (ens. mean) ${SN[SN.length - 1].toFixed(1)} in`), withZero(sfM, c), x, K.SNOW, "Snowfall");
       if (R && SN) snowItems = snowItems.concat(refLine(R, x, (tm) => refVal(R, "snowTot", tm, runTime(c))));
+      { const pvS = pvRunTot(PV && PV.T.snowTot); snowItems = snowItems.concat(pvItem(pvS, K.SNOW, 1.8, `Model snowfall, ${pvTag} ${pvLast(pvS).toFixed(1)} in`)); }
       panels.push({ ylab: "snow (in)", legend: "upper left", ylim: bottom0, items: snowItems });
     }
     return Object.assign(base, { fig: "panels", hIn: 11 * panels.length / 3, hourly, title: `${name} ${sec.tag} Winter Weather Summary`, sub: runL + "  \u00b7  precip bars colored by the model's precip type at each hour", panels });
@@ -787,7 +801,10 @@ async function build(sec, prod, town) {
       try { Mem = await memSeries(m, c); } catch (e) { Mem = null; }
       if (m === "eps") Ref = await refSeries(town, c);
     }
-    return stackedChart(sec, prod, town, T, name, base, c, maxF, Mem, Ref);
+    let PV = null;   // 12-05 compare: next older cycle that has data at this place
+    if (S.cmp) { const older = runs.slice(runs.indexOf(c) + 1).slice(0, 3);
+      for (const cp of older) { let Dp = null; try { Dp = await ptsSeries(m, cp); } catch (e) { Dp = null; } const Tp = Dp && townSeries(Dp, pn); if (Tp) { PV = { c: cp, T: Tp }; break; } } }
+    return stackedChart(sec, prod, town, T, name, base, c, maxF, Mem, Ref, PV);
   }
   if (!ensM) return { empty: ["Not available yet", prod.note || "This chart is not drawn on the fast site yet."] };
   // ---- ensemble (EPS / AIFS ENS): members at 47 places ----
@@ -925,8 +942,8 @@ async function townsFor(sec) {
   for (const c of runsOf(sec.id)) { try { const R = await loadRun(sec.id, c); if (R.points) return R.points; } catch (e) { /* next */ } }
   return [];
 }
-function readHash() { const q = new URLSearchParams(location.hash.slice(1)); S.sec = q.get("s") || ""; S.town = q.get("w") || ""; S.prod = q.get("p") || ""; S.run = q.get("r") || ""; S.pinRun = !!S.run; }
-function writeHash() { const q = new URLSearchParams({ s: S.sec, w: S.town, p: S.prod }); if (S.pinRun && S.run) q.set("r", S.run); history.replaceState(null, "", "#" + q.toString()); }
+function readHash() { const q = new URLSearchParams(location.hash.slice(1)); S.sec = q.get("s") || ""; S.town = q.get("w") || ""; S.prod = q.get("p") || ""; S.run = q.get("r") || ""; S.pinRun = !!S.run; S.cmp = q.get("cmp") === "1"; }
+function writeHash() { const q = new URLSearchParams({ s: S.sec, w: S.town, p: S.prod }); if (S.pinRun && S.run) q.set("r", S.run); if (S.cmp) q.set("cmp", "1"); history.replaceState(null, "", "#" + q.toString()); }
 function btn(label, onClick, attrs = {}) { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = onClick; for (const [k, v] of Object.entries(attrs)) if (v != null) b.setAttribute(k, v); return b; }
 function emptyState(el, title, body, sug = []) {
   el.replaceChildren(); const h = document.createElement("p"); h.className = "empty-title"; h.textContent = title; const p = document.createElement("p"); p.className = "empty-body"; p.textContent = body; el.append(h, p);
@@ -968,6 +985,12 @@ async function render_(tok, sec) {
     runSel.onchange = () => { S.run = runSel.value; S.pinRun = !!S.run; render(); };
     runSel.disabled = runs.length < 2;
   }
+  const cmpBox = $("mcmp");   // 12-05: compare to the previous run (next older cycle of this model)
+  if (cmpBox) { const shown = (S.pinRun && S.run && runs.includes(S.run)) ? S.run : runs[0], older = runs.indexOf(shown) >= 0 ? runs[runs.indexOf(shown) + 1] : null;
+    const pk = (sec.products.find((p) => p.id === S.prod) || {}).kind, ok = !!older && (pk === "summary" || pk === "winter");
+    cmpBox.checked = !!(S.cmp && ok); cmpBox.disabled = !ok;
+    cmpBox.parentNode.title = !older ? "No older run is kept for this model" : ok ? `Draw the ${menuRun(sec.id, older)} run as faint dashed lines` : "Compare works on Surface Summary and Winter Weather";
+    cmpBox.onchange = () => { S.cmp = cmpBox.checked; render(); }; }
   if (!sec.products.some((p) => p.id === S.prod)) S.prod = sec.products[0].id;
   const sel = $("mproduct"); sel.replaceChildren();
   for (const p of sec.products) sel.add(new Option(p.label + (p.kind ? "" : " (not on the fast site yet)"), p.id));
@@ -991,7 +1014,7 @@ async function render_(tok, sec) {
   empty.hidden = true; img.alt = `${sec.label} ${prod.label}, ${T.label}`;
   await new Promise((r) => { img.onload = r; img.onerror = r; img.src = u; }); img.hidden = false;
   img.__frz = cv.__frz || null; if (!FRAMED) bindFrzReadout(img);
-  $("mcap-right").textContent = capRun(sec, spec.run);
+  $("mcap-right").textContent = capRun(sec, spec.run) + (runsOf(sec.id).indexOf(spec.run) > 0 ? (runsOf(sec.id).indexOf(spec.run) === 1 ? "  \u00b7  previous run" : "  \u00b7  older run") : "");
   if (runSel && spec.run) runSel.value = spec.run;
   const name = `${T.label.replace(/[^A-Za-z0-9.+-]+/g, "-").replace(/^-|-$/g, "")}_${sec.tag.replace(/[^A-Za-z0-9.+-]+/g, "-")}_${S.prod}_${spec.run}Z.png`;
   dl.href = u; dl.download = name; dl.removeAttribute("aria-disabled"); DL = { blob, name };
@@ -1071,7 +1094,7 @@ document.addEventListener("click", (e) => {
 function sameKind(pid, s) { const cur = SECTIONS.flatMap((x) => x.products).find((p) => p.id === pid); const m = cur && s.products.find((p) => p.kind && p.kind === cur.kind); return (m || s.products.find((p) => p.kind) || s.products[0]).id; }
 function altProducts(sec) { return sec.products.filter((p) => p.kind && p.id !== S.prod).slice(0, 6).map((p) => [p.label, () => { S.prod = p.id; render(); }]); }
 function memTowns(towns) { return towns.filter((t) => ["seattle", "spokane", "yakima", "bellingham", "snoqualmie", "stevens"].includes(t.id) && t.id !== S.town).map((t) => [t.label, () => { S.town = t.id; render(); }]); }
-addEventListener("hashchange", () => { const a = [S.sec, S.town, S.prod, S.pinRun ? S.run : ""].join("|"); readHash(); if ([S.sec, S.town, S.prod, S.pinRun ? S.run : ""].join("|") !== a) { if (!secObj()) S.sec = "eps"; render(); } });
+addEventListener("hashchange", () => { const a = [S.sec, S.town, S.prod, S.pinRun ? S.run : "", S.cmp].join("|"); readHash(); if ([S.sec, S.town, S.prod, S.pinRun ? S.run : "", S.cmp].join("|") !== a) { if (!secObj()) S.sec = "eps"; render(); } });
 (async function init() {
   readHash(); if (!secObj()) S.sec = "eps";
   try { await Promise.race([Promise.all(["800 16px Montserrat", "700 12px Montserrat", "600 12px Montserrat", "500 11px Montserrat"].map((f) => document.fonts.load(f))), new Promise((r) => setTimeout(r, 2500))]); } catch (e) { /* system font */ }
