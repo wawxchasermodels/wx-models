@@ -373,6 +373,19 @@ def _lr75(R, m):   # 700-500 mb lapse rate, C/km
     if m not in ("hrrr", "rrfs"): raise KeyError("lr75")
     t7, t5 = (np.asarray(R.f(k)[2], float) for k in ("T:700", "T:500")); z7, z5 = (np.asarray(R.f(k)[2], float) for k in ("Z:700", "Z:500"))
     return (t7 - t5) / np.maximum((z5 - z7) / 1000.0, 0.5)
+FRZP_LEVS = (1000, 925, 850, 700, 600, 500)
+def _frzp(R, m):   # 12-04 (Benjamin t3615u): ECMWF IFS / AIFS freezing level (ft, MSL) from pressure-level T and geopotential height (open data has no deg0l).
+    # Lowest level where T crosses 0 C going up (like HRRR's HGT:0C isotherm): linear in height between the 1000 / 925 / 850 / 700 / 600 / 500 hPa levels.
+    # T1000 <= 0 -> the 1000 hPa height (about sea level); no crossing up to 500 hPa -> the 500 hPa height. Points only (PT_ONLY): no map file is written.
+    if m not in ("ifs", "aifs"): raise KeyError("frzp")
+    T = [np.asarray(R.f(f"T:{p}")[2], float) - 273.15 for p in FRZP_LEVS]; Z = [np.asarray(R.f(f"Z:{p}")[2], float) for p in FRZP_LEVS]
+    out = np.where(T[0] <= 0, Z[0], np.nan)
+    for k in range(len(FRZP_LEVS) - 1):
+        hit = np.isnan(out) & (T[k] > 0) & (T[k + 1] <= 0); w = T[k] / np.maximum(T[k] - T[k + 1], 1e-6)
+        out = np.where(hit, Z[k] + w * (Z[k + 1] - Z[k]), out)
+    out = np.where(np.isnan(out) & (T[-1] > 0), Z[-1], out)
+    out = np.where(np.isfinite(T[0]) & np.isfinite(Z[0]), out, np.nan)
+    return np.clip(out * 3.28084, 0, 20000)
 def _lr03(R, m):   # 0-3 km AGL lapse rate, C/km: 2 m temp vs the temperature 3 km above the model ground (pressure levels, linear in height)
     if m not in ("hrrr", "rrfs"): raise KeyError("lr03")
     zs = np.asarray(R.f("orog")[2], float); ts = np.asarray(R.f("t2m")[2], float); zt = zs + 3000.0
@@ -619,6 +632,7 @@ FIELDS = {   # name: (getter, units)
     "ir":   (_ir, "C"),
     "refc": (_refc, "dBZ"),
     "frz":  (_raw("HGT:0C isotherm", lambda z: np.clip(z * 3.28084, 0, 20000)), "ft"),
+    "frzp": (_frzp, "ft"),   # IFS / AIFS only, points only (PT_ONLY); the Pass Forecaster keeps reading "frz" (HRRR / RRFS / GFS)
     "apcp": (_apcp, "in"),
     "asnow": (_asnow, "in"),
     # stage 1 (Benjamin 10-29-26 7:36 PM): instability + lightning
@@ -682,7 +696,8 @@ def rng(a):
 def roll_ll(v):   # global lat/lon: lon -180.. -> 0..360 (0.25 deg: 1440 columns, 0.1 deg: 3600)
     return np.roll(v, -(v.shape[1] // 2), axis=1) if v.shape[1] in (1440, 3600) else v
 
-PT_FIELDS = ("t2m", "d2m", "pw", "kinc", "fzinc", "gust", "u10", "v10", "mslp", "apcp", "asnow", "tcc", "frz", "dsnod", "refc", "t850", "mucape",
+PT_ONLY = ("frzp",)   # sampled at the town / pass points only: no map PNG (no new R2 files)
+PT_FIELDS = ("frzp", "t2m", "d2m", "pw", "kinc", "fzinc", "gust", "u10", "v10", "mslp", "apcp", "asnow", "tcc", "frz", "dsnod", "refc", "t850", "mucape",
              "nq1", "nq6", "ns6", "tstm", "maxt", "mint", "t2sd", "p32")
 def meteo_extra_slots(m, crop):
     """Crop-relative slots for METEO_POINTS (Astoria, Newport OR, Mt. Baker Ski Area, Harts). Skips a point outside this model's crop."""
@@ -759,6 +774,7 @@ def step_job(args):
             if bad.any():
                 w = gaussian_filter((~bad).astype(float), 1.5); a = np.where(bad, gaussian_filter(np.where(bad, 0, a), 1.5) / np.maximum(w, 1e-6), a)
         if P and name in PT_FIELDS: ptv[name] = sample_pts(a, P)
+        if name in PT_ONLY: continue
         a = np.where(np.isfinite(a), a, np.nanmin(a))
         if name == "prt": ranges[name] = [0.0, 255.0]; q[name] = np.clip(a, 0, 255).astype(np.uint8); continue
         if name in SQRT_FIELDS:   # precip totals: square-root steps (fine for light amounts); viewer decodes lo + (q/255)^2 (hi - lo)
