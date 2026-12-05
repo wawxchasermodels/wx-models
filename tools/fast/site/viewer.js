@@ -3193,12 +3193,17 @@ function mgChart(cv, T, box) {
   c.fillText(`Times are Pacific. ${T.P.c !== undefined ? `Temperature corrected to ${MG.town === "Mt. Baker Ski Area" ? "ski area base" : "pass summit"} height. ` : ""}${T.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F." : ""}`, L, small ? 26 : 30);
   let y = top;
   const tAxis = yb => {   // hours row + day row (Pacific) under one panel; ticks from clock time, so 3 h / 6 h steps label too
-    const x0 = Date.parse(T.t[0]), x1 = Date.parse(T.t[n - 1]), span = (x1 - x0) / 36e5, every = span <= 30 ? 3 : span <= 54 ? 6 : span <= 100 ? 12 : 0;
+    const x0 = Date.parse(T.t[0]), x1 = Date.parse(T.t[n - 1]), span = (x1 - x0) / 36e5;
+    const plotW = W - L - Rm, minGap = small ? 30 : 40;
+    let every = span <= 30 ? 3 : span <= 54 ? 6 : span <= 100 ? 12 : 0;
+    // 12-05: long-range models (span > 100 h) get 12am/12pm, or noon-only if 12 h is tight, on desktop; phone stays day labels only.
+    if (!every && !small) { const pxH = plotW / Math.max(1, span); if (pxH * 12 >= minGap) every = 12; else if (pxH * 24 >= minGap) every = 24; }
     const Xm = ms => L + (ms - t0) / Math.max(1, t1 - t0) * (W - L - Rm);
     c.font = `600 ${small ? 9 : 11}px Montserrat`; c.fillStyle = "#cfd3da"; c.textBaseline = "top"; c.textAlign = "center";
     const mids = []; let lastX = -1e9;
     for (let t = Math.ceil(x0 / 36e5) * 36e5; t <= x1; t += 36e5) { const h = +fmtPT(t, { hour: "numeric", hourCycle: "h23" }) % 24; if (h === 0) mids.push(t);
-      if (every && h % every === 0 && Xm(t) - lastX > (small ? 30 : 40)) { c.fillText(fmtPT(t, { hour: "numeric" }).replace(" ", "").toLowerCase(), Xm(t), yb); lastX = Xm(t); } }
+      const wantHr = every === 24 ? h === 12 : (every && h % every === 0);
+      if (wantHr && Xm(t) - lastX > minGap) { c.fillText(fmtPT(t, { hour: "numeric" }).replace(" ", "").toLowerCase(), Xm(t), yb); lastX = Xm(t); } }
     const dy = every ? 13 : 0, edges = [x0, ...mids, x1], dw = mids.length > 1 ? Xm(mids[1]) - Xm(mids[0]) : W;
     const long = d => fmtPT(d, { weekday: "short", month: "numeric", day: "numeric" }), short = d => fmtPT(d, { month: "numeric", day: "numeric" });
     if (dw > c.measureText("Wed, 10/28").width + 8) { for (let k = 0; k + 1 < edges.length; k++) { const xa = Xm(edges[k]), xb = Xm(edges[k + 1]), lab = long(edges[k] + 1); if (xb - xa > c.measureText(lab).width + 4) c.fillText(lab, (xa + xb) / 2, yb + dy); } }

@@ -283,6 +283,24 @@ function axes(F, box, o) {
   if (o.xmode === "cats") xt = o.ticks.filter((t) => t.x >= x0 && t.x <= x1);
   else { for (let t = Math.ceil(x0 / 36e5) * 36e5; t <= x1; t += 36e5) { const h = ptHour(t);
       if (o.xmode === "hours" ? h === 5 || h === 17 : h === 0) xt.push({ x: t, s: o.xmode === "hours" ? `${fmt({ weekday: "short" }).format(t)} ${hourLab(t)}` : dayLab(t) }); } }
+  // 12-05: long-range desktop charts get a second row of 12am/12pm (or noon-only) like the pass popup; phone/narrow stays day labels at midnight.
+  let xtHours = null, dayCenters = null;
+  if (o.xmode === "days" && !o.narrow) {
+    const spanH = (x1 - x0) / 36e5, minGap = 40, pxH = (box.r - box.l) / Math.max(1, spanH);
+    let everyT = 0; if (pxH * 12 >= minGap) everyT = 12; else if (pxH * 24 >= minGap) everyT = 24;
+    if (everyT) {
+      const mids = []; xtHours = []; let lastX = -1e9;
+      const hrLab = (t) => fmt({ hour: "numeric" }).format(t).replace(" ", "").toLowerCase();
+      for (let t = Math.ceil(x0 / 36e5) * 36e5; t <= x1; t += 36e5) {
+        const h = ptHour(t), xx = px(t);
+        if (h === 0) mids.push(t);
+        const want = everyT === 24 ? h === 12 : (h % everyT === 0);
+        if (want && xx - lastX > minGap) { xtHours.push({ x: t, s: hrLab(t) }); lastX = xx; }
+      }
+      const edges = [x0, ...mids, x1]; dayCenters = [];
+      for (let i = 0; i + 1 < edges.length; i++) dayCenters.push({ x: (edges[i] + edges[i + 1]) / 2, s: dayLab(edges[i] + 1), w: px(edges[i + 1]) - px(edges[i]) });
+    }
+  }
   // panel, patches (below grid), grid, lines
   c.fillStyle = K.PANEL; c.fillRect(box.l, box.t, W, H);
   c.save(); c.beginPath(); c.rect(box.l, box.t, W, H); c.clip();
@@ -309,7 +327,14 @@ function axes(F, box, o) {
     if (rlab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = tcolR; c.translate(box.r + tl + pad + rw + 4 * k, (box.t + box.b) / 2); c.rotate(Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(rlab, 0, 0); c.restore(); }
     c.strokeStyle = tcol; c.fillStyle = tcol; c.font = o.tickFont || FONT(500, tpx); }
   c.textAlign = o.xAlign || "center"; c.textBaseline = "top";
-  for (const t of xt) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, box.b + tl + pad); }
+  if (xtHours) {
+    const yH = box.b + tl + pad, yD = yH + Math.max(11, tpx * 0.85), hourAt = new Set(xtHours.map((t) => t.x));
+    for (const t of xtHours) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, yH); }
+    for (const t of xt) { if (hourAt.has(t.x)) continue; const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } }
+    for (const d of dayCenters) { const xx = px(d.x); if (d.w > c.measureText(d.s).width + 4) c.fillText(d.s, xx, yD); }
+  } else {
+    for (const t of xt) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, box.b + tl + pad); }
+  }
   if (o.ylab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = K.INK; c.translate(box.l - tl - pad - yw - 4 * k, (box.t + box.b) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(o.ylab, 0, 0); c.restore(); }
   const lloc = o.narrow && o.legendN ? o.legendN : o.legend;
   const leg = lloc ? legend(F, box, o.items.filter((it) => it.label), lloc, o.legPt || 9.5, o.legNcol || 1, o.legFace || K.PANEL) : null;
@@ -377,7 +402,9 @@ function figPanels(spec) {
   ftext(F, spec.sub, 0.024 * W, (1 - 0.958) * H, 600, 12, K.ACCENT);
   ftext(F, spec.credit, 0.015 * W, (1 - 0.006) * H, 500, 9.5, K.MUTED, "alphabetic");
   }
-  const top = nr ? 60 : (1 - 0.94) * H, bot = nr ? H - 44 : (1 - 0.04) * H, ah = (bot - top) / (n + (nr ? 0.2 : 0.12) * (n - 1)), gap = (nr ? 0.2 : 0.12) * ah;
+  // 12-05: desktop long-range (non-hourly) summaries get a slightly larger gap and bottom margin for the time + day rows; phone/narrow and HRRR hourly are unchanged.
+  const timed = !nr && !spec.hourly, gapFrac = nr ? 0.2 : (timed ? 0.20 : 0.12), botFrac = timed ? 0.055 : 0.04;
+  const top = nr ? 60 : (1 - 0.94) * H, bot = nr ? H - 44 : (1 - botFrac) * H, ah = (bot - top) / (n + gapFrac * (n - 1)), gap = gapFrac * ah;
   const xs = spec.panels.map(() => null); let lo = Infinity, hi = -Infinity;
   for (const P of spec.panels) for (const it of P.items) if (it.x) for (const x of it.x) { lo = Math.min(lo, x - (it.w || 0) / 2); hi = Math.max(hi, x + (it.w || 0) / 2); }
   const xlim = [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)];   // sharex
@@ -393,7 +420,7 @@ function figZ500(spec) {
   ftext(F, spec.title, 0.024 * W, (1 - 0.975) * H, 800, 20, K.INK);
   ftext(F, spec.sub, 0.024 * W, (1 - 0.94) * H, 600, 12, K.ACCENT);
   ftext(F, spec.credit, 0.024 * W, (1 - 0.008) * H, 500, 9.5, K.MUTED, "alphabetic");
-  const top = (1 - 0.9) * H, bot = (1 - 0.07) * H, ah = (bot - top) / 2.1;
+  const top = (1 - 0.9) * H, bot = (1 - 0.08) * H, ah = (bot - top) / 2.2;
   let lo = Infinity, hi = -Infinity; for (const P of spec.panels) for (const it of P.items) if (it.x) for (const x of it.x) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
   const xlim = [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)];
   spec.panels.forEach((P, i) => axes(F, { l: 0.08 * W, r: 0.98 * W, t: top + i * 1.1 * ah, b: top + i * 1.1 * ah + ah }, Object.assign({ tickPt: 10, ylabPt: 10, legPt: 9.5, xmode: "days", xlim }, P)));
