@@ -2845,7 +2845,7 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
     if (src && im.complete && im.naturalWidth && (src !== MG.src || MG.img !== im)) { MG.img = im; MG.src = src + h; MG.msg = ""; renderAll(); }
     else if (!src && em && !em.hidden && MG.msg !== em.textContent) { MG.img = null; MG.src = ""; MG.msg = (em.querySelector(".empty-title") || em).textContent; renderAll(); }
   } catch (e) { /* iframe loading */ } };
-  const css = `.mast,.menubar,.skip,.meteo-grid,.colophon{display:none!important}body{margin:0;padding:6px 10px!important;background:#1d2027!important;min-height:0!important}.controls{margin:0!important;padding:0!important;gap:10px 18px!important}@media (min-width:821px){body{padding-top:4px!important;padding-bottom:4px!important}#meteo-pane{margin-top:0!important}.controls{column-gap:10px!important}}@media (min-width:821px) and (max-width:1260px){.chips{gap:4px!important}.chips button{padding-left:9px!important;padding-right:9px!important}.chips .chip-sep{padding-left:4px!important}}@media (min-width:821px) and (max-width:1100px){.controls{column-gap:8px!important}.chips{gap:3px!important}.chips button{font-size:13px!important;padding-left:7px!important;padding-right:7px!important}.chips .chip-sep{letter-spacing:0!important;padding:0 2px!important}#town,#mrun,#mproduct{font-size:13px!important;padding-left:6px!important;padding-right:6px!important}}`;   // 11-20 t3264u: on desktop the pickers fit Map top band
+  const css = `.mast,.menubar,.skip,.meteo-grid,.colophon{display:none!important}body{margin:0;padding:6px 10px!important;background:#1d2027!important;min-height:0!important}.controls{margin:0!important;padding:0!important;gap:10px 18px!important}@media (min-width:821px){body{padding-top:4px!important;padding-bottom:4px!important}#meteo-pane{margin-top:0!important}.controls{column-gap:10px!important}}@media (min-width:821px) and (max-width:1260px){.chips{gap:4px!important}.chips button{padding-left:9px!important;padding-right:9px!important}.chips .chip-sep{padding-left:4px!important}}@media (min-width:821px) and (max-width:1100px){.controls{column-gap:8px!important}.chips{gap:3px!important}.chips button{font-size:13px!important;padding-left:7px!important;padding-right:7px!important}.chips .chip-sep{letter-spacing:0!important;padding:0 2px!important}#town,#mrun,#mproduct,#mcmp{font-size:13px!important;padding-left:6px!important;padding-right:6px!important}}`;   // 11-20 t3264u: on desktop the pickers fit Map top band
   // Observations (11-03, t2192u): the live obs module (obs/, same as the viewer's Observations window) runs in the panel with its
   // region / layer chips and Refresh; its map canvas is drawn off-screen at a fixed 1600 x 1600 CSS px and both frames crop it
   let ob_ = null, obsLoad = null, osig = "";
@@ -2855,10 +2855,17 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
     if (sig !== osig || MG.img !== cv_) { osig = sig; MG.img = S_.loaded ? cv_ : null; MG.msg = S_.loaded ? "" : "Loading observations\u2026"; if (!REC.on && !PV.on) renderAll(); } };
   let pp_ = null; const pfLoad = async () => {   // Pass Forecaster: model picker in the panel, table rebuilt from viewer.js passTable
     if (!window.studioPassRuns || !S.man) { setTimeout(pfLoad, 300); return; }
-    const runs = window.studioPassRuns(); if (!pp_) { pp_ = document.createElement("div"); pp_.id = "pfp"; pnl.appendChild(pp_); }
+    const latest = window.studioPassRuns(); if (!pp_) { pp_ = document.createElement("div"); pp_.id = "pfp"; pnl.appendChild(pp_); }
+    const seen = new Set(), runs = [];
+    for (const [r0] of latest) {
+      const m = r0.split("/")[0]; if (seen.has(m)) continue; seen.add(m);
+      const site = (S.man.models[m] || {}).site || m, mean = (typeof MG_MEAN_LABEL !== "undefined" && MG_MEAN_LABEL.has(m)) ? " mean" : "";
+      const cs = mgCycles(m);
+      cs.forEach((c, i) => runs.push([`${m}/${c}`, `${site}${mean} \u00b7 ${mgRankWord(i)} ${mgCycLabel(c)}`]));
+    }
     let want = localStorage.getItem("studio:passrun") || ""; const wm = want.split("/")[0];
     if (!runs.some((r) => r[0] === want)) want = (runs.find((r) => r[0].split("/")[0] === wm) || runs[0] || [""])[0];   // same model, newest run
-    pp_.innerHTML = `<label>Model <select id="pfrun">${runs.map(([r, l]) => `<option value="${r}"${r === want ? " selected" : ""}>${l}</option>`).join("")}</select></label><span class="mp-note">Same table as the map page's Pass Forecaster. Save PNG on each frame.</span>`;
+    pp_.innerHTML = `<label>Model / run <select id="pfrun">${runs.map(([r, l]) => `<option value="${r}"${r === want ? " selected" : ""}>${l}</option>`).join("")}</select></label><span class="mp-note">Same table as the map page's Pass Forecaster. Latest and previous runs are in this list. Save PNG on each frame.</span>`;
     document.getElementById("pfrun").onchange = (e) => pfGo(e.target.value); pfGo(want); };
   const pfGo = async (run) => { if (!run) { PF.rows = null; PF.msg = "No model run with pass forecasts yet."; renderAll(); return; }
     PF.run = run; PF.rows = null; PF.msg = ""; localStorage.setItem("studio:passrun", run); renderAll();
@@ -3005,7 +3012,8 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
   const backBtn = document.createElement("button"); backBtn.type = "button"; backBtn.id = "pfback"; backBtn.textContent = "\u2190 Back to Pass Forecaster";
   const backSync = () => { const on = MG.on && MG.kind === "mg" && localStorage.getItem("studio:mgfrom") === "pass"; backBtn.hidden = !on; if (on && backBtn.parentNode !== pnl) pnl.insertBefore(backBtn, pnl.firstChild); };
   backBtn.onclick = () => { localStorage.removeItem("studio:mgfrom"); sel.value = "pass"; setMode("pass"); backSync(); };
-  const pfOpen = (name) => { const m = PF.run.split("/")[0], h = "#" + new URLSearchParams({ s: PFSEC[m] || m, w: name, p: pfProd(PFSEC[m] || m) }).toString();
+  const pfOpen = (name) => { const [m, cyc] = PF.run.split("/"), q = { s: PFSEC[m] || m, w: name, p: pfProd(PFSEC[m] || m) }; if (cyc) q.r = cyc;
+    const h = "#" + new URLSearchParams(q).toString();
     localStorage.setItem("studio:mghash", h); localStorage.setItem("studio:mgfrom", "pass"); hov.hidden = true;
     if (fr_) { MG.img = null; MG.src = ""; try { fr_.contentWindow.location.hash = h; } catch (e) { fr_.src = "meteograms.html" + h; } }
     MG.kind = "mg"; sel.value = "mg"; setMode("mg"); backSync(); window.__pfOpened = { name, hash: h, run: PF.run }; };
@@ -3055,7 +3063,50 @@ for (const k of ["v", "h"]) if (F[k].cv) {
 }
 window.__studioInk = () => { const px = window.__studioFramePx || {}; return { v: px.v || 0, h: px.h || 0 }; };
 window.__studioSharp = { PSS, ssFit, ovPut, sharpShadow, colorbar, ctxS, F, paintStudioTowns, frameTx, frameInk };
+function bindMgChartHover() {
+  if (CLEAN) return;
+  // 12-05 (Benjamin t3636u / t3636s): shared crosshair on Studio meteogram frames. DOM overlay only (Save PNG / MP4 / CLEAN stay clean).
+  // Mouse hover; frame drag / zoom is unchanged. The iframe supplies values via __chartInfoAtFig (figure pixels).
+  if (!document.getElementById("mgTipCSS")) { const st = document.createElement("style"); st.id = "mgTipCSS"; st.textContent = ".mg-tip[hidden],.mg-x[hidden]{display:none!important}.mg-tip span{white-space:nowrap}.mg-tip b{color:#5fa8ff;font-weight:700}.sfr{position:relative}"; document.head.appendChild(st); }
+  const esc = (s) => String(s).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
+  const hideAll = () => { for (const k of ["v", "h"]) { if (F[k].mgTip) F[k].mgTip.hidden = true; if (F[k].mgX) F[k].mgX.hidden = true; } window.__studioMgHover = null; };
+  for (const k of ["v", "h"]) {
+    const cv = F[k].cv, host = cv.parentNode; if (!cv || cv._mgHoverBound) continue; cv._mgHoverBound = true;
+    if (getComputedStyle(host).position === "static") host.style.position = "relative";
+    const tip = document.createElement("div"); tip.className = "mg-tip"; tip.hidden = true;
+    tip.style.cssText = "position:absolute;pointer-events:none;z-index:6;background:#1d2027f2;color:#fff;border:1px solid #7d828c;border-radius:6px;padding:3px 8px;font:600 12.5px Montserrat,system-ui,sans-serif;line-height:1.35;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;box-sizing:border-box;max-width:calc(100% - 16px)";
+    const xl = document.createElement("div"); xl.className = "mg-x"; xl.hidden = true; xl.style.cssText = "position:absolute;pointer-events:none;z-index:5;width:0;border-left:1px dashed #f4f2eecc";
+    host.appendChild(xl); host.appendChild(tip); F[k].mgTip = tip; F[k].mgX = xl;
+    const hide = () => { tip.hidden = true; xl.hidden = true; if (k === "h") window.__studioMgHover = null; };
+    const at = (e) => {
+      if (CLEAN || REC.on || MG.kind !== "mg" || !MG.img || e.pointerType !== "mouse" || e.buttons) { hide(); return; }
+      const frEl = document.getElementById("mgf"); let w = null; try { w = frEl && frEl.contentWindow; } catch (err) { w = null; }
+      const G = w && w.__mgHover, infoFn = w && w.__chartInfoAtFig; if (!G || !infoFn) { hide(); return; }
+      const f = F[k], b = cv.getBoundingClientRect(), pr = host.getBoundingClientRect(), fr = getFr(k), r = crop(k, fr);
+      const ox = (e.clientX - b.left) * f.W / b.width, oy = (e.clientY - b.top) * f.H / b.height;
+      const dx = f.W / 2 - r.cx * r.kk, dy = f.H / 2 - r.cy * r.kk, im = MG.img, nw = im.naturalWidth || G.W, nh = im.naturalHeight || G.H;
+      const ix = (ox - dx) / r.kk, iy = (oy - dy) / r.kk;
+      const info = infoFn(ix * (G.W / nw), iy * (G.H / nh)); if (!info) { hide(); return; }
+      const css = b.width / f.W, lineX = b.left - pr.left + (dx + info.figX * (nw / G.W) * r.kk) * css;
+      const lineY = b.top - pr.top + (dy + info.figY0 * (nh / G.H) * r.kk) * css, lineH = (info.figY1 - info.figY0) * (nh / G.H) * r.kk * css;
+      xl.style.left = lineX + "px"; xl.style.top = lineY + "px"; xl.style.height = Math.max(0, lineH) + "px"; xl.hidden = false;
+      tip.innerHTML = info.rows.map(([kk, v]) => `<span>${kk ? `<b${kk.startsWith("Snow") ? ' style="color:#8fd3ff"' : kk === "Temp" ? ' style="color:#ffb0b2"' : kk.startsWith("Precip") ? ' style="color:#6fd38a"' : kk === "Gusts" || kk === "Wind" ? ' style="color:#ffb347"' : ""}>${esc(kk)}</b> ` : ""}${esc(v)}</span>`).join("");
+      tip.hidden = false; tip.style.fontSize = k === "v" ? "11.5px" : "12.5px"; tip.style.maxWidth = Math.max(80, (info.R - info.L) * (nw / G.W) * r.kk * css) + "px";
+      const tw = tip.offsetWidth, th = tip.offsetHeight, hostW = host.clientWidth, hostH = host.clientHeight;
+      let lx = Math.min(Math.max(4, lineX - tw / 2), hostW - tw - 4), ly = lineY - th - 3;
+      if (ly < 2) ly = lineY + lineH + 3;
+      ly = Math.max(2, Math.min(ly, hostH - th - 4)); lx = Math.max(4, Math.min(lx, hostW - tw - 4));
+      tip.style.left = lx + "px"; tip.style.top = ly + "px";
+      if (k === "h") window.__studioMgHover = { k, i: info.i, t: info.t, rows: info.rows, frz: info.frz, snow: info.snow };
+    };
+    cv.addEventListener("pointermove", at);
+    cv.addEventListener("pointerleave", hide);
+    cv.addEventListener("pointerdown", hide);
+  }
+  addEventListener("scroll", hideAll, true);
+}
 bindTideHover();
+bindMgChartHover();
 window.__studioQA = () => ({ mode: PASSM() ? "pass" : MG.on ? MG.kind : "map", web: WEBM() ? WEB.url : "", cmp: CMPM() ? { l: CMP.L && CMP.L.run, r: CMP.R && CMP.R.run, title: cmpHeadTitle() } : null, mg: MG.kind === "mg" ? (MG.src.split("#")[1] || "") : "", alert: ALERTM() ? ((typeof Alerts !== "undefined" && Alerts.titleText && Alerts.titleText()) || "All Alerts") : "", pass: PF.run, passRows: PF.rows ? PF.rows.length : 0,
   pfL: F.h.pfL ? { x: F.h.pfL.x, y0: F.h.pfL.y0, w: F.h.pfL.w, rh: F.h.pfL.rh, names: F.h.pfL.names } : null, W: F.h.W, fr: { v: getFr("v"), h: getFr("h") }, px: window.__studioInk() });
 })();

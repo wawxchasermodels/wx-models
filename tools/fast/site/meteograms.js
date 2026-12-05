@@ -410,8 +410,27 @@ function figPanels(spec) {
   const xlim = [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)];   // sharex
   const rr = spec.panels.some((P) => P.yright), rEdge = nr ? (rr ? 0.865 : 0.96) : rr ? 0.93 : 0.98;   // 12-04 freezing-level panel: ft labels on both sides
   const lEdge = nr ? 0.135 : 0.07, sz = nr ? { tickPt: 7.5, ylabPt: 7.5, legPt: 7 } : { tickPt: 10, ylabPt: 10, legPt: 9.5 };
-  spec.panels.forEach((P, i) => axes(F, { l: lEdge * W, r: rEdge * W, t: top + i * (ah + gap), b: top + i * (ah + gap) + ah }, Object.assign({}, sz, { xmode: spec.hourly ? "hours" : "days", xlim }, P, { narrow: nr })));
+  const pans = [];
+  spec.panels.forEach((P, i) => {
+    const g = axes(F, { l: lEdge * W, r: rEdge * W, t: top + i * (ah + gap), b: top + i * (ah + gap) + ah }, Object.assign({}, sz, { xmode: spec.hourly ? "hours" : "days", xlim }, P, { narrow: nr }));
+    pans.push({ kind: P.kind || "", box: g.box, x0: g.x0, x1: g.x1, y0: g.y0, y1: g.y1, hover: P.hover || null, frz: !!P.frz });
+  });
   F.cv.__frz = F.frz || null;
+  if (pans.length) {
+    const times = (spec.panels.find((P) => P.hover && P.hover.x) || {}).hover;
+    const x = (times && times.x) || (F.frz && F.frz.x) || [];
+    F.cv.__hover = { W, H, L: pans[0].box.l, R: pans[0].box.r, t: x, f: (times && times.f) || (F.frz && F.frz.x && F.frz.x.map(() => null)), pans,
+      t2m: null, t2sd: null, frz: F.frz && F.frz.frz, snow: F.frz && F.frz.snow, elev: F.frz && F.frz.elev, pass: F.frz && F.frz.pass,
+      ens: F.frz && F.frz.ens, s6: null, s6x: null, srun: null, pinc: null, prun: null, pstep: null, gust: null, wind: null };
+    for (const P of pans) {
+      const h = P.hover; if (!h) continue;
+      if (h.t2m) { F.cv.__hover.t2m = h.t2m; F.cv.__hover.t2sd = h.t2sd; }
+      if (h.s6) { F.cv.__hover.s6 = h.s6; F.cv.__hover.s6x = h.s6x; F.cv.__hover.srun = h.srun; F.cv.__hover.f = h.f || F.cv.__hover.f; }
+      if (h.srun && !F.cv.__hover.srun) F.cv.__hover.srun = h.srun;
+      if (h.pinc) { F.cv.__hover.pinc = h.pinc; F.cv.__hover.prun = h.prun; F.cv.__hover.pstep = h.pstep; }
+      if (h.gust || h.wind) { F.cv.__hover.gust = h.gust; F.cv.__hover.wind = h.wind; }
+    }
+  }
   return F.cv;
 }
 // 500 mb height / 850 mb temp: 12 x 9 in at 120 dpi, two panels sharing x
@@ -667,18 +686,9 @@ function frzPanel(x, frz, pname, ens, pv) {
       const pAbove = (elev - y0) / (y1 - y0) < 0.9, pyy = py(elev) + (pAbove ? -1 : 1) * (narrow ? 0.022 : 0.012) * Hb, pb = pAbove ? "bottom" : "top", pt = narrow ? 7.5 : 9.5;
       taken.push(haloText(F, narrow ? pname : passLab, box.l + 0.02 * Wb, pyy, K.INK, pt, "left", pb));
       taken.push(haloText(F, narrow ? `${elev.toLocaleString("en-US")} ft` : passLab, box.r - 0.02 * Wb, pyy, K.INK, pt, "right", pb));
-      // values every 12 h (00/12Z valid), nearest 100 ft, just above the line (below it near the top); edges kept for the pass labels
-      const edge = narrow ? 0.2 : 0.11; let nlab = 0;
-      x.forEach((t, i) => {
-        const v = frz[i]; if (!fin(v) || new Date(t).getUTCMinutes() || new Date(t).getUTCHours() % FRZ_EVERY) return;
-        const xr = (t - x0) / (x1 - x0); if (xr < edge || xr > 1 - edge) return;
-        const above = (v - y0) / (y1 - y0) < 0.88, ty = py(v) + (above ? -1 : 1) * 0.045 * Hb, s = ft100(v);
-        F.c.font = FONT(700, (narrow ? 7.5 : 9) * F.k); const w = F.c.measureText(s).width, h = (narrow ? 7.5 : 9) * F.k;
-        const r = { x: px(t) - w / 2, y: above ? ty - h : ty, w, h }; if (hit(r)) return;
-        taken.push(haloText(F, s, px(t), ty, K.COLD, narrow ? 7.5 : 9, "center", above ? "bottom" : "top")); nlab++;
-      });
+      // 12-05 (Benjamin t3636u): freezing / snow-level numbers off the line; values are in the shared cursor readout
       F.c.restore();
-      F.frz = { box: { l: box.l, t: box.t, r: box.r, b: box.b }, x0, x1, y0, y1, W: F.W, H: F.H, x, frz, snow, elev, pass: pname, ens: ens || null, nlab };
+      F.frz = { box: { l: box.l, t: box.t, r: box.r, b: box.b }, x0, x1, y0, y1, W: F.W, H: F.H, x, frz, snow, elev, pass: pname, ens: ens || null, nlab: 0 };
     } };
 }
 // Shared HRRR / EPS / AIFS ENS stacked summaries (figPanels, same colours, fonts, axes, floors).
@@ -715,29 +725,29 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
     if (T.t2m) {
       let items = [{ t: "line", x, y: cut(T.t2m), color: K.WARM, lw: 2.5, label: "Temp" }, ...(T.d2m ? [{ t: "line", x, y: cut(T.d2m), color: K.RAIN, lw: 2, label: "Dew point" }] : []), { t: "hline", y: 32, label: "Freezing (32\u00b0F)", color: K.COLD, dash: "--", lw: 1.3 }];
       items = dressTemp(items, cut(T.t2m), T.t2sd ? cut(T.t2sd) : null);
-      panels.push({ ylab: "\u00b0F", legend: "upper right", items });
+      panels.push({ kind: "temp", ylab: "\u00b0F", legend: "upper right", items, hover: { t2m: cut(T.t2m), t2sd: T.t2sd ? cut(T.t2sd) : null, x } });
     }
-    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null, pvFrzArg); if (fp) panels.push(fp); }
+    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null, pvFrzArg); if (fp) { fp.kind = "frz"; panels.push(fp); } }
     if (A) {
       const pHi = Math.max(0, ...Pinc.filter(fin)), pFloor = town.pt.k === "pass" ? MG_FLOORS.passPrecipIn : 0.05, tot = A[A.length - 1] || 0;
       let items = [{ t: "bars", x, y: Pinc, w: w[1] || w[0], color: K.RAIN, label: `${every}-hour precip` }, { t: "line", x, y: A, color: K.INK, lw: 2, axis: "right", label: `Running total ${tot.toFixed(2)} in (right axis)` }];
       if (tpM) items = withBands(relabelItem(items, `Running total ${tot.toFixed(2)} in (right axis)`, `Running total (ens. mean) ${tot.toFixed(2)} in (right axis)`), withZero(tpM, c), x, K.RAIN, "Total").map((it) => it.t === "bars" ? it : Object.assign({}, it, { axis: "right" }));
       if (R) items = items.concat(refLine(R, x, (tm) => refVal(R, "apcpTot", tm, runTime(c))).map((it) => Object.assign({}, it, { axis: "right" })));
       const pvP = pvRunTot(PV && PV.T.apcpTot); items = items.concat(pvItem(pvP, K.INK, 1.8, `Running total, ${pvTag} ${pvLast(pvP).toFixed(2)} in`, { axis: "right" }));
-      panels.push({ ylab: "in", legend: PV ? "upper left" : "upper right", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, Math.max(tot, pvMax(pvP)) * 1.15)], items });   // compare adds a legend row: keep it off the rising running total
+      panels.push({ kind: "pcp", ylab: "in", legend: PV ? "upper left" : "upper right", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, Math.max(tot, pvMax(pvP)) * 1.15)], items, hover: { pinc: Pinc, prun: A, pstep: every, x } });   // compare adds a legend row: keep it off the rising running total
     }
     if (T.gust || T.wind) {
       let items = [...(T.gust ? [{ t: "line", x, y: cut(T.gust), color: K.WARM, lw: 2, label: "Gust" }] : []), ...(T.wind ? [{ t: "line", x, y: cut(T.wind), color: K.INK, lw: 1.6, label: "Sustained" }] : [])];
       if (gstM && T.gust) items = withBands(relabelItem(items, "Gust", "Gust (ens. mean)"), gstM, x, K.WARM, "Gust");
       if (R && T.gust) items = items.concat(refLine(R, x, (tm) => refGust6(R, tm)));
-      panels.push({ ylab: "mph", legend: "upper right", items });
+      panels.push({ kind: "wind", ylab: "mph", legend: "upper right", items, hover: { gust: T.gust ? cut(T.gust) : null, wind: T.wind ? cut(T.wind) : null, x } });
     }
     const tccA = tccM ? membersAtTimes(tccM, x) : null;
     const tcc = T.tcc ? cut(T.tcc) : (tccA ? colStat({ x, m: tccA }, nanmean) : null);
     if (tcc && tcc.some(fin)) {
       let items = [{ t: "fill", x, lo: x.map(() => 0), hi: tcc, color: K.MUTED, alpha: 0.6, label: T.tcc ? "Cloud cover" : "Cloud cover (ens. mean)" }];
       if (tccM) items = withBands(items, tccM, x, K.MUTED, "Cloud cover");
-      panels.push({ ylab: "%", legend: "upper right", ylim: () => [0, 100], items });
+      panels.push({ kind: "cloud", ylab: "%", legend: "upper right", ylim: () => [0, 100], items });
     }
     if (!panels.length) return { empty: ["Not in this model", "This model has no surface fields at this place."] };
     return Object.assign(base, { fig: "panels", hIn: 13.5 * panels.length / 4, hourly, title: `${name} ${sec.tag} Surface Summary`, sub: runL, panels });
@@ -748,8 +758,9 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
     if (T.t2m) {
       let items = [{ t: "line", x, y: cut(T.t2m), color: K.WARM, lw: 2.5, label: "Temp" }, ...(T.d2m ? [{ t: "line", x, y: cut(T.d2m), color: K.RAIN, lw: 1.8, label: "Dew point" }] : []), { t: "hline", y: 32, label: "Freezing (32\u00b0F)", color: K.COLD, dash: "--", lw: 1.3 }];
       items = dressTemp(items, cut(T.t2m), T.t2sd ? cut(T.t2sd) : null);
-      panels.push({ ylab: "\u00b0F", legend: "upper left", items });
+      panels.push({ kind: "temp", ylab: "\u00b0F", legend: "upper left", items, hover: { t2m: cut(T.t2m), t2sd: T.t2sd ? cut(T.t2sd) : null, x } });
     }
+    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null, pvFrzArg); if (fp) { fp.kind = "frz"; panels.push(fp); } }
     if (A) {   // precip by type: the fast data has snow (water = snow / 10) and freezing rain amounts, the rest is rain
       const sn = T.snow ? cut(T.snow) : null, fz = T.fzinc ? cut(T.fzinc) : null;
       const sw = Pinc.map((p, i) => Math.min(p, sn ? (sn[i] || 0) / 10 : 0)), fr = Pinc.map((p, i) => Math.min(p - sw[i], fz ? fz[i] || 0 : 0)), rn = Pinc.map((p, i) => Math.max(0, p - sw[i] - fr[i]));
@@ -762,7 +773,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
       if (isPass && sn) {
         const s6x = [], s6 = []; f.forEach((F_, i) => { if (F_ % 6 !== 0 || F_ === 0) return; let v = 0; f.forEach((g, j) => { if (g > F_ - 6 && g <= F_) v += sn[j] || 0; }); s6x.push(x[i] - 3 * 36e5); s6.push(v); });
         const mx = Math.max(0, ...s6), tot = s6.reduce((a_, v) => a_ + v, 0);
-        if (s6.length) panels.push({ ylab: "in per 6 h", legend: "upper left", ylim: () => [0, Math.max(MG_FLOORS.passSnow6In, mx * 1.2)]   /* t2305u: at least 12 in */, items: [{ t: "bars", x: s6x, y: s6, w: 6 * 36e5 * 0.85, color: K.SNOW, label: `Snow per 6 h${T.snowEst ? " (est. 10:1 where \u2264 33\u00b0F)" : ""}  \u00b7  max ${mx.toFixed(1)} in, ${tot.toFixed(1)} in in all` }] });
+        if (s6.length) panels.push({ kind: "snow", ylab: "in per 6 h", legend: "upper left", ylim: () => [0, Math.max(MG_FLOORS.passSnow6In, mx * 1.2)]   /* t2305u: at least 12 in */, items: [{ t: "bars", x: s6x, y: s6, w: 6 * 36e5 * 0.85, color: K.SNOW, label: `Snow per 6 h${T.snowEst ? " (est. 10:1 where \u2264 33\u00b0F)" : ""}  \u00b7  max ${mx.toFixed(1)} in, ${tot.toFixed(1)} in in all` }], hover: { s6, s6x, srun: SN, f, x } });
       }
       // 12-05: left axis auto-scales to period data (0.5 in minimum on passes, was a fixed 3 in); white running total on the right axis.
       const pFloor = isPass ? MG_FLOORS.passPrecipIn : 0.05;
@@ -770,12 +781,12 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
         { t: "bars", x, y: x.map(() => 0), w: bw, color: K.PLUM, label: "Sleet" }, { t: "bars", x, y: rn, base: b2, w: bw, color: K.RAIN, label: "Rain" }, { t: "bars", x, y: x.map(() => 0), w: bw, color: K.MUTED, label: "Type not set" },
         { t: "line", x, y: A, color: K.INK, lw: 2, axis: "right", label: `Running total ${pTot.toFixed(2)} in (right axis)` }];
       const pvP = pvRunTot(PV && PV.T.apcpTot); pItems.push(...pvItem(pvP, K.INK, 1.8, `Running total, ${pvTag} ${pvLast(pvP).toFixed(2)} in`, { axis: "right" }));
-      panels.push({ ylab: `in per ${every} h`, legend: "upper left", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, Math.max(pTot, pvMax(pvP)) * 1.15)], items: pItems });
+      panels.push({ kind: "pcp", ylab: `in per ${every} h`, legend: "upper left", yright: true, ylim: () => [0, Math.max(pFloor, pHi * 1.15)], ylimR: () => [0, Math.max(1, Math.max(pTot, pvMax(pvP)) * 1.15)], items: pItems, hover: { pinc: Pinc, prun: A, pstep: every, x } });
       let snowItems = [...(SN ? [{ t: "line", x, y: SN, color: K.SNOW, lw: 2.5, label: `Model snowfall ${SN[SN.length - 1].toFixed(1)} in` }] : []), { t: "line", x, y: A.map((v) => v * 10), color: K.MUTED, lw: 1.4, dash: "--", label: "10:1 of all precip" }];
       if (sfM && SN) snowItems = withBands(relabelItem(snowItems, `Model snowfall ${SN[SN.length - 1].toFixed(1)} in`, `Model snowfall (ens. mean) ${SN[SN.length - 1].toFixed(1)} in`), withZero(sfM, c), x, K.SNOW, "Snowfall");
       if (R && SN) snowItems = snowItems.concat(refLine(R, x, (tm) => refVal(R, "snowTot", tm, runTime(c))));
       { const pvS = pvRunTot(PV && PV.T.snowTot); snowItems = snowItems.concat(pvItem(pvS, K.SNOW, 1.8, `Model snowfall, ${pvTag} ${pvLast(pvS).toFixed(1)} in`)); }
-      panels.push({ ylab: "snow (in)", legend: "upper left", ylim: bottom0, items: snowItems });
+      panels.push({ kind: "snowtot", ylab: "snow (in)", legend: "upper left", ylim: bottom0, items: snowItems, hover: { srun: SN, x } });
     }
     return Object.assign(base, { fig: "panels", hIn: 11 * panels.length / 3, hourly, title: `${name} ${sec.tag} Winter Weather Summary`, sub: runL + "  \u00b7  precip bars colored by the model's precip type at each hour", panels });
   }
@@ -1013,21 +1024,62 @@ async function render_(tok, sec) {
   URLS.forEach((u) => URL.revokeObjectURL(u)); const u = URL.createObjectURL(blob); URLS = [u];
   empty.hidden = true; img.alt = `${sec.label} ${prod.label}, ${T.label}`;
   await new Promise((r) => { img.onload = r; img.onerror = r; img.src = u; }); img.hidden = false;
-  img.__frz = cv.__frz || null; if (!FRAMED) bindFrzReadout(img);
+  img.__frz = cv.__frz || null; img.__hover = cv.__hover || null; window.__mgHover = cv.__hover || null;
+  window.__chartInfoAtFig = (x, y) => {
+    const G = cv.__hover; if (!G || !G.pans || !G.pans.length || !G.t || !G.t.length) return null;
+    const y0 = G.pans[0].box.t, y1 = G.pans[G.pans.length - 1].box.b;
+    if (x < G.L || x > G.R || y < y0 - 8 || y > y1 + 8) return null;
+    const t0 = G.t[0], t1 = G.t[G.t.length - 1], tm = t0 + (x - G.L) / Math.max(1, G.R - G.L) * (t1 - t0); let i = 0;
+    G.t.forEach((t, j) => { if (Math.abs(t - tm) < Math.abs(G.t[i] - tm)) i = j; });
+    const info = chartRows(G, i); if (!info || info.rows.length < 2) return null;
+    const figX = G.L + (info.t - t0) / Math.max(1, t1 - t0) * (G.R - G.L);
+    return Object.assign({ figX, figY0: y0, figY1: y1, W: G.W, H: G.H, L: G.L, R: G.R }, info);
+  };
+  if (!FRAMED) bindChartReadout(img);
+  window.__chartAtFig = (x, y) => window.__chartInfoAtFig(x, y);
   $("mcap-right").textContent = capRun(sec, spec.run) + (runsOf(sec.id).indexOf(spec.run) > 0 ? (runsOf(sec.id).indexOf(spec.run) === 1 ? "  \u00b7  previous run" : "  \u00b7  older run") : "");
   if (runSel && spec.run) runSel.value = spec.run;
   const name = `${T.label.replace(/[^A-Za-z0-9.+-]+/g, "-").replace(/^-|-$/g, "")}_${sec.tag.replace(/[^A-Za-z0-9.+-]+/g, "-")}_${S.prod}_${spec.run}Z.png`;
   dl.href = u; dl.download = name; dl.removeAttribute("aria-disabled"); DL = { blob, name };
 }
-// 12-04: freezing-level readout on the chart image (Studio tide pattern, t3052u / t3060u): mouse = hover; touch = tap, or press and
-// hold 400 ms then drag. Snaps to the nearest model step; the strip sits outside the freezing panel, never over its lines.
-function frzReadoutRows(G, i) {
-  const t = G.x[i], v = G.frz[i], sn = G.snow[i]; if (!fin(v)) return null;
-  const what = G.pass === "Mt. Baker Ski Area" ? "base" : "pass";
-  const d = (h) => { const r = Math.round((h - G.elev) / 100) * 100; return r === 0 ? `at ${what}` : `${Math.abs(r).toLocaleString("en-US")} ft ${r > 0 ? "above" : "below"} ${what}`; };
-  const rows = [["", `${fmt({ month: "numeric", day: "numeric" }).format(t)} ${hourLab(t)}`], ["Freezing", `${ft100(v)} ft`], ["Snow \u2248", `${ft100(sn)} ft`], ["", `snow ${d(sn)}`]];  // 12-05: date + time (12/14 4 PM), not weekday + time
-  if (G.ens && G.ens.p25 && fin(G.ens.p25[i])) rows.splice(2, 0, ["25\u201375%", `${ft100(G.ens.p25[i])}\u2013${ft100(G.ens.p75[i])} ft`]);
-  return { t, frz: Math.round(v / 100) * 100, snow: Math.round(sn / 100) * 100, rows };
+// 12-05 (Benjamin t3636u): one shared vertical crosshair across every panel. Mouse = hover; touch = drag
+// horizontally without blocking vertical page scroll. The line and tip are DOM overlays, so Download image stays clean.
+function chartRows(G, i) {
+  const t = G.t[i], has = (k) => G.pans.some((p) => p.kind === k);
+  const last = (a) => { if (!a) return null; for (let j = i; j >= 0; j--) if (fin(a[j])) return a[j]; return null; };
+  const rows = [["", `${fmt({ month: "numeric", day: "numeric" }).format(t)} ${hourLab(t)}`]];
+  if (has("temp") && G.t2m && fin(G.t2m[i])) {
+    const v = G.t2m[i], sd = G.t2sd && G.t2sd[i];
+    rows.push(["Temp", sd != null && fin(sd) ? `${Math.round(v)}\u00b0F  \u00b1${Math.round(sd)}` : `${Math.round(v)}\u00b0F`]);
+  }
+  if (has("frz") && G.frz && fin(G.frz[i])) {
+    const v = G.frz[i], sn = G.snow[i], what = G.pass === "Mt. Baker Ski Area" ? "base" : "pass";
+    const d = (h) => { const r = Math.round((h - G.elev) / 100) * 100; return r === 0 ? `snow level at ${what}` : `snow ${Math.abs(r).toLocaleString("en-US")} ft ${r > 0 ? "above" : "below"} ${what}`; };
+    rows.push(["Freezing", `${ft100(v)} ft`], ["Snow \u2248", `${ft100(sn)} ft`], ["", d(sn)]);
+    if (G.ens && G.ens.p25 && fin(G.ens.p25[i])) rows.splice(rows.length - 1, 0, ["25\u201375%", `${ft100(G.ens.p25[i])}\u2013${ft100(G.ens.p75[i])} ft`]);
+  }
+  if (has("snow") && G.s6) {
+    let s6 = null;
+    if (G.s6x && G.s6x.length) { let j = 0; G.s6x.forEach((tx, k) => { if (Math.abs(tx - t) < Math.abs(G.s6x[j] - t)) j = k; }); s6 = G.s6[j]; }
+    else if (G.f) { const tgt = Math.max(6, Math.ceil(G.f[i] / 6) * 6); G.f.forEach((ff, j) => { if (ff === tgt && fin(G.s6[j])) s6 = G.s6[j]; }); }
+    const tot = last(G.srun);
+    if (fin(s6)) rows.push(["Snow / 6 h", `${s6.toFixed(s6 < 10 ? 1 : 0)}\u2033`]);
+    if (fin(tot)) rows.push(["Snow total", `${tot.toFixed(1)}\u2033`]);
+  } else if (has("snowtot") && G.srun) {
+    const tot = last(G.srun); if (fin(tot)) rows.push(["Snow total", `${tot.toFixed(1)}\u2033`]);
+  }
+  if (has("pcp") && (G.pinc || G.prun)) {
+    const inc = last(G.pinc), tot = last(G.prun), st = G.pstep || 3;
+    if (fin(inc)) rows.push([`Precip / ${st} h`, `${(+inc).toFixed(2)}\u2033`]);
+    if (fin(tot)) rows.push(["Precip total", `${(+tot).toFixed(2)}\u2033`]);
+  }
+  if (has("wind")) {
+    if (G.gust && fin(G.gust[i])) rows.push(["Gusts", `${Math.round(G.gust[i])} mph`]);
+    if (G.wind && fin(G.wind[i])) rows.push(["Wind", `${Math.round(G.wind[i])} mph`]);
+  }
+  const frz = has("frz") && G.frz && fin(G.frz[i]) ? Math.round(G.frz[i] / 100) * 100 : null;
+  const snow = has("frz") && G.snow && fin(G.snow[i]) ? Math.round(G.snow[i] / 100) * 100 : null;
+  return { t, i, rows, frz, snow };
 }
 const esc = (s) => String(s).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
 function frzTipEl(host, id) {
@@ -1038,8 +1090,8 @@ function frzTipEl(host, id) {
   if (!document.getElementById("frzTipCSS")) { const st = document.createElement("style"); st.id = "frzTipCSS"; st.textContent = ".frz-tip[hidden],#frz-x[hidden]{display:none!important}.frz-tip span{white-space:nowrap}.frz-tip b{color:#5fa8ff;font-weight:700}.frz-tip i{color:#8fd3ff;font-style:normal}"; document.head.appendChild(st); }
   host.appendChild(tip); return tip;
 }
-function frzTipHTML(info) { return info.rows.map(([k, v]) => `<span>${k ? `<b${k.startsWith("Snow") ? ' style="color:#8fd3ff"' : ""}>${esc(k)}</b> ` : ""}${esc(v)}</span>`).join(""); }
-function bindFrzReadout(img) {
+function frzTipHTML(info) { return info.rows.map(([k, v]) => `<span>${k ? `<b${k.startsWith("Snow") ? ' style="color:#8fd3ff"' : k === "Temp" ? ' style="color:#ffb0b2"' : k.startsWith("Precip") ? ' style="color:#6fd38a"' : k === "Gusts" || k === "Wind" ? ' style="color:#ffb347"' : ""}>${esc(k)}</b> ` : ""}${esc(v)}</span>`).join(""); }
+function bindChartReadout(img) {
   const host = img.parentNode; if (getComputedStyle(host).position === "static") host.style.position = "relative";
   const tip = frzTipEl(host, "frz-tip");
   let line = document.getElementById("frz-x"); if (!line) { line = document.createElement("div"); line.id = "frz-x"; line.hidden = true; line.style.cssText = "position:absolute;pointer-events:none;z-index:4;width:0;border-left:1px dashed #f4f2eecc"; host.appendChild(line); }
@@ -1047,37 +1099,51 @@ function bindFrzReadout(img) {
   hide();
   if (img._frzBound) return; img._frzBound = true;
   const at = (e) => {
-    const G = img.__frz; if (!G || img.hidden) { hide(); return false; }
-    // the stage img is object-fit: contain (letterboxed): map through the drawn picture, not the element box
+    const G = img.__hover; if (!G || !G.pans || !G.pans.length || img.hidden) { hide(); return false; }
     const e0 = img.getBoundingClientRect(), hr = host.getBoundingClientRect(), nw = img.naturalWidth || G.W, nh = img.naturalHeight || G.H, fit = Math.min(e0.width / nw, e0.height / nh);
     const b = { left: e0.left + (e0.width - nw * fit) / 2, top: e0.top + (e0.height - nh * fit) / 2, width: nw * fit, height: nh * fit }, sx = b.width / G.W, sy = b.height / G.H;
     const x = (e.clientX - b.left) / sx, y = (e.clientY - b.top) / sy;
-    if (x < G.box.l || x > G.box.r || y < G.box.t - 6 || y > G.box.b + 6) { hide(); return false; }
-    const tm = G.x0 + (x - G.box.l) / (G.box.r - G.box.l) * (G.x1 - G.x0); let i = 0;
-    G.x.forEach((t, j) => { if (Math.abs(t - tm) < Math.abs(G.x[i] - tm)) i = j; });
-    const info = frzReadoutRows(G, i); if (!info) { hide(); return false; }
-    const X = (t) => G.box.l + (t - G.x0) / (G.x1 - G.x0) * (G.box.r - G.box.l);
-    const plot = { x: b.left - hr.left + G.box.l * sx, y: b.top - hr.top + G.box.t * sy, w: (G.box.r - G.box.l) * sx, h: (G.box.b - G.box.t) * sy };
+    const y0 = G.pans[0].box.t, y1 = G.pans[G.pans.length - 1].box.b;
+    if (x < G.L || x > G.R || y < y0 - 8 || y > y1 + 8) { hide(); return false; }
+    const t0 = G.t[0], t1 = G.t[G.t.length - 1], tm = t0 + (x - G.L) / Math.max(1, G.R - G.L) * (t1 - t0); let i = 0;
+    G.t.forEach((t, j) => { if (Math.abs(t - tm) < Math.abs(G.t[i] - tm)) i = j; });
+    const info = chartRows(G, i); if (!info || info.rows.length < 2) { hide(); return false; }
+    const X = (t) => G.L + (t - t0) / Math.max(1, t1 - t0) * (G.R - G.L);
+    const plot = { x: b.left - hr.left + G.L * sx, y: b.top - hr.top + y0 * sy, w: (G.R - G.L) * sx, h: (y1 - y0) * sy };
     const lx0 = b.left - hr.left + X(info.t) * sx;
     line.style.left = lx0 + "px"; line.style.top = plot.y + "px"; line.style.height = plot.h + "px"; line.hidden = false;
-    tip.innerHTML = frzTipHTML(info); tip.hidden = false; tip.style.fontSize = hr.width < 600 ? "11.5px" : "12.5px"; tip.style.maxWidth = Math.max(80, plot.w) + "px"; tip.style.left = "0px"; tip.style.top = "0px";
+    tip.innerHTML = frzTipHTML(info); tip.hidden = false; tip.style.fontSize = hr.width < 600 ? "11.5px" : "12.5px"; tip.style.maxWidth = Math.min(hr.width < 600 ? 280 : 420, Math.max(140, plot.w * 0.62)) + "px"; tip.style.left = "0px"; tip.style.top = "0px";
     const tw = tip.offsetWidth, th = tip.offsetHeight, gap = 3;
-    let lx = Math.min(Math.max(plot.x, lx0 - tw / 2), plot.x + plot.w - tw), ly = plot.y - th - gap;   // above the panel, centred on the finger
-    if (ly < 2) ly = plot.y + plot.h + gap;
+    let lx = Math.min(Math.max(plot.x, lx0 - tw / 2), plot.x + plot.w - tw), ly = plot.y - th - gap;
+    if (ly < 38) { ly = plot.y + plot.h + gap; if (ly + th > hr.height - 4) ly = Math.max(2, plot.y + 8); }
     if (lx + tw > hr.width - 4) lx = Math.max(4, hr.width - tw - 4); if (lx < 4) lx = 4;
+    ly = Math.max(2, Math.min(ly, hr.height - th - 4));
     tip.style.left = lx + "px"; tip.style.top = ly + "px";
     window.__frzReadout = { t: info.t, i, frz: info.frz, snow: info.snow, rows: info.rows, x: lx0, plot, tip: { x: lx, y: ly, w: tip.offsetWidth, h: tip.offsetHeight } };
     return true;
   };
-  window.__frzAt = (cx, cy) => at({ clientX: cx, clientY: cy });   // guard / test hook
-  img.addEventListener("pointermove", (e) => { if (e.pointerType === "touch") { if (hold && hold.fired && e.pointerId === hold.id) at(e); return; } at(e); });
+  window.__frzAt = (cx, cy) => at({ clientX: cx, clientY: cy });
+  window.__chartAt = (cx, cy) => at({ clientX: cx, clientY: cy });
+  img.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch") {
+      if (!hold || e.pointerId !== hold.id) return;
+      const dx = e.clientX - hold.x, dy = e.clientY - hold.y;
+      if (!hold.fired) {
+        if (Math.hypot(dx, dy) < 12) return;
+        if (Math.abs(dx) <= Math.abs(dy)) { clearTimeout(hold.tid); hold = null; return; }
+        hold.fired = true; try { img.setPointerCapture(e.pointerId); } catch (err) { /* already captured */ }
+      }
+      at(e); return;
+    }
+    at(e);
+  });
   img.addEventListener("pointerleave", (e) => { if (e.pointerType !== "touch") hide(); });
   let hold = null;
   img.addEventListener("pointerdown", (e) => {
     if (e.pointerType !== "touch") return;
-    hold = { id: e.pointerId, x: e.clientX, y: e.clientY, fired: false, tid: setTimeout(() => { if (hold) hold.fired = at({ clientX: hold.x, clientY: hold.y }); }, 400) };
+    hold = { id: e.pointerId, x: e.clientX, y: e.clientY, fired: false, tid: setTimeout(() => { if (hold) hold.fired = at({ clientX: hold.x, clientY: hold.y }); }, 280) };
   });
-  img.addEventListener("touchmove", (e) => { if (hold && hold.fired) e.preventDefault(); else if (hold && e.touches[0] && Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 12) { clearTimeout(hold.tid); hold = null; } }, { passive: false });
+  img.addEventListener("touchmove", (e) => { if (hold && hold.fired) e.preventDefault(); }, { passive: false });
   img.addEventListener("contextmenu", (e) => { if (hold && hold.fired) e.preventDefault(); });
   const end = (e) => { if (!hold || e.pointerId !== hold.id) return; clearTimeout(hold.tid);
     if (e.type === "pointerup" && !hold.fired && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) < 12) at(e); hold = null; };
