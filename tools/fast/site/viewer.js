@@ -3339,7 +3339,7 @@ function mgFrzReadout(cv, box) {
     const t0 = G.t[0], t1 = G.t[G.t.length - 1], tm = t0 + (x - G.L) / (G.R - G.L) * (t1 - t0); let i = 0;
     G.t.forEach((t, j) => { if (Math.abs(t - tm) < Math.abs(G.t[i] - tm)) i = j; });
     const v = G.frz[i], sn = G.snow[i]; if (v == null) { hide(); return false; }
-    const dd = Math.round((sn - G.elev) / 100) * 100, rel = dd === 0 ? "snow level at pass" : `snow ${Math.abs(dd).toLocaleString("en-US")} ft ${dd > 0 ? "above" : "below"} pass`;
+    const what = G.pass === "Mt. Baker Ski Area" ? "base" : "pass", dd = Math.round((sn - G.elev) / 100) * 100, rel = dd === 0 ? `snow level at ${what}` : `snow ${Math.abs(dd).toLocaleString("en-US")} ft ${dd > 0 ? "above" : "below"} ${what}`;
     const rows = [["", fmtPT(G.t[i], { weekday: "short", hour: "numeric" })], ["Freezing", `${ft(v)} ft`], ["Snow \u2248", `${ft(sn)} ft`], ["", rel]];
     const ox = b.left - br.left + box.scrollLeft, oy = b.top - br.top + box.scrollTop, X = t => G.L + (t - t0) / Math.max(1, t1 - t0) * (G.R - G.L);
     const plot = { x: ox + G.L * sx, y: oy + G.y0 * sy, w: (G.R - G.L) * sx, h: (G.y1 - G.y0) * sy }, lx0 = ox + X(G.t[i]) * sx;

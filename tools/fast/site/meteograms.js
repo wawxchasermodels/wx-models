@@ -254,7 +254,7 @@ function axes(F, box, o) {
   let x0 = xa - 0.05 * (xb - xa), x1 = xb + 0.05 * (xb - xa), y0 = ya - 0.05 * (yb - ya), y1 = yb + 0.05 * (yb - ya);
   if (xsa != null && xsa <= xa && x0 < xsa) x0 = xsa; if (xsb != null && xsb >= xb && x1 > xsb) x1 = xsb;   // fill_between: sticky x edges
   if (ysa === 0 && ya >= 0) y0 = 0;                                                                        // bars: sticky at 0
-  if (o.xlim) [x0, x1] = o.xlim; if (o.ylim) [y0, y1] = o.ylim(y0, y1);
+  if (o.xlim) [x0, x1] = o.xlim; if (o.ylim) [y0, y1] = o.ylim(y0, y1, o);
   const px = (v) => box.l + (v - x0) / (x1 - x0) * W, py = (v) => box.b - (v - y0) / (y1 - y0) * H;
   // ticks
   const tickPt = o.tickPt || 11, tpx = tickPt * k, tl = (o.tickLen == null ? 3.5 : o.tickLen) * k, pad = 3.5 * k, tcol = o.tickColor || K.INK;
@@ -287,7 +287,8 @@ function axes(F, box, o) {
   c.textAlign = o.xAlign || "center"; c.textBaseline = "top";
   for (const t of xt) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, box.b + tl + pad); }
   if (o.ylab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = K.INK; c.translate(box.l - tl - pad - yw - 4 * k, (box.t + box.b) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(o.ylab, 0, 0); c.restore(); }
-  const leg = o.legend ? legend(F, box, o.items.filter((it) => it.label), o.legend, o.legPt || 9.5, o.legNcol || 1, o.legFace || K.PANEL) : null;
+  const lloc = o.narrow && o.legendN ? o.legendN : o.legend;
+  const leg = lloc ? legend(F, box, o.items.filter((it) => it.label), lloc, o.legPt || 9.5, o.legNcol || 1, o.legFace || K.PANEL) : null;
   c.textAlign = "left";
   const g = { px, py, x0, x1, y0, y1, box, leg };
   if (o.after) o.after(F, g);
@@ -358,7 +359,7 @@ function figPanels(spec) {
   const xlim = [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)];   // sharex
   const rr = spec.panels.some((P) => P.yright), rEdge = nr ? (rr ? 0.865 : 0.96) : rr ? 0.93 : 0.98;   // 12-04 freezing-level panel: ft labels on both sides
   const lEdge = nr ? 0.135 : 0.07, sz = nr ? { tickPt: 7.5, ylabPt: 7.5, legPt: 7 } : { tickPt: 10, ylabPt: 10, legPt: 9.5 };
-  spec.panels.forEach((P, i) => axes(F, { l: lEdge * W, r: rEdge * W, t: top + i * (ah + gap), b: top + i * (ah + gap) + ah }, Object.assign({}, sz, { xmode: spec.hourly ? "hours" : "days", xlim }, P)));
+  spec.panels.forEach((P, i) => axes(F, { l: lEdge * W, r: rEdge * W, t: top + i * (ah + gap), b: top + i * (ah + gap) + ah }, Object.assign({}, sz, { xmode: spec.hourly ? "hours" : "days", xlim }, P, { narrow: nr })));
   F.cv.__frz = F.frz || null;
   return F.cv;
 }
@@ -594,7 +595,15 @@ function frzPanel(x, frz, pname, ens) {
     { t: "hline", y: elev, color: K.INK, lw: 2.8, dash: [7, 4], label: passLab });
   const rng = frzRange([frz, snow, ens && ens.p10, ens && ens.p90], elev);
   const steps = (y0, y1, d) => { const out = []; for (let v = Math.ceil(y0 / d - 1e-9) * d; v <= y1 + 1e-9; v += d) out.push(v); return out; };
-  return { ylab: "ft", legend: "upper left", frz: true, yright: true, ylim: () => rng, items,
+  // key in the top corner the lines use least; if both corners are used, the axis grows so the key sits above the lines
+  const xs = (t) => (t - x[0]) / Math.max(1, x[x.length - 1] - x[0]);
+  const busy = (a, b, top) => x.reduce((n, t, i) => n + (fin(frz[i]) && frz[i] > top && xs(t) >= a && xs(t) <= b ? 1 : 0), 0);
+  const fit = (narrow) => { const lw = narrow ? 0.62 : 0.3, lf = narrow ? 0.4 : 0.26, top = rng[1] - lf * (rng[1] - rng[0]);
+    const L = busy(0, lw, top), R = busy(1 - lw, 1, top), loc = L > R ? "upper right" : "upper left";
+    if (!Math.min(L, R)) return { loc, rng };
+    const mx = Math.max(...frz.filter(fin)); return { loc, rng: [rng[0], Math.max(rng[1], rng[0] + (mx + 0.05 * (rng[1] - rng[0]) - rng[0]) / (1 - lf))] }; };
+  const fD = fit(false), fN = fit(true);
+  return { ylab: "ft", legend: fD.loc, legendN: fN.loc, frz: true, yright: true, ylim: (a, b, o) => (o && o.narrow ? fN : fD).rng, items,
     yticks: (y0, y1) => steps(y0, y1, 1000), yminor: (y0, y1) => steps(y0, y1, 250), yfmt: ftInt,
     after: (F, g) => {
       const { px, py, x0, x1, y0, y1, box } = g, Wb = box.r - box.l, Hb = box.b - box.t, narrow = F.W < 700;
@@ -932,7 +941,8 @@ async function render_(tok, sec) {
 // hold 400 ms then drag. Snaps to the nearest model step; the strip sits outside the freezing panel, never over its lines.
 function frzReadoutRows(G, i) {
   const t = G.x[i], v = G.frz[i], sn = G.snow[i]; if (!fin(v)) return null;
-  const d = (h) => { const r = Math.round((h - G.elev) / 100) * 100; return r === 0 ? "at pass" : `${Math.abs(r).toLocaleString("en-US")} ft ${r > 0 ? "above" : "below"} pass`; };
+  const what = G.pass === "Mt. Baker Ski Area" ? "base" : "pass";
+  const d = (h) => { const r = Math.round((h - G.elev) / 100) * 100; return r === 0 ? `at ${what}` : `${Math.abs(r).toLocaleString("en-US")} ft ${r > 0 ? "above" : "below"} ${what}`; };
   const rows = [["", `${fmt({ weekday: "short" }).format(t)} ${hourLab(t)}`], ["Freezing", `${ft100(v)} ft`], ["Snow \u2248", `${ft100(sn)} ft`], ["", `snow ${d(sn)}`]];
   if (G.ens && G.ens.p25 && fin(G.ens.p25[i])) rows.splice(2, 0, ["25\u201375%", `${ft100(G.ens.p25[i])}\u2013${ft100(G.ens.p75[i])} ft`]);
   return { t, frz: Math.round(v / 100) * 100, snow: Math.round(sn / 100) * 100, rows };
