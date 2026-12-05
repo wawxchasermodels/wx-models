@@ -12,7 +12,7 @@
 - Branch: `lscr-20261205`
 - Base: live_main `4ee708cad9afac130ebda9488e2cd64bf3125f03` (production token 20261205pcp1)
 - Token: `20261205lscr1` (index.html, studio.html → viewer.js)
-- Commit: (filled at commit time)
+- Commit: `4b028aa56320898333126696e5556dd8a1be4025` (`4b028aa`)
 - Isolated clone. Focused CSS + one pinch-handler guard so it rebases cleanly onto tick-labels / previous-run work.
 
 ## Cause
