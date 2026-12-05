@@ -877,7 +877,9 @@ function emptyState(el, title, body, sug = []) {
   el.hidden = false;
 }
 let URLS = [];
-const NARROW = () => { const st = $("mstage"); return !!st && st.clientWidth > 0 && st.clientWidth < 600; };
+// Studio loads this page in a hidden iframe and copies the bitmap into its own frames: always the full (desktop) layout there, and no readout (Studio's pointer pans / zooms).
+const FRAMED = (() => { try { return window.top !== window; } catch (e) { return true; } })();
+const NARROW = () => { const st = $("mstage"); return !FRAMED && !!st && st.clientWidth > 0 && st.clientWidth < 600; };
 let NARROW_AT = null; addEventListener("resize", () => { const nw = NARROW(); if (NARROW_AT !== null && nw !== NARROW_AT && window.__meteoSpec && window.__meteoSpec.fig === "panels") { NARROW_AT = nw; render(); } else NARROW_AT = nw; });
 async function render() {
   const tok = ++S.tok, sec = secObj(); window.MG_DONE = false;
@@ -931,7 +933,7 @@ async function render_(tok, sec) {
   URLS.forEach((u) => URL.revokeObjectURL(u)); const u = URL.createObjectURL(blob); URLS = [u];
   empty.hidden = true; img.alt = `${sec.label} ${prod.label}, ${T.label}`;
   await new Promise((r) => { img.onload = r; img.onerror = r; img.src = u; }); img.hidden = false;
-  img.__frz = cv.__frz || null; bindFrzReadout(img);
+  img.__frz = cv.__frz || null; if (!FRAMED) bindFrzReadout(img);
   $("mcap-right").textContent = capRun(sec, spec.run);
   if (runSel && spec.run) runSel.value = spec.run;
   const name = `${T.label.replace(/[^A-Za-z0-9.+-]+/g, "-").replace(/^-|-$/g, "")}_${sec.tag.replace(/[^A-Za-z0-9.+-]+/g, "-")}_${S.prod}_${spec.run}Z.png`;
