@@ -3174,14 +3174,16 @@ function mgChart(cv, T, box) {
   // Benjamin 10-31 8:58 AM "A snowfall graph on the pass meteograms would be cool": passes with snow data get their own Snow panel
   // (bars = snow per 6 h, inches; line = running total, right axis); the precip panel then shows precip only. Towns unchanged.
   const snowPan = !!(T.P && T.P.k === "pass" && (T.snow || T.snow6));
+  // 12-04 (Benjamin t3615u): freezing-level panel on pass meteograms, HRRR + RRFS (same look as the Meteograms page Surface Summary)
+  const frzOn = !!(T.P && T.P.k === "pass" && T.frz && T.frz.some(v => v != null) && MG_FRZ_MODELS.has(MG.run.split("/")[0]) && PASS_ELEV[MG.town]);
   let axisPcp = null, axisSnow = null, stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
-  const npan = [T.t2m, T.wind || T.gust, T.pcp || T.snow || T.snow6 || T.pcp6, snowPan, T.tcc].filter(Boolean).length;   // each panel has its own time axis (Benjamin 10-30)
-  const H = Math.max(sm0 ? 520 : 560, 52 + 40 * npan + (sm0 ? 52 : 60) * 8, box.clientHeight - 4);
+  const npan = [T.t2m, frzOn, T.wind || T.gust, T.pcp || T.snow || T.snow6 || T.pcp6, snowPan, T.tcc].filter(Boolean).length;   // each panel has its own time axis (Benjamin 10-30)
+  const H = Math.max(sm0 ? 520 : 560, 52 + 40 * npan + (sm0 ? 52 : 60) * (8 + (frzOn ? 3 : 0)), box.clientHeight - 4);
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
   const c = cv.getContext("2d"); c.scale(dpr, dpr); c.fillStyle = "#15171c"; c.fillRect(0, 0, W, H);
   const [m] = MG.run.split("/"), site = S.man.models[m].site, small = W < 600;
   const L = small ? 38 : 52, Rm = small ? 34 : 50, top = small ? 46 : 52, bot = 34, n = T.f.length;   // bot / gap = room for the time axis under each panel
-  const panels = [["temp", 3], ["wind", 2], ["pcp", 2], ["snow", 2], ["cloud", 1]].filter(([k]) => k === "temp" ? T.t2m : k === "wind" ? (T.wind || T.gust) :
+  const panels = [["temp", 3], ["frz", 3], ["wind", 2], ["pcp", 2], ["snow", 2], ["cloud", 1]].filter(([k]) => k === "temp" ? T.t2m : k === "frz" ? frzOn : k === "wind" ? (T.wind || T.gust) :
     k === "pcp" ? (T.pcp || T.snow || T.snow6 || T.pcp6) : k === "snow" ? snowPan : T.tcc);
   const wsum = panels.reduce((a, p) => a + p[1], 0), gap = 40, ph = (H - top - bot - gap * (panels.length - 1)) / wsum;
   const t0 = Date.parse(T.t[0]), t1 = Date.parse(T.t[n - 1]), X = iso => L + (Date.parse(iso) - t0) / Math.max(1, t1 - t0) * (W - L - Rm);
@@ -3242,6 +3244,32 @@ function mgChart(cv, T, box) {
         if (ks.length < 3) continue; const kH = ks.reduce((a, b) => T.t2m[b] > T.t2m[a] ? b : a), kL = ks.reduce((a, b) => T.t2m[b] < T.t2m[a] ? b : a);
         c.font = `800 ${small ? 10 : 12}px Montserrat`; c.textAlign = "center"; c.fillStyle = "#ffb0b2"; c.textBaseline = "bottom"; c.fillText(Math.round(T.t2m[kH]), X(T.t[kH]), sc(T.t2m[kH]) - 3);
         c.fillStyle = "#9fd0ff"; c.textBaseline = "top"; c.fillText(Math.round(T.t2m[kL]), X(T.t[kL]), sc(T.t2m[kL]) + 3); c.textAlign = "left"; }
+    } else if (kind === "frz") {   // blue = 0°C height, light blue = snow level (approx., -1,000 ft), bold dashed white = pass summit
+      const elev = PASS_ELEV[MG.town], frz = T.frz, snw = frz.map(v => v == null ? null : Math.max(0, v - MG_FRZ_SNOW));
+      let lo = elev - 3000, hi = elev + 3000; for (const v of [...frz, ...snw]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      lo = Math.max(0, lo); hi += Math.max(200, 0.06 * (hi - lo)); const sc = scale(lo, hi), fs = small ? 9 : 11;
+      c.strokeStyle = "#2c3039"; c.lineWidth = 1; c.font = `500 ${fs}px Montserrat`; c.fillStyle = "#a7abb3"; c.textBaseline = "middle";
+      for (let v = Math.ceil(lo / 250) * 250; v <= hi + 1e-9; v += 250) { const yy = sc(v); c.globalAlpha = v % 1000 ? 0.5 : 1; c.beginPath(); c.moveTo(L, yy); c.lineTo(W - Rm, yy); c.stroke(); c.globalAlpha = 1;
+        if (v % 1000 === 0) { const s = v.toLocaleString("en-US"); c.textAlign = "right"; c.fillText(s, L - 4, yy); c.textAlign = "left"; c.fillText(s, W - Rm + 4, yy); } }
+      line(snw, sc, "#8fd3ff", 1.7); line(frz, sc, "#5fa8ff", 2.5);
+      const yp = sc(elev); c.strokeStyle = "#f4f2ee"; c.lineWidth = 2.8; c.setLineDash(small ? [8, 5] : [11, 6]); c.beginPath(); c.moveTo(L, yp); c.lineTo(W - Rm, yp); c.stroke(); c.setLineDash([]);
+      const taken = [], halo = (s, x, yy, color, px, align, base) => { c.font = `700 ${px}px Montserrat`; c.textAlign = align; c.textBaseline = base; c.lineJoin = "round"; c.lineWidth = 3; c.strokeStyle = "#1d2027"; c.strokeText(s, x, yy); c.fillStyle = color; c.fillText(s, x, yy);
+        const w = c.measureText(s).width, r = { x: align === "left" ? x : align === "right" ? x - w : x - w / 2, y: base === "bottom" ? yy - px : yy, w, h: px }; c.textAlign = "left"; return r; };
+      const hit = r => taken.some(q => r.x < q.x + q.w + 4 && q.x < r.x + r.w + 4 && r.y < q.y + q.h + 2 && q.y < r.y + r.h + 2);
+      const dx = label("Freezing level ft", "#5fa8ff"), dx2 = label("Snow level (approx.)", "#8fd3ff", dx);
+      taken.push({ x: L + 3, y: y0 + 2, w: dx + dx2, h: small ? 14 : 16 });
+      // pass line labelled at both ends; phones: name left, height right so the two never meet
+      const pAbove = (elev - lo) / (hi - lo) < 0.9, pyy = yp + (pAbove ? -4 : 4), pb = pAbove ? "bottom" : "top", ppx = small ? 10 : 12, pl = `${MG.town} ${elev.toLocaleString("en-US")} ft`;
+      taken.push(halo(small ? MG.town : pl, L + 0.02 * (W - L - Rm), pyy, "#f4f2ee", ppx, "left", pb));
+      taken.push(halo(small ? `${elev.toLocaleString("en-US")} ft` : pl, W - Rm - 0.02 * (W - L - Rm), pyy, "#f4f2ee", ppx, "right", pb));
+      // values every 12 h (00/12Z valid), nearest 100 ft, just above the line (below it near the top); panel edges kept for the pass labels
+      const edge = small ? 0.2 : 0.11; let nlab = 0;
+      frz.forEach((v, k) => { const d = new Date(T.t[k]); if (v == null || d.getUTCMinutes() || d.getUTCHours() % MG_FRZ_EVERY) return;
+        const xx = X(T.t[k]), xr = (xx - L) / (W - L - Rm); if (xr < edge || xr > 1 - edge) return;
+        const above = (v - lo) / (hi - lo) < 0.88, ty = sc(v) + (above ? -1 : 1) * 0.045 * h, s = (Math.round(v / 100) * 100).toLocaleString("en-US"), px = small ? 10 : 11;
+        c.font = `700 ${px}px Montserrat`; const w = c.measureText(s).width, r = { x: xx - w / 2, y: above ? ty - px : ty, w, h: px }; if (hit(r)) return;
+        taken.push(halo(s, xx, ty, "#5fa8ff", px, "center", above ? "bottom" : "top")); nlab++; });
+      cv.__frz = { L, R: W - Rm, y0, y1, W, H, t: T.t.map(Date.parse), frz, snow: snw, elev, pass: MG.town, lo, hi, nlab };
     } else if (kind === "wind") {
       const a = [...(T.wind || []), ...(T.gust || [])].filter(v => v != null), hi = Math.max(10, Math.ceil(Math.max(...a) / 10) * 10), sc = scale(0, hi); axis(0, hi, sc, "");
       if (T.gust) line(T.gust, sc, "#ffb347", 2); if (T.wind) line(T.wind, sc, "#7fd1ff", 2);
@@ -3288,7 +3316,53 @@ function mgChart(cv, T, box) {
   }
   c.textAlign = "left";
   window.__mgAxisInfo = window.__mgAxisInfo || {};
-  window.__mgAxisInfo[cv.id || "chart"] = { panels: panels.map((p) => p[0]), want: ["temp", "wind", "pcp", "snow", "cloud"], pcp: axisPcp, snow: axisSnow, step: stepHours };
+  window.__mgAxisInfo[cv.id || "chart"] = { panels: panels.map((p) => p[0]), want: ["temp", "wind", "pcp", "snow", "cloud"], pcp: axisPcp, snow: axisSnow, step: stepHours,
+    frz: cv.__frz ? { pass: cv.__frz.pass, elev: cv.__frz.elev, nlab: cv.__frz.nlab, lo: cv.__frz.lo, hi: cv.__frz.hi } : null };
+  if (cv.__frz && cv.id !== "studio_h") mgFrzReadout(cv, box);
+}
+// 12-04: freezing-level readout on the map Meteogram (Studio tide pattern, t3052u / t3060u): mouse = hover; touch = tap, or press and
+// hold 400 ms then drag. Snaps to the nearest model step; the strip sits just outside the freezing panel, never over its lines.
+const MG_FRZ_MODELS = new Set(["hrrr", "rrfs"]), MG_FRZ_SNOW = 1000, MG_FRZ_EVERY = 12;
+function mgFrzReadout(cv, box) {
+  if (getComputedStyle(box).position === "static") box.style.position = "relative";
+  if (!document.getElementById("frzTipCSS")) { const st = document.createElement("style"); st.id = "frzTipCSS"; st.textContent = ".frz-tip[hidden],.frz-x[hidden]{display:none!important}.frz-tip span{white-space:nowrap}.frz-tip b{color:#5fa8ff;font-weight:700}"; document.head.appendChild(st); }
+  const tip = document.createElement("div"); tip.className = "frz-tip";
+  tip.style.cssText = "position:absolute;pointer-events:none;z-index:5;background:#1d2027f2;color:#fff;border:1px solid #7d828c;border-radius:6px;padding:3px 8px;font:600 12.5px Montserrat,system-ui,sans-serif;line-height:1.35;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;box-sizing:border-box;max-width:calc(100% - 16px)";
+  const xl = document.createElement("div"); xl.className = "frz-x"; xl.style.cssText = "position:absolute;pointer-events:none;z-index:4;width:0;border-left:1px dashed #f4f2eecc";
+  tip.hidden = true; xl.hidden = true; box.appendChild(tip); box.appendChild(xl);
+  const hide = () => { tip.hidden = true; xl.hidden = true; window.__mgFrzReadout = null; };
+  const ft = v => (Math.round(v / 100) * 100).toLocaleString("en-US"), esc = s => String(s).replace(/[&<>]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
+  const at = e => {
+    const G = cv.__frz; if (!G || !cv.isConnected) { hide(); return false; }
+    const b = cv.getBoundingClientRect(), br = box.getBoundingClientRect(), sx = b.width / G.W, sy = b.height / G.H, x = (e.clientX - b.left) / sx, y = (e.clientY - b.top) / sy;
+    if (x < G.L || x > G.R || y < G.y0 - 6 || y > G.y1 + 6) { hide(); return false; }
+    const t0 = G.t[0], t1 = G.t[G.t.length - 1], tm = t0 + (x - G.L) / (G.R - G.L) * (t1 - t0); let i = 0;
+    G.t.forEach((t, j) => { if (Math.abs(t - tm) < Math.abs(G.t[i] - tm)) i = j; });
+    const v = G.frz[i], sn = G.snow[i]; if (v == null) { hide(); return false; }
+    const dd = Math.round((sn - G.elev) / 100) * 100, rel = dd === 0 ? "snow level at pass" : `snow ${Math.abs(dd).toLocaleString("en-US")} ft ${dd > 0 ? "above" : "below"} pass`;
+    const rows = [["", fmtPT(G.t[i], { weekday: "short", hour: "numeric" })], ["Freezing", `${ft(v)} ft`], ["Snow \u2248", `${ft(sn)} ft`], ["", rel]];
+    const ox = b.left - br.left + box.scrollLeft, oy = b.top - br.top + box.scrollTop, X = t => G.L + (t - t0) / Math.max(1, t1 - t0) * (G.R - G.L);
+    const plot = { x: ox + G.L * sx, y: oy + G.y0 * sy, w: (G.R - G.L) * sx, h: (G.y1 - G.y0) * sy }, lx0 = ox + X(G.t[i]) * sx;
+    xl.style.left = lx0 + "px"; xl.style.top = plot.y + "px"; xl.style.height = plot.h + "px"; xl.hidden = false;
+    tip.innerHTML = rows.map(([k, s]) => `<span>${k ? `<b${k.startsWith("Snow") ? ' style="color:#8fd3ff"' : ""}>${esc(k)}</b> ` : ""}${esc(s)}</span>`).join("");
+    tip.hidden = false; tip.style.fontSize = G.W < 600 ? "11.5px" : "12.5px"; tip.style.maxWidth = Math.max(80, plot.w) + "px"; tip.style.left = "0px"; tip.style.top = "0px";
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let lx = Math.min(Math.max(plot.x, lx0 - tw / 2), plot.x + plot.w - tw), ly = plot.y - th - 3; if (ly < box.scrollTop + 2) ly = plot.y + plot.h + 3;
+    lx = Math.max(4, Math.min(lx, box.clientWidth + box.scrollLeft - tw - 4)); tip.style.left = lx + "px"; tip.style.top = ly + "px";
+    window.__mgFrzReadout = { t: G.t[i], i, frz: Math.round(v / 100) * 100, snow: Math.round(sn / 100) * 100, rows, x: lx0, plot, tip: { x: lx, y: ly, w: tip.offsetWidth, h: tip.offsetHeight } };
+    return true;
+  };
+  window.__mgFrzAt = (cx, cy) => at({ clientX: cx, clientY: cy });   // guard / test hook
+  let hold = null;
+  cv.addEventListener("pointermove", e => { if (e.pointerType === "touch") { if (hold && hold.fired && e.pointerId === hold.id) at(e); return; } at(e); });
+  cv.addEventListener("pointerleave", e => { if (e.pointerType !== "touch") hide(); });
+  cv.addEventListener("pointerdown", e => { if (e.pointerType !== "touch") return;
+    hold = { id: e.pointerId, x: e.clientX, y: e.clientY, fired: false, tid: setTimeout(() => { if (hold) hold.fired = at({ clientX: hold.x, clientY: hold.y }); }, 400) }; });
+  cv.addEventListener("touchmove", e => { if (hold && hold.fired) e.preventDefault(); else if (hold && e.touches[0] && Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 12) { clearTimeout(hold.tid); hold = null; } }, { passive: false });
+  cv.addEventListener("contextmenu", e => { if (hold && hold.fired) e.preventDefault(); });
+  const end = e => { if (!hold || e.pointerId !== hold.id) return; clearTimeout(hold.tid);
+    if (e.type === "pointerup" && !hold.fired && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) < 12) at(e); hold = null; };
+  cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", e => { if (hold && e.pointerId === hold.id) { clearTimeout(hold.tid); hold = null; } });
 }
 function niceStep(x) { const p = Math.pow(10, Math.floor(Math.log10(x || 1))), r = x / p; return (r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10) * p; }
 // Same pass meteogram mgChart draws. Guard: studioPassChart(run, name, w, h) then __mgAxisInfo.studio_h.

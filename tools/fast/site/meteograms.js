@@ -259,7 +259,7 @@ function axes(F, box, o) {
   // ticks
   const tickPt = o.tickPt || 11, tpx = tickPt * k, tl = (o.tickLen == null ? 3.5 : o.tickLen) * k, pad = 3.5 * k, tcol = o.tickColor || K.INK;
   const nb = Math.max(1, Math.min(9, Math.floor(H / k / (tickPt * 2))));
-  const yt = niceTicks(y0, y1, nb).filter((v) => v >= y0 - 1e-9 && v <= y1 + 1e-9), yf = tickFmt(niceTicks(y0, y1, nb));
+  const yt = (o.yticks ? o.yticks(y0, y1) : niceTicks(y0, y1, nb)).filter((v) => v >= y0 - 1e-9 && v <= y1 + 1e-9), yf = o.yfmt || tickFmt(niceTicks(y0, y1, nb));
   let xt = [];
   if (o.xmode === "cats") xt = o.ticks.filter((t) => t.x >= x0 && t.x <= x1);
   else { for (let t = Math.ceil(x0 / 36e5) * 36e5; t <= x1; t += 36e5) { const h = ptHour(t);
@@ -269,6 +269,7 @@ function axes(F, box, o) {
   c.save(); c.beginPath(); c.rect(box.l, box.t, W, H); c.clip();
   const draw = (it) => drawItem(F, it, px, py);
   for (const it of o.items) if (it.t === "fill" || it.t === "bars") draw(it);
+  if (o.yminor) { c.save(); c.strokeStyle = K.GRID; c.globalAlpha = 0.7; c.lineWidth = 0.5 * k; for (const v of o.yminor(y0, y1)) { const yy = py(v); c.beginPath(); c.moveTo(box.l, yy); c.lineTo(box.r, yy); c.stroke(); } c.restore(); }
   c.strokeStyle = K.GRID; c.lineWidth = (o.gridLw || 0.8) * k;
   if (o.ygrid !== false) for (const v of yt) { const yy = py(v); c.beginPath(); c.moveTo(box.l, yy); c.lineTo(box.r, yy); c.stroke(); }
   if (o.xgrid !== false) for (const t of xt) { const xx = px(t.x); c.beginPath(); c.moveTo(xx, box.t); c.lineTo(xx, box.b); c.stroke(); }
@@ -280,12 +281,17 @@ function axes(F, box, o) {
   c.strokeStyle = tcol; c.lineWidth = 0.8 * k; c.fillStyle = tcol; c.font = o.tickFont || FONT(500, tpx);
   c.textAlign = "right"; c.textBaseline = "middle"; let yw = 0;
   for (const v of yt) { const yy = py(v); if (tl) { c.beginPath(); c.moveTo(box.l, yy); c.lineTo(box.l - tl, yy); c.stroke(); } const s = yf(v); yw = Math.max(yw, c.measureText(s).width); c.fillText(s, box.l - tl - pad, yy); }
+  if (o.yright) { c.textAlign = "left"; let rw = 0; for (const v of yt) { const yy = py(v); if (tl) { c.beginPath(); c.moveTo(box.r, yy); c.lineTo(box.r + tl, yy); c.stroke(); } const s = yf(v); rw = Math.max(rw, c.measureText(s).width); c.fillText(s, box.r + tl + pad, yy); }
+    if (o.ylab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = K.INK; c.translate(box.r + tl + pad + rw + 4 * k, (box.t + box.b) / 2); c.rotate(Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(o.ylab, 0, 0); c.restore(); }
+    c.strokeStyle = tcol; c.fillStyle = tcol; c.font = o.tickFont || FONT(500, tpx); }
   c.textAlign = o.xAlign || "center"; c.textBaseline = "top";
   for (const t of xt) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, box.b + tl + pad); }
   if (o.ylab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = K.INK; c.translate(box.l - tl - pad - yw - 4 * k, (box.t + box.b) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(o.ylab, 0, 0); c.restore(); }
-  if (o.legend) legend(F, box, o.items.filter((it) => it.label), o.legend, o.legPt || 9.5, o.legNcol || 1, o.legFace || K.PANEL);
+  const leg = o.legend ? legend(F, box, o.items.filter((it) => it.label), o.legend, o.legPt || 9.5, o.legNcol || 1, o.legFace || K.PANEL) : null;
   c.textAlign = "left";
-  return { px, py, x0, x1, y0, y1 };
+  const g = { px, py, x0, x1, y0, y1, box, leg };
+  if (o.after) o.after(F, g);
+  return g;
 }
 function drawItem(F, it, px, py) {
   const c = F.c, k = F.k;
@@ -302,7 +308,7 @@ function drawItem(F, it, px, py) {
   else if (it.t === "text") { c.font = FONT(500, (it.pt || 10) * k); c.fillStyle = it.color; c.textAlign = "center"; c.textBaseline = "alphabetic"; it.x.forEach((x, i) => { if (fin(it.y[i])) c.fillText(it.s[i], px(x), py(it.y[i])); }); c.textAlign = "left"; }
 }
 function legend(F, box, items, loc, pt, ncol, face) {
-  if (!items.length) return; const c = F.c, k = F.k, fs = pt * k;
+  if (!items.length) return null; const c = F.c, k = F.k, fs = pt * k;
   c.font = FONT(500, fs); const bp = 0.4 * fs, hl = 2 * fs, hp = 0.8 * fs, ls = 0.5 * fs, cs = 2 * fs, rh = fs * 1.17, ap = 0.5 * fs;
   const nrow = Math.ceil(items.length / ncol), cols = [];
   for (let j = 0; j < ncol; j++) cols.push(items.slice(j * nrow, (j + 1) * nrow));
@@ -316,6 +322,7 @@ function legend(F, box, items, loc, pt, ncol, face) {
       else { c.strokeStyle = it.color; c.globalAlpha = it.alpha == null ? 1 : it.alpha; c.lineWidth = (it.lw || 1.5) * k; c.setLineDash(dashPx(F, it)); c.lineCap = it.dash ? "butt" : "square"; c.beginPath(); c.moveTo(xx, yy); c.lineTo(xx + hl, yy); c.stroke(); c.setLineDash([]); c.globalAlpha = 1; }
       c.fillStyle = K.INK; c.textAlign = "left"; c.textBaseline = "middle"; c.fillText(it.label, xx + hl + hp, yy); });
     xx += cw[j] + cs; });
+  return { x: x0, y: y0, w, h };
 }
 
 /* ---------------- figure layouts (meteograms.frame, meteo_suite panels / z500, member_grid, snow_ens) ---------------- */
@@ -331,16 +338,28 @@ function figFrame(spec) {
   return F.cv;
 }
 // stacked panels (HRRR / RRFS summaries): 12 x h in at 110 dpi; every panel keeps its own time axis (Benjamin 10-30)
+// 12-04: phones (chart area < 600 CSS px) get a narrow layout, as in the approved freezing-level phone sample: 640 px wide,
+// 470 px wide, ~250 px per panel; the desktop layout is unchanged.
 function figPanels(spec) {
-  const hIn = spec.hIn || 13.5, F = newFig(1320, Math.round(hIn * 110), 110), W = F.W, H = F.H, n = spec.panels.length;
+  const nr = !!spec.narrow, n = spec.panels.length, hIn = spec.hIn || 13.5;
+  const F = nr ? newFig(470, Math.round(130 + n * 255), 110) : newFig(1320, Math.round(hIn * 110), 110), W = F.W, H = F.H;
+  if (nr) {
+    ftext(F, spec.title, 0.03 * W, 10, 800, 10.5, K.INK);
+    ftext(F, spec.sub, 0.03 * W, 32, 600, 7.5, K.ACCENT);
+    ftext(F, spec.credit, 0.03 * W, H - 6, 500, 6.5, K.MUTED, "alphabetic");
+  } else {
   ftext(F, spec.title, 0.024 * W, (1 - 0.985) * H, 800, 20, K.INK);
   ftext(F, spec.sub, 0.024 * W, (1 - 0.958) * H, 600, 12, K.ACCENT);
   ftext(F, spec.credit, 0.015 * W, (1 - 0.006) * H, 500, 9.5, K.MUTED, "alphabetic");
-  const top = (1 - 0.94) * H, bot = (1 - 0.04) * H, ah = (bot - top) / (n + 0.12 * (n - 1)), gap = 0.12 * ah;
+  }
+  const top = nr ? 60 : (1 - 0.94) * H, bot = nr ? H - 44 : (1 - 0.04) * H, ah = (bot - top) / (n + (nr ? 0.2 : 0.12) * (n - 1)), gap = (nr ? 0.2 : 0.12) * ah;
   const xs = spec.panels.map(() => null); let lo = Infinity, hi = -Infinity;
   for (const P of spec.panels) for (const it of P.items) if (it.x) for (const x of it.x) { lo = Math.min(lo, x - (it.w || 0) / 2); hi = Math.max(hi, x + (it.w || 0) / 2); }
   const xlim = [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)];   // sharex
-  spec.panels.forEach((P, i) => axes(F, { l: 0.07 * W, r: 0.98 * W, t: top + i * (ah + gap), b: top + i * (ah + gap) + ah }, Object.assign({ tickPt: 10, ylabPt: 10, legPt: 9.5, xmode: spec.hourly ? "hours" : "days", xlim }, P)));
+  const rr = spec.panels.some((P) => P.yright), rEdge = nr ? (rr ? 0.865 : 0.96) : rr ? 0.93 : 0.98;   // 12-04 freezing-level panel: ft labels on both sides
+  const lEdge = nr ? 0.135 : 0.07, sz = nr ? { tickPt: 7.5, ylabPt: 7.5, legPt: 7 } : { tickPt: 10, ylabPt: 10, legPt: 9.5 };
+  spec.panels.forEach((P, i) => axes(F, { l: lEdge * W, r: rEdge * W, t: top + i * (ah + gap), b: top + i * (ah + gap) + ah }, Object.assign({}, sz, { xmode: spec.hourly ? "hours" : "days", xlim }, P)));
+  F.cv.__frz = F.frz || null;
   return F.cv;
 }
 // 500 mb height / 850 mb temp: 12 x 9 in at 120 dpi, two panels sharing x
@@ -541,6 +560,64 @@ function relabelItem(items, from, to) { return items.map((it) => (it.label === f
 function sdFill(x, mean, sd, color) {
   return { t: "fill", x, lo: mean.map((v, i) => (v == null ? null : v - (sd[i] || 0))), hi: mean.map((v, i) => (v == null ? null : v + (sd[i] || 0))), color, alpha: 0.22, label: "\u00b11 spread" };
 }
+// 12-04 (Benjamin, approved sample + t3615u "Hrrr, RRFS, eps, ecmwf"): freezing-level panel on pass Surface Summaries.
+// Blue = model 0°C height, light blue = snow level (approx., freezing - 1,000 ft), bold dashed white = pass summit, labelled
+// at both ends; values every 12 h (00/12Z, nearest 100 ft) just above the line; 250 ft grid, numbers every 1,000 ft both sides.
+// Drag / hover / press-and-hold readout on the page (bindFrzReadout). Not GFS / AIFS / AIFS ENS.
+const FRZ_SECS = new Set(["hrrr", "rrfs"]);
+// Pass summit elevations, ft (same table as viewer.js PASS_ELEV: WSDOT MountainPass feed, DriveBC summits)
+const PASS_ELEV = { Snoqualmie: 3022, Stevens: 4061, White: 4500, Chinook: 5430, Blewett: 4102, Sherman: 5575, Satus: 3107, Harts: 6200,
+                    "Mt. Baker Ski Area": 4300, Wauconda: 4310, Disautel: 3252, Coquihalla: 4081, Allison: 4403, Duffey: 4199 };
+const FRZ_SNOW_OFFSET = 1000, FRZ_EVERY = 12;
+const ft100 = (v) => (Math.round(v / 100) * 100).toLocaleString("en-US");
+const ftInt = (v) => Math.round(v).toLocaleString("en-US");
+function frzRange(arrs, elev) {
+  let lo = elev - 3000, hi = elev + 3000;
+  for (const a of arrs) for (const v of a || []) if (fin(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  lo = Math.max(0, lo); return [lo, hi + Math.max(200, 0.06 * (hi - lo))];
+}
+function haloText(F, s, x, y, color, pt, align, base) {
+  const c = F.c, k = F.k; c.font = FONT(700, pt * k); c.textAlign = align; c.textBaseline = base;
+  c.lineJoin = "round"; c.lineWidth = 3.2 * k; c.strokeStyle = K.PANEL; c.strokeText(s, x, y); c.fillStyle = color; c.fillText(s, x, y);
+  const w = c.measureText(s).width, h = pt * k, x0 = align === "left" ? x : align === "right" ? x - w : x - w / 2, y0 = base === "bottom" ? y - h : y;
+  return { x: x0, y: y0, w, h };
+}
+// x: valid ms, frz: ft per step; ens: {p10, p25, p75, p90} (ft) for EPS. Returns a figPanels panel or null.
+function frzPanel(x, frz, pname, ens) {
+  const elev = PASS_ELEV[pname]; if (!elev || !frz || !frz.some(fin)) return null;
+  const snow = frz.map((v) => (fin(v) ? Math.max(0, v - FRZ_SNOW_OFFSET) : null)), passLab = `${pname} ${elev.toLocaleString("en-US")} ft`;
+  const items = [];
+  if (ens && ens.p10) items.push({ t: "fill", x, lo: ens.p10, hi: ens.p90, color: K.COLD, alpha: 0.16, label: "Freezing 10\u201390%" });
+  if (ens && ens.p25) items.push({ t: "fill", x, lo: ens.p25, hi: ens.p75, color: K.COLD, alpha: 0.3, label: "Freezing 25\u201375%" });
+  items.push({ t: "line", x, y: snow, color: K.SNOW, lw: 1.7, label: "Snow level (approx.)" },
+    { t: "line", x, y: frz, color: K.COLD, lw: 2.5, label: ens ? "Freezing level (ens. mean)" : "Freezing level" },
+    { t: "hline", y: elev, color: K.INK, lw: 2.8, dash: [7, 4], label: passLab });
+  const rng = frzRange([frz, snow, ens && ens.p10, ens && ens.p90], elev);
+  const steps = (y0, y1, d) => { const out = []; for (let v = Math.ceil(y0 / d - 1e-9) * d; v <= y1 + 1e-9; v += d) out.push(v); return out; };
+  return { ylab: "ft", legend: "upper left", frz: true, yright: true, ylim: () => rng, items,
+    yticks: (y0, y1) => steps(y0, y1, 1000), yminor: (y0, y1) => steps(y0, y1, 250), yfmt: ftInt,
+    after: (F, g) => {
+      const { px, py, x0, x1, y0, y1, box } = g, Wb = box.r - box.l, Hb = box.b - box.t, narrow = F.W < 700;
+      const taken = g.leg ? [g.leg] : [], hit = (r) => taken.some((q) => r.x < q.x + q.w + 4 && q.x < r.x + r.w + 4 && r.y < q.y + q.h + 2 && q.y < r.y + r.h + 2);
+      F.c.save(); F.c.beginPath(); F.c.rect(box.l, box.t, Wb, Hb); F.c.clip();
+      // pass line: name + height at both ends (phone width: name left, height right, so the two never meet)
+      const pAbove = (elev - y0) / (y1 - y0) < 0.9, pyy = py(elev) + (pAbove ? -1 : 1) * (narrow ? 0.022 : 0.012) * Hb, pb = pAbove ? "bottom" : "top", pt = narrow ? 7.5 : 9.5;
+      taken.push(haloText(F, narrow ? pname : passLab, box.l + 0.02 * Wb, pyy, K.INK, pt, "left", pb));
+      taken.push(haloText(F, narrow ? `${elev.toLocaleString("en-US")} ft` : passLab, box.r - 0.02 * Wb, pyy, K.INK, pt, "right", pb));
+      // values every 12 h (00/12Z valid), nearest 100 ft, just above the line (below it near the top); edges kept for the pass labels
+      const edge = narrow ? 0.2 : 0.11; let nlab = 0;
+      x.forEach((t, i) => {
+        const v = frz[i]; if (!fin(v) || new Date(t).getUTCMinutes() || new Date(t).getUTCHours() % FRZ_EVERY) return;
+        const xr = (t - x0) / (x1 - x0); if (xr < edge || xr > 1 - edge) return;
+        const above = (v - y0) / (y1 - y0) < 0.88, ty = py(v) + (above ? -1 : 1) * 0.045 * Hb, s = ft100(v);
+        F.c.font = FONT(700, (narrow ? 7.5 : 9) * F.k); const w = F.c.measureText(s).width, h = (narrow ? 7.5 : 9) * F.k;
+        const r = { x: px(t) - w / 2, y: above ? ty - h : ty, w, h }; if (hit(r)) return;
+        taken.push(haloText(F, s, px(t), ty, K.COLD, narrow ? 7.5 : 9, "center", above ? "bottom" : "top")); nlab++;
+      });
+      F.c.restore();
+      F.frz = { box: { l: box.l, t: box.t, r: box.r, b: box.b }, x0, x1, y0, y1, W: F.W, H: F.H, x, frz, snow, elev, pass: pname, ens: ens || null, nlab };
+    } };
+}
 // Shared HRRR / EPS / AIFS ENS stacked summaries (figPanels, same colours, fonts, axes, floors).
 // Ensemble: mean from pts, plus member 10-90 / 25-75 bands (else t2sd \u00b11 spread) and the IFS baseline on EPS.
 function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
@@ -569,6 +646,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R) {
       items = dressTemp(items, cut(T.t2m), T.t2sd ? cut(T.t2sd) : null);
       panels.push({ ylab: "\u00b0F", legend: "upper right", items });
     }
+    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && T.frz) { const fp = frzPanel(x, cut(T.frz), pn, null); if (fp) panels.push(fp); }
     if (T.gust || T.wind) {
       let items = [...(T.gust ? [{ t: "line", x, y: cut(T.gust), color: K.WARM, lw: 2, label: "Gust" }] : []), ...(T.wind ? [{ t: "line", x, y: cut(T.wind), color: K.INK, lw: 1.6, label: "Sustained" }] : [])];
       if (gstM && T.gust) items = withBands(relabelItem(items, "Gust", "Gust (ens. mean)"), gstM, x, K.WARM, "Gust");
@@ -761,10 +839,10 @@ async function multiRun(sec, prod, town, runs, base) {
 function meteoSpecInfo(spec, sec, prod, town) {
   const panels = (spec.panels || []).map((P) => {
     let ylim = P.ylim; if (typeof ylim === "function") { try { ylim = ylim(0, 50); } catch (e) { ylim = null; } }
-    return { ylab: P.ylab, legend: P.legend, ylim,
+    return { ylab: P.ylab, legend: P.legend, ylim, frz: !!P.frz,
       items: (P.items || []).map((it) => ({ t: it.t, color: it.color, label: it.label || "", lw: it.lw, dash: it.dash || "", alpha: it.alpha })) };
   });
-  return { fig: spec.fig, title: spec.title, hIn: spec.hIn || null, hourly: !!spec.hourly,
+  return { fig: spec.fig, title: spec.title, hIn: spec.hIn || null, hourly: !!spec.hourly, narrow: !!spec.narrow,
     floors: { passPrecipIn: MG_FLOORS.passPrecipIn, passSnow6In: MG_FLOORS.passSnow6In },
     colors: K, font: "Montserrat", sc: MG_SC, panels,
     sec: sec.id, prod: prod.id, kind: prod.kind, town: town.pt && town.pt.n, pass: !!(town.pt && town.pt.k === "pass") };
@@ -790,6 +868,8 @@ function emptyState(el, title, body, sug = []) {
   el.hidden = false;
 }
 let URLS = [];
+const NARROW = () => { const st = $("mstage"); return !!st && st.clientWidth > 0 && st.clientWidth < 600; };
+let NARROW_AT = null; addEventListener("resize", () => { const nw = NARROW(); if (NARROW_AT !== null && nw !== NARROW_AT && window.__meteoSpec && window.__meteoSpec.fig === "panels") { NARROW_AT = nw; render(); } else NARROW_AT = nw; });
 async function render() {
   const tok = ++S.tok, sec = secObj(); window.MG_DONE = false;
   try { await render_(tok, sec); } finally { if (tok === S.tok) window.MG_DONE = true; }
@@ -827,23 +907,89 @@ async function render_(tok, sec) {
   writeHash();
   const prod = sec.products.find((p) => p.id === S.prod);
   $("mcap-left").textContent = `${sec.label} \u00b7 ${prod.label} \u00b7 ${T.label}`; $("mcap-right").textContent = "";
-  const img = $("meteo-img"), empty = $("meteo-empty"), dl = $("dl-meteo");
+  const img = $("meteo-img"), empty = $("meteo-empty"), dl = $("dl-meteo"); img.__frz = null; { const ft = $("frz-tip"), fx = $("frz-x"); if (ft) ft.hidden = true; if (fx) fx.hidden = true; }
   dl.setAttribute("aria-disabled", "true"); dl.removeAttribute("href");
   if (!prod.kind) { img.hidden = true; img.removeAttribute("src"); emptyState(empty, "Not on the fast site yet", prod.note || "", altProducts(sec)); return; }
   const ld = $("meteo-loader"); const lt = setTimeout(() => (ld.hidden = false), 150);
   let spec; try { spec = await build(sec, prod, T); } catch (e) { spec = { empty: ["Could not load", "The data for this chart failed to download. Reload the page to try again."] }; console.error(e); }
   if (tok !== S.tok) { clearTimeout(lt); return; }
   if (spec.empty) { clearTimeout(lt); ld.hidden = true; img.hidden = true; img.removeAttribute("src"); emptyState(empty, spec.empty[0], spec.empty[1], spec.sug === "mem" ? memTowns(towns) : spec.sug === "none" ? [] : altProducts(sec)); return; }
+  if (spec.fig === "panels") spec.narrow = NARROW();
+  { const st = $("mstage"), mh = spec.narrow ? "none" : ""; st.style.maxHeight = mh; img.style.maxHeight = mh; }   // phone summaries: full width, page scrolls
   let cv; try { cv = drawSpec(spec); window.__meteoSpec = meteoSpecInfo(spec, sec, prod, T); } catch (e) { console.error(e); clearTimeout(lt); ld.hidden = true; img.hidden = true; emptyState(empty, "Could not draw", "This chart could not be drawn. Reload the page to try again."); return; }
   const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
   clearTimeout(lt); ld.hidden = true; if (tok !== S.tok || !blob) return;
   URLS.forEach((u) => URL.revokeObjectURL(u)); const u = URL.createObjectURL(blob); URLS = [u];
   empty.hidden = true; img.alt = `${sec.label} ${prod.label}, ${T.label}`;
   await new Promise((r) => { img.onload = r; img.onerror = r; img.src = u; }); img.hidden = false;
+  img.__frz = cv.__frz || null; bindFrzReadout(img);
   $("mcap-right").textContent = capRun(sec, spec.run);
   if (runSel && spec.run) runSel.value = spec.run;
   const name = `${T.label.replace(/[^A-Za-z0-9.+-]+/g, "-").replace(/^-|-$/g, "")}_${sec.tag.replace(/[^A-Za-z0-9.+-]+/g, "-")}_${S.prod}_${spec.run}Z.png`;
   dl.href = u; dl.download = name; dl.removeAttribute("aria-disabled"); DL = { blob, name };
+}
+// 12-04: freezing-level readout on the chart image (Studio tide pattern, t3052u / t3060u): mouse = hover; touch = tap, or press and
+// hold 400 ms then drag. Snaps to the nearest model step; the strip sits outside the freezing panel, never over its lines.
+function frzReadoutRows(G, i) {
+  const t = G.x[i], v = G.frz[i], sn = G.snow[i]; if (!fin(v)) return null;
+  const d = (h) => { const r = Math.round((h - G.elev) / 100) * 100; return r === 0 ? "at pass" : `${Math.abs(r).toLocaleString("en-US")} ft ${r > 0 ? "above" : "below"} pass`; };
+  const rows = [["", `${fmt({ weekday: "short" }).format(t)} ${hourLab(t)}`], ["Freezing", `${ft100(v)} ft`], ["Snow \u2248", `${ft100(sn)} ft`], ["", `snow ${d(sn)}`]];
+  if (G.ens && G.ens.p25 && fin(G.ens.p25[i])) rows.splice(2, 0, ["25\u201375%", `${ft100(G.ens.p25[i])}\u2013${ft100(G.ens.p75[i])} ft`]);
+  return { t, frz: Math.round(v / 100) * 100, snow: Math.round(sn / 100) * 100, rows };
+}
+const esc = (s) => String(s).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
+function frzTipEl(host, id) {
+  let tip = document.getElementById(id); if (tip) return tip;
+  tip = document.createElement("div"); tip.id = id; tip.className = "frz-tip";
+  tip.style.cssText = "position:absolute;pointer-events:none;z-index:5;background:#1d2027f2;color:#fff;border:1px solid #7d828c;border-radius:6px;padding:3px 8px;font:600 12.5px Montserrat,system-ui,sans-serif;line-height:1.35;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;box-sizing:border-box;max-width:calc(100% - 16px)";
+  tip.hidden = true;
+  if (!document.getElementById("frzTipCSS")) { const st = document.createElement("style"); st.id = "frzTipCSS"; st.textContent = ".frz-tip[hidden],#frz-x[hidden]{display:none!important}.frz-tip span{white-space:nowrap}.frz-tip b{color:#5fa8ff;font-weight:700}.frz-tip i{color:#8fd3ff;font-style:normal}"; document.head.appendChild(st); }
+  host.appendChild(tip); return tip;
+}
+function frzTipHTML(info) { return info.rows.map(([k, v]) => `<span>${k ? `<b${k.startsWith("Snow") ? ' style="color:#8fd3ff"' : ""}>${esc(k)}</b> ` : ""}${esc(v)}</span>`).join(""); }
+function bindFrzReadout(img) {
+  const host = img.parentNode; if (getComputedStyle(host).position === "static") host.style.position = "relative";
+  const tip = frzTipEl(host, "frz-tip");
+  let line = document.getElementById("frz-x"); if (!line) { line = document.createElement("div"); line.id = "frz-x"; line.hidden = true; line.style.cssText = "position:absolute;pointer-events:none;z-index:4;width:0;border-left:1px dashed #f4f2eecc"; host.appendChild(line); }
+  const hide = () => { tip.hidden = true; line.hidden = true; window.__frzReadout = null; };
+  hide();
+  if (img._frzBound) return; img._frzBound = true;
+  const at = (e) => {
+    const G = img.__frz; if (!G || img.hidden) { hide(); return false; }
+    // the stage img is object-fit: contain (letterboxed): map through the drawn picture, not the element box
+    const e0 = img.getBoundingClientRect(), hr = host.getBoundingClientRect(), nw = img.naturalWidth || G.W, nh = img.naturalHeight || G.H, fit = Math.min(e0.width / nw, e0.height / nh);
+    const b = { left: e0.left + (e0.width - nw * fit) / 2, top: e0.top + (e0.height - nh * fit) / 2, width: nw * fit, height: nh * fit }, sx = b.width / G.W, sy = b.height / G.H;
+    const x = (e.clientX - b.left) / sx, y = (e.clientY - b.top) / sy;
+    if (x < G.box.l || x > G.box.r || y < G.box.t - 6 || y > G.box.b + 6) { hide(); return false; }
+    const tm = G.x0 + (x - G.box.l) / (G.box.r - G.box.l) * (G.x1 - G.x0); let i = 0;
+    G.x.forEach((t, j) => { if (Math.abs(t - tm) < Math.abs(G.x[i] - tm)) i = j; });
+    const info = frzReadoutRows(G, i); if (!info) { hide(); return false; }
+    const X = (t) => G.box.l + (t - G.x0) / (G.x1 - G.x0) * (G.box.r - G.box.l);
+    const plot = { x: b.left - hr.left + G.box.l * sx, y: b.top - hr.top + G.box.t * sy, w: (G.box.r - G.box.l) * sx, h: (G.box.b - G.box.t) * sy };
+    const lx0 = b.left - hr.left + X(info.t) * sx;
+    line.style.left = lx0 + "px"; line.style.top = plot.y + "px"; line.style.height = plot.h + "px"; line.hidden = false;
+    tip.innerHTML = frzTipHTML(info); tip.hidden = false; tip.style.fontSize = hr.width < 600 ? "11.5px" : "12.5px"; tip.style.maxWidth = Math.max(80, plot.w) + "px"; tip.style.left = "0px"; tip.style.top = "0px";
+    const tw = tip.offsetWidth, th = tip.offsetHeight, gap = 3;
+    let lx = Math.min(Math.max(plot.x, lx0 - tw / 2), plot.x + plot.w - tw), ly = plot.y - th - gap;   // above the panel, centred on the finger
+    if (ly < 2) ly = plot.y + plot.h + gap;
+    if (lx + tw > hr.width - 4) lx = Math.max(4, hr.width - tw - 4); if (lx < 4) lx = 4;
+    tip.style.left = lx + "px"; tip.style.top = ly + "px";
+    window.__frzReadout = { t: info.t, i, frz: info.frz, snow: info.snow, rows: info.rows, x: lx0, plot, tip: { x: lx, y: ly, w: tip.offsetWidth, h: tip.offsetHeight } };
+    return true;
+  };
+  window.__frzAt = (cx, cy) => at({ clientX: cx, clientY: cy });   // guard / test hook
+  img.addEventListener("pointermove", (e) => { if (e.pointerType === "touch") { if (hold && hold.fired && e.pointerId === hold.id) at(e); return; } at(e); });
+  img.addEventListener("pointerleave", (e) => { if (e.pointerType !== "touch") hide(); });
+  let hold = null;
+  img.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch") return;
+    hold = { id: e.pointerId, x: e.clientX, y: e.clientY, fired: false, tid: setTimeout(() => { if (hold) hold.fired = at({ clientX: hold.x, clientY: hold.y }); }, 400) };
+  });
+  img.addEventListener("touchmove", (e) => { if (hold && hold.fired) e.preventDefault(); else if (hold && e.touches[0] && Math.hypot(e.touches[0].clientX - hold.x, e.touches[0].clientY - hold.y) > 12) { clearTimeout(hold.tid); hold = null; } }, { passive: false });
+  img.addEventListener("contextmenu", (e) => { if (hold && hold.fired) e.preventDefault(); });
+  const end = (e) => { if (!hold || e.pointerId !== hold.id) return; clearTimeout(hold.tid);
+    if (e.type === "pointerup" && !hold.fired && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) < 12) at(e); hold = null; };
+  img.addEventListener("pointerup", end); img.addEventListener("pointercancel", (e) => { if (hold && e.pointerId === hold.id) { clearTimeout(hold.tid); hold = null; } });
 }
 // phones: Download image opens the share sheet with the PNG (iOS "Save Image"); desktop keeps the plain download (Benjamin 10-31 8:49 AM)
 let DL = null;
