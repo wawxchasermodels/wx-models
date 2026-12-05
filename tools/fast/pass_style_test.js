@@ -38,7 +38,7 @@ check(/Temp \(ens\. mean\)/.test(mg) && /\\\u00b11 spread|±1 spread|\\\\u00b11 
 check(/function meteoSpecInfo\(/.test(mg) && /window\.__meteoSpec = meteoSpecInfo/.test(mg) && /window\.__meteoStyle = \{ K, FONT, MG_SC, MG_FLOORS \}/.test(mg),
   "the style guard hook __meteoSpec / __meteoStyle must be published after a successful draw");
 check(/function sameKind\(/.test(mg), "sameKind must remain so a HRRR Surface Summary switch lands on EPS Surface Summary");
-check(/meteograms\.js\?v=20261205prev1/.test(html), "meteograms.html must cache-bust the new meteograms.js token");
+check(/meteograms\.js\?v=20261205prev2/.test(html), "meteograms.html must cache-bust the new meteograms.js token");
 check(!/newest 00\/12Z run comes first/.test(mg) && !/runs\.filter\(\(cc\) => !short/.test(mg),
   "EPS must not prefer 00Z/12Z over a newer 06Z/18Z run");
 check(/id="mrun"/.test(html) && /const menuRun = /.test(mg) && /S\.pinRun/.test(mg),

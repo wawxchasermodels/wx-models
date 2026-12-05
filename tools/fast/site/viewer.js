@@ -3375,7 +3375,7 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
   }
   c.textAlign = "left";
   window.__mgAxisInfo = window.__mgAxisInfo || {};
-  window.__mgAxisInfo[cv.id || "chart"] = { panels: panels.map((p) => p[0]), want: ["temp", "frz", "snow", "pcp", "wind", "cloud"], pcp: axisPcp, pcpHi: axisPcpHi, pcpRight: axisPcpR, snow: axisSnow, step: stepHours,
+  window.__mgAxisInfo[cv.id || "chart"] = { panels: panels.map((p) => p[0]), want: ["temp", "frz", "snow", "pcp", "wind", "cloud"], pcp: axisPcp, pcpHi: axisPcpHi, pcpRight: axisPcpR, snow: axisSnow, step: stepHours, pvOn: !!pv, pvFrzN: pvFrz.length, pvRun: PV && PV.run || null,
     frz: cv.__frz ? { pass: cv.__frz.pass, elev: cv.__frz.elev, nlab: cv.__frz.nlab, lo: cv.__frz.lo, hi: cv.__frz.hi } : null };
   if (cv.__frz && cv.id !== "studio_h") mgFrzReadout(cv, box);
 }
@@ -3457,9 +3457,14 @@ async function passTable(body, D) {
   const hdr = wins.map(([a, b]) => `${fmtPT(new Date(Date.parse(T0.t[0]) + (a - T0.f[0]) * 36e5).toISOString(), { weekday: "short", hour: "numeric" })}\u2013${fmtPT(new Date(Date.parse(T0.t[0]) + (b - T0.f[0]) * 36e5).toISOString(), { weekday: "short", hour: "numeric" })}`);
   const span = Math.min(fmax, 48), runAt = MG.run;
   // lowest freezing level over the first `span` hours: this run, or the newest HRRR / RRFS / GFS run over the same valid times
-  let frzOf = p => ext(mgTown(D, p.n), mgTown(D, p.n).frz, -1, span, Math.min), frzSrc = "";
-  if (!T0.frz) {
+  // 12-05 (Benjamin t3633u): IFS / AIFS use their own freezing level ("frzp", from pressure levels), previous runs too; a run encoded before that field
+  // shows an empty column ("not in this run") instead of another model's numbers. Only models with no freezing level at all still borrow.
+  const own = x => x && x.some(v => v != null), ownOf = T => own(T.frz) ? T.frz : own(T.frzp) ? T.frzp : null;
+  let frzOf = p => { const T = mgTown(D, p.n), a = T && ownOf(T); return a ? ext(T, a, -1, span, Math.min) : null; }, frzSrc = "", frzNone = false;
+  if (!ownOf(T0)) {
     frzOf = () => null;
+    if (MG_FRZ_MODELS.has(MG.run.split("/")[0])) frzNone = true;
+    else {
     const vt0 = Date.parse(T0.t[0]) - 1, vt1 = Date.parse(T0.t[0]) + (span - T0.f[0]) * 36e5 + 1;
     for (const m of ["hrrr", "rrfs", "gfs"]) {
       const c = (S.man.runs[m] || []).slice(-1)[0]; if (!c) continue;
@@ -3468,9 +3473,10 @@ async function passTable(body, D) {
       const lo = p => { const T = mgTown(D2, p.n); if (!T || !T.frz) return null; const v = T.frz.filter((x, k) => x != null && Date.parse(T.t[k]) >= vt0 && Date.parse(T.t[k]) <= vt1); return v.length ? Math.min(...v) : null; };
       if (passes.some(p => lo(p) != null)) { frzOf = lo; frzSrc = `${S.man.models[m].site} ${c.slice(8)}Z`; break; }
     }
+    }
   }
   let h = `<div class="mg-note">${$("mgcyc") ? `<b style="color:${mgRank(MG.run) ? "#ffd27a" : "#cfd3da"}">${mgRankWord(mgRank(MG.run))} run: ${S.man.models[MG.run.split("/")[0]].site} ${mgCycLabel(MG.run.split("/")[1])}.</b> ` : ""}Run start ${fmtPT(new Date(Date.parse(T0.t[0]) - T0.f[0] * 36e5).toISOString(), { weekday: "short", month: "numeric", day: "numeric", hour: "numeric" })} PT. Elevation = highway summit (WSDOT); Harts Pass = summit road (USGS); Mt. Baker Ski Area = Heather Meadows base area (4,300 ft). Temperatures corrected to summit height. Freezing level shaded blue when it is below the pass. ${MG_MEAN_LABEL.has(MG.run.split("/")[0]) ? "Ensemble mean of all members. " : ""}${T0.snowEst ? "Snow estimated 10:1 where 2 m temp \u2264 33\u00b0F. " : ""}Tap a pass for its meteogram.</div>
-  <div class="mg-scroll"><table class="pf"><thead><tr><th>Pass<br><small>summit ft</small></th><th>Freezing lvl<br><small>lowest ft, ${span} h${frzSrc ? `<br>from ${frzSrc}` : ""}</small></th>${wins.map((w, k) => `<th>Snow \u2033<br><small>${hdr[k]}</small></th>`).join("")}${T0.kuch ? wins.map((w, k) => `<th>Kuchera \u2033<br><small>${hdr[k]}</small></th>`).join("") : ""}<th>Low \u00b0F<br><small>first ${span} h</small></th><th>High \u00b0F<br><small>first ${span} h</small></th><th>Precip \u2033<br><small>first ${span} h</small></th><th>Max gust<br><small>mph, ${span} h</small></th></tr></thead><tbody>`;
+  <div class="mg-scroll"><table class="pf"><thead><tr><th>Pass<br><small>summit ft</small></th><th>Freezing lvl<br><small>lowest ft, ${span} h${frzSrc ? `<br>from ${frzSrc}` : ""}${frzNone ? "<br>not in this run" : ""}</small></th>${wins.map((w, k) => `<th>Snow \u2033<br><small>${hdr[k]}</small></th>`).join("")}${T0.kuch ? wins.map((w, k) => `<th>Kuchera \u2033<br><small>${hdr[k]}</small></th>`).join("") : ""}<th>Low \u00b0F<br><small>first ${span} h</small></th><th>High \u00b0F<br><small>first ${span} h</small></th><th>Precip \u2033<br><small>first ${span} h</small></th><th>Max gust<br><small>mph, ${span} h</small></th></tr></thead><tbody>`;
   for (const p of passes) { const T = mgTown(D, p.n), sn = wins.map(([a, b]) => snowWin(T, a, b)), el = PASS_ELEV[p.n], fz = frzOf(p);
     const col = x => x == null ? "" : x >= 12 ? ' class="s3"' : x >= 6 ? ' class="s2"' : x >= 1 ? ' class="s1"' : "";
     const fzc = fz != null && el && fz <= el ? ' class="fzb"' : "";
