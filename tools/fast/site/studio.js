@@ -1554,10 +1554,19 @@ function paintStudioTowns(c, k, r, top, bot) {
   for (const rec of names) {
     const it = byT.get(rec.t) || rec;
     const U = unitF(it), x0 = U.NX, y0 = U.NY, fs = it.size * dpi / 72 * kk * typ;
-    const { base } = nameBox(it, x0, y0, fs), dx = rec.dx || 0, dy = rec.dyU ? rec.dyU * fs : (rec.dy || 0);
-    const b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
+    const { base } = nameBox(it, x0, y0, fs); let dx = rec.dx || 0, dy = rec.dyU ? rec.dyU * fs : (rec.dy || 0);
+    let b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
     const n = numOf.get(it.t);
-    const nb = n ? numBoxAt(n, U.UX, U.UY, dx, dy) : null;
+    let nb = n ? numBoxAt(n, U.UX, U.UY, dx, dy) : null;
+    {   // 12-07: the dot is in the frame but the whole label sits outside it: put the label on the dot's other side / back inside, so the town is always drawn
+      const an0 = ancOf.get(it.t), [qx, qy] = an0 ? toF(an0.x * src.LW, an0.y * src.LH) : [NaN, NaN];
+      if (qx >= 0 && qx <= f.W && qy >= 0 && qy <= f.H && offFrame(b) && (!nb || offFrame(nb))) {
+        const wU = (nb ? Math.max(b[2], nb[2]) : b[2]) - b[0];
+        if (b[0] >= f.W || b[2] <= 0) dx += (b[0] >= f.W ? qx - 5 - wU : qx + 5) - b[0];
+        if (b[1] >= f.H || b[3] <= 0) dy += b[1] >= f.H ? f.H - 2 - b[3] : 2 - b[1];
+        b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy]; nb = n ? numBoxAt(n, U.UX, U.UY, dx, dy) : null;
+      }
+    }
     unitPos.set(it.t, U);
     kept.set(it.t, [dx, dy, b]);
     // Keep the name in the set even when it is off-screen or under the title; just do not draw it then.
