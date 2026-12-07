@@ -734,7 +734,13 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
       const sn = cut(T.snow), SN = T.snowTot ? cut(T.snowTot).map((v) => v || 0) : null, s6x = [], s6 = [];
       f.forEach((F_, i) => { if (F_ % 6 !== 0 || F_ === 0) return; let v = 0; f.forEach((g, j) => { if (g > F_ - 6 && g <= F_) v += sn[j] || 0; }); s6x.push(x[i] - 3 * 36e5); s6.push(v); });
       const mx = Math.max(0, ...s6), tot = s6.reduce((a_, v) => a_ + v, 0);
-      if (s6.length) panels.push({ kind: "snow", ylab: "in per 6 h", legend: "upper right", ylim: () => [0, Math.max(MG_FLOORS.passSnow6In, mx * 1.2)], items: [{ t: "bars", x: s6x, y: s6, w: 6 * 36e5 * 0.85, color: K.SNOW, label: `Snow per 6 h${T.snowEst ? " (est. 10:1 where \u2264 33\u00b0F)" : ""}  \u00b7  max ${mx.toFixed(1)} in, ${tot.toFixed(1)} in in all` }], hover: { s6, s6x, srun: SN, f, x } });
+      // 12-07 (Benjamin t3702u "this is missing the snow total line"): same as the precip panel and the Pass Forecaster snow panel — 6 h bars on the left, running snow total on the right axis.
+      let runY = SN; if (!runY) { let q = 0; runY = sn.map((v) => (q += v || 0)); }
+      const runTot = runY[runY.length - 1] || tot, pvS = pvRunTot(PV && PV.T.snowTot);
+      const sItems = [{ t: "bars", x: s6x, y: s6, w: 6 * 36e5 * 0.85, color: K.SNOW, label: `Snow per 6 h${T.snowEst ? " (est. 10:1 where \u2264 33\u00b0F)" : ""}  \u00b7  max ${mx.toFixed(1)} in, ${tot.toFixed(1)} in in all` },
+        { t: "line", x, y: runY, color: K.INK, lw: 2, axis: "right", label: `Running total ${runTot.toFixed(1)} in (right axis)` }];
+      sItems.push(...pvItem(pvS, K.INK, 1.8, `Running total, ${pvTag} ${pvLast(pvS).toFixed(1)} in`, { axis: "right" }));
+      if (s6.length) panels.push({ kind: "snow", ylab: "in per 6 h", ylabR: "in", legend: PV ? "upper left" : "upper right", yright: true, ylim: () => [0, Math.max(MG_FLOORS.passSnow6In, mx * 1.2)], ylimR: () => [0, Math.max(1, Math.max(runTot, pvMax(pvS)) * 1.15)], items: sItems, hover: { s6, s6x, srun: runY, f, x } });
     }
     if (A) {
       const pHi = Math.max(0, ...Pinc.filter(fin)), pFloor = town.pt.k === "pass" ? MG_FLOORS.passPrecipIn : 0.05, tot = A[A.length - 1] || 0;
