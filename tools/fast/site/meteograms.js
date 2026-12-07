@@ -935,7 +935,7 @@ function meteoSpecInfo(spec, sec, prod, town) {
   const panels = (spec.panels || []).map((P) => {
     let ylim = P.ylim; if (typeof ylim === "function") { try { ylim = ylim(0, 50); } catch (e) { ylim = null; } }
     let ylimR = P.ylimR; if (typeof ylimR === "function") { try { ylimR = ylimR(0, 50); } catch (e) { ylimR = null; } }
-    return { ylab: P.ylab, legend: P.legend, ylim, ylimR, yright: !!P.yright, frz: !!P.frz,
+    return { kind: P.kind || "", ylab: P.ylab, legend: P.legend, ylim, ylimR, yright: !!P.yright, frz: !!P.frz,
       items: (P.items || []).map((it) => ({ t: it.t, color: it.color, label: it.label || "", lw: it.lw, dash: it.dash || "", alpha: it.alpha, axis: it.axis || "" })) };
   });
   return { fig: spec.fig, title: spec.title, hIn: spec.hIn || null, wide: !!spec.wide, hourly: !!spec.hourly, narrow: !!spec.narrow,
