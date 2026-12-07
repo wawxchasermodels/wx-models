@@ -404,7 +404,7 @@ function figPanels(spec) {
   ftext(F, spec.credit, 0.015 * W, (1 - 0.006) * H, 500, 9.5, K.MUTED, "alphabetic");
   }
   // 12-05: desktop long-range (non-hourly) summaries get a slightly larger gap and bottom margin for the time + day rows; phone/narrow and HRRR hourly are unchanged.
-  const timed = !nr && !spec.hourly, gapFrac = nr ? 0.2 : (timed ? 0.20 : 0.12), botFrac = timed ? 0.055 : 0.04;
+  const timed = !nr && !spec.hourly, gapFrac = nr ? 0.2 : spec.wide ? (timed ? 0.4 : 0.3) : (timed ? 0.20 : 0.12), botFrac = timed ? 0.055 : 0.04;   // 12-07: the 16:9 pass summary keeps the same pixel gap for the two time rows
   const top = nr ? 60 : (1 - 0.94) * H, bot = nr ? H - 44 : (1 - botFrac) * H, ah = (bot - top) / (n + gapFrac * (n - 1)), gap = gapFrac * ah;
   const xs = spec.panels.map(() => null); let lo = Infinity, hi = -Infinity;
   for (const P of spec.panels) for (const it of P.items) if (it.x) for (const x of it.x) { lo = Math.min(lo, x - (it.w || 0) / 2); hi = Math.max(hi, x + (it.w || 0) / 2); }
