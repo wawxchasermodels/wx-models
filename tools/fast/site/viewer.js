@@ -3185,7 +3185,7 @@ function mgClose(re) { try { sessionStorage.removeItem("vw:mg"); } catch (e) { /
 (() => { const st = document.createElement("style"); st.textContent = "#mgbody.mgwide{box-sizing:border-box}#mgbody.mgwide table.pf{font-size:var(--mgfs,16px);width:100%}#mgbody.mgwide table.pf th,#mgbody.mgwide table.pf td{padding:.5em .7em}#mgbody.mgwide .mg-note{font-size:max(12px,.72em)}#mgbody.mgwide td small.el,#mgbody.mgwide th small{font-size:.78em}"; document.head.appendChild(st); })();
 function mgFitWide() {
   const o = $("mg"), body = $("mgbody"), top = o && o.querySelector(".mg-top"); if (!body || !top) return false;
-  const land = innerWidth >= 900 && innerWidth > innerHeight; body.classList.toggle("mgwide", land);
+  const land = false; body.classList.toggle("mgwide", land);   // 12-07 8:59 (Benjamin): back to the old stacked (tall) pass chart; no 16:9 stage
   if (!land) { body.style.cssText = ""; return false; }
   const aw = o.clientWidth, ah = o.clientHeight - top.offsetHeight, w = Math.floor(Math.min(aw, ah * 16 / 9)), h = Math.floor(w * 9 / 16);
   body.style.cssText = `flex:none;width:${w}px;height:${h}px;margin:${Math.max(0, Math.floor((ah - h) / 2))}px auto 0;padding:0;overflow:auto;--mgfs:${Math.max(13, Math.min(26, w / 80)).toFixed(1)}px`; return true;

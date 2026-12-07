@@ -752,7 +752,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
     }
     // 12-05 t3631u: Surface Summary no longer draws a cloud-cover panel (the dedicated Member Cloud Cover product is unchanged).
     if (!panels.length) return { empty: ["Not in this model", "This model has no surface fields at this place."] };
-    return Object.assign(base, { fig: "panels", hIn: 13.5 * panels.length / 4, wide: town.pt.k === "pass", hourly, title: `${name} ${sec.tag} Surface Summary`, sub: runL, panels });
+    return Object.assign(base, { fig: "panels", hIn: 13.5 * panels.length / 4, wide: false, hourly, title: `${name} ${sec.tag} Surface Summary`, sub: runL, panels });
   }
   if (k === "winter") {
     if (!T.t2m && !A) return { empty: ["Not enough data", "This model has no temperature or precipitation at this place."] };
