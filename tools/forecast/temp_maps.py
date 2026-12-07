@@ -287,6 +287,17 @@ def town_sample_ll(name, la, lo, max_km=50.0):
     if dist(best) <= max_km:
         return (float(best["lat"]), float(best["lon"]))
     return (la, lo)
+def town_dot_ll(name, la, lo, max_km=50.0):
+    """12-07-26 (Benjamin: "Make it the airport. And any town that has an airport, make it the airport."): the town's dot (and so its label anchor)
+    sits at its official ASOS/AWOS airport station, the same point the number is read at, when town_airports.json lists a station (a pin flagged
+    "stn", verified against aviationweather.gov) for it. Names, passes and towns without a verified station are unchanged."""
+    pins = [p for p in (_airport_table().get(name) or []) if p.get("stn")]
+    if not pins: return (la, lo)
+    def dist(p):
+        return float(np.hypot((p["lat"] - la) * 111.32, (p["lon"] - lo) * 111.32 * np.cos(np.radians((p["lat"] + la) / 2.0))))
+    best = min(pins, key=dist)
+    return (float(best["lat"]), float(best["lon"])) if dist(best) <= max_km else (la, lo)
+
 TOWN_NUM_COLOR, TOWN_NUM_SIZE, TOWN_NUM_HALO = "#0d0f13", 10.5, 3.0   # bold dark number on a white halo (reads on any fill)
 
 # Mountain passes on the Washington view (Benjamin 10-24-26 10:22 PM: "main mountain pass locations on the Washington view").
@@ -445,6 +456,21 @@ def place_label(arts_r, k, x, y, cands, taken, axbb, r, pt):
     return None
 
 
+def force_place(arts_r, cands, taken, axbb, r):
+    """12-07-26 (Benjamin: "make it so the towns never disappear"): when no candidate clears every other label, the label is still drawn, at the
+    candidate that overlaps the fewest labels and stays inside the frame (the Studio painter then nudges overlapping labels). Returns the boxes."""
+    best = None
+    for gx, gy in cands:
+        for t, dx in arts_r: t.xyann = (gx + dx, gy)
+        bbs = [t.get_window_extent(r) for t, _ in arts_r]
+        out = sum(1 for b in bbs if not (axbb.contains(b.x0, b.y0) and axbb.contains(b.x1, b.y1)))
+        score = out * 100 + sum(1 for b in bbs for o in taken if b.x0 < o.x1 and o.x0 < b.x1 and b.y0 < o.y1 and o.y0 < b.y1)
+        if best is None or score < best[0]: best = (score, gx, gy, bbs)
+    _, gx, gy, bbs = best
+    for t, dx in arts_r: t.xyann = (gx + dx, gy)
+    return [t.get_window_extent(r) for t, _ in arts_r]
+
+
 def _cands(side, w):
     """Group offsets (left edge, points) for a label w points wide: preferred side first, then the others."""
     c = {"r": (5, 0), "l": (-5 - w, 0), "a": (-w / 2, 9.5), "b": (-w / 2, -9.5)}
@@ -465,15 +491,16 @@ def towns(ax, vid, field=None, fmt=fmt_int, pass_corr=None):
     if vid != "wa": return []
     ax.apply_aspect()   # cartopy fixes the map's aspect only at draw time: lay labels out on the final axes box, not the slot
     pc = ccrs.PlateCarree(); tr = pc._as_mpl_transform(ax); arts = []
+    _TW = [(n, *town_dot_ll(n, la, lo), sd) for n, la, lo, sd in WA_TOWNS]   # dots at the airport station when the town has one
     fig = ax.figure; r = fig.canvas.get_renderer(); pt = 72.0 / fig.dpi; axbb = ax.get_window_extent(r)
-    xy = [tr.transform((lo, la)) for _, la, lo, _ in WA_TOWNS]
+    xy = [tr.transform((lo, la)) for _, la, lo, _ in _TW]
     taken = [matplotlib.transforms.Bbox([[x - 3, y - 3], [x + 3, y + 3]]) for x, y in xy]   # every town dot is off limits
-    for name, la, lo, side in WA_TOWNS:
+    for name, la, lo, side in _TW:
         ax.plot(lo, la, "o", ms=3.6, mfc="#1b1d22", mec="white", mew=1.0, transform=pc, zorder=7)
     nums_on = field is not None and os.environ.get("TOWN_NUMBERS", "1") != "0"   # TOWN_NUMBERS=0 turns the numbers off
-    vals = town_values(*field, [town_sample_ll(n, la, lo) for n, la, lo, _ in WA_TOWNS]) if nums_on else [np.nan] * len(WA_TOWNS)
-    if nums_on: ax.town_values = {t[0]: float(v) for t, v in zip(WA_TOWNS, vals)}
-    for k, ((name, la, lo, side), v) in enumerate(zip(WA_TOWNS, vals)):
+    vals = town_values(*field, [town_sample_ll(n, la, lo) for n, la, lo, _ in _TW]) if nums_on else [np.nan] * len(_TW)
+    if nums_on: ax.town_values = {t[0]: float(v) for t, v in zip(_TW, vals)}
+    for k, ((name, la, lo, side), v) in enumerate(zip(_TW, vals)):
         x, y = xy[k]
         nm = ax.annotate(name, (lo, la), xycoords=tr, xytext=(0, 0), textcoords="offset points", ha="left", va="center",
                          color="#1b1d22", fontproperties=HS.font(600, 9.5), path_effects=HS.halo("white", 2.6), zorder=7)
@@ -494,12 +521,13 @@ def towns(ax, vid, field=None, fmt=fmt_int, pass_corr=None):
                     bb2 = [nm.get_window_extent(r), n.get_window_extent(r)]
                     if not any(_hits(b, others) for b in bb2) and all(axbb.contains(b.x0, b.y0) and axbb.contains(b.x1, b.y1) for b in bb2):
                         bbs = bb2; break
-            if bbs is None:
-                print(f"town number dropped (no room): {name} {s_}", flush=True); n.remove(); n = None
+            if bbs is None:   # never drop the number or the town: draw "Name 54" where it overlaps least
+                print(f"town number kept without room: {name} {s_}", flush=True)
+                bbs = force_place([(nm, 0), (n, nw + 3.5)], _cands(side, nw + 3.5 + vw), others, axbb, r)
         if bbs is None:
             bbs = place_label([(nm, 0)], k, x, y, _cands(side, nw), others, axbb, r, pt)
         if bbs is None:
-            print(f"town label dropped (no room): {name}", flush=True); nm.remove(); continue
+            print(f"town label kept without room: {name}", flush=True); bbs = force_place([(nm, 0)], _cands(side, nw), others, axbb, r)
         taken += bbs; arts += [nm] + ([n] if n is not None else [])
     if nums_on and os.environ.get("PASS_LABELS", "1") != "0":
         arts += pass_labels(ax, field, fmt, taken, r, pt, axbb, pass_corr)
@@ -520,7 +548,7 @@ def region_towns(ax, vid, field=None, fmt=fmt_int):
     pc = ccrs.PlateCarree(); tr = pc._as_mpl_transform(ax); arts = []
     fig = ax.figure; r = fig.canvas.get_renderer(); pt = 72.0 / fig.dpi; axbb = ax.get_window_extent(r)
     dots, labels, skipped, nonum, size = [], [], [], [], {1: 9.5, 2: 8.5, 3: 8.0}
-    places = region_places(vid)
+    places = [(n, *town_dot_ll(n, la, lo), t) for n, la, lo, t in region_places(vid)]   # dots at the airport station when the town has one
     nums_on = field is not None and os.environ.get("TOWN_NUMBERS", "1") != "0"   # TOWN_NUMBERS=0 turns the numbers off
     vals = town_values(*field, [town_sample_ll(n, la, lo) for n, la, lo, _ in places]) if nums_on and places else [np.nan] * len(places)
     if nums_on: ax.town_values = {}
@@ -529,8 +557,8 @@ def region_towns(ax, vid, field=None, fmt=fmt_int):
         x, y = tr.transform((lo, la))
         if not axbb.contains(x, y): continue
         dot = matplotlib.transforms.Bbox([[x - 3, y - 3], [x + 3, y + 3]])
-        if _hits(dot, dots, pad=1.0) or any(b.x0 - 4 < x < b.x1 + 4 and b.y0 - 4 < y < b.y1 + 4 for b in labels):   # dot center
-            skipped.append(name); continue   # inside (or within 4 px of, the halo) a label already placed
+        crowded = _hits(dot, dots, pad=1.0) or any(b.x0 - 4 < x < b.x1 + 4 and b.y0 - 4 < y < b.y1 + 4 for b in labels)   # dot center inside (or within 4 px of, the halo) a label already placed
+        if crowded: skipped.append(name)   # 12-07-26: logged, but the town is still drawn (never dropped)
         nm = ax.annotate(name, (lo, la), xycoords=tr, xytext=(0, 0), textcoords="offset points", ha="left", va="center",
                          color="#1b1d22", fontproperties=HS.font(700 if t == 1 else 600, size.get(t, 8.0)),
                          path_effects=HS.halo("white", 2.4), zorder=7)
@@ -549,15 +577,16 @@ def region_towns(ax, vid, field=None, fmt=fmt_int):
                     bb2 = [nm.get_window_extent(r), n.get_window_extent(r)]
                     if not any(_hits(b, taken) for b in bb2) and all(axbb.contains(b.x0, b.y0) and axbb.contains(b.x1, b.y1) for b in bb2):
                         bbs = bb2; break
-            if bbs is None: nm.remove(); n.remove(); skipped.append(name); continue   # no name-only fallback: drop the city
+            if bbs is None:   # 12-07-26: never drop the city: "Name 54" where it overlaps least
+                skipped.append(name); bbs = force_place([(nm, 0), (n, nw + 3.0)], _cands(side, nw + 3.0 + vw), taken, axbb, r)
         else:
             if nums_on: nonum.append(name)
             bbs = place_label([(nm, 0)], 0, x, y, _cands(side, nw), taken, axbb, r, pt)
-            if bbs is None: nm.remove(); skipped.append(name); continue
+            if bbs is None: skipped.append(name); bbs = force_place([(nm, 0)], _cands(side, nw), taken, axbb, r)
         ax.plot(lo, la, "o", ms=3.2 if t > 1 else 3.8, mfc="#1b1d22", mec="white", mew=0.9, transform=pc, zorder=7)
         labels += bbs; dots.append(dot); arts += [nm] + ([n] if n is not None else []); placed += 1
         if n is not None: ax.town_values[name] = float(v)
-    print(f"{vid} towns{' with numbers' if nums_on else ''}: {placed} placed, {len(skipped)} dropped for room"
+    print(f"{vid} towns{' with numbers' if nums_on else ''}: {placed} placed, {len(skipped)} crowded (drawn anyway)"
           + (f" ({', '.join(skipped)})" if skipped else "")
           + (f"; no model value, name only: {', '.join(nonum)}" if nonum else ""), flush=True)
     ax.region_town_names = [a.get_text() for a in arts if a.get_text() in {p[0] for p in places}]
@@ -581,7 +610,7 @@ def pass_labels(ax, field, fmt, taken, r, pt, axbb, pass_corr=None):
     ax.pass_values = {k: float(v) for k, v in zip(WA_PASSES, vals)}
     taken = list(taken)
     for (name, la, lo, side), _ in zip(WA_TOWNS, range(len(WA_TOWNS))):   # town dots are off limits too
-        x, y = tr.transform((lo, la)); taken.append(matplotlib.transforms.Bbox([[x - 4, y - 4], [x + 4, y + 4]]))
+        la, lo = town_dot_ll(name, la, lo); x, y = tr.transform((lo, la)); taken.append(matplotlib.transforms.Bbox([[x - 4, y - 4], [x + 4, y + 4]]))
     for (key, (lab, la, lo, el)), v in zip(WA_PASSES.items(), vals):
         x, y = tr.transform((lo, la))
         if not axbb.contains(x, y): continue
@@ -602,10 +631,9 @@ def pass_labels(ax, field, fmt, taken, r, pt, axbb, pass_corr=None):
             bbs = [tn.get_window_extent(r)] + ([tv.get_window_extent(r)] if tv is not None else [])
             if not any(_hits(b, taken) for b in bbs) and all(axbb.contains(b.x0, b.y0) and axbb.contains(b.x1, b.y1) for b in bbs):
                 ok = True; break
-        if not ok:   # keep the triangle (location still shown), drop the label
-            print(f"pass label dropped (no room): {key} {s_}", flush=True); tn.remove()
-            if tv is not None: tv.remove()
-            continue
+        if not ok:   # 12-07-26: never drop a label for room: draw it where it overlaps least
+            print(f"pass label kept without room: {key} {s_}", flush=True)
+            bbs = force_place([(tn, 0)] + ([(tv, nw + 3)] if tv is not None else []), [(6, 0), (-6 - nw - vw, 0), (-(nw + vw) / 2, 9), (-(nw + vw) / 2, -9)], taken, axbb, r)
         taken += bbs; arts += [tn] + ([tv] if tv is not None else [])
     return arts
 

@@ -1396,7 +1396,12 @@ function renderMg(k, frO) {
 // viewport): panning never adds or removes towns. Labels that have left the frame or sit in the title /
 // color-bar band are only hidden for that paint, and come back when they are in the map again (t3383u).
 function paintStudioTowns(c, k, r, top, bot) {
-  const src = window.__studioTownSrc;
+  let src = window.__studioTownSrc;
+  if (src && src.items && src.items.length && !src.__szNorm) {   // 12-07: every view's town text on the Western Washington point sizes (names 9.5 / 8 pt, numbers 10.5 pt); the Pacific NW high-res labels are stored at 7.4 / 6.6 / 6.2 pt
+    const tn = src.items.filter(i => i.k === "t"), mx = Math.max(0, ...tn.map(i => i.size)), kN = mx > 0 && mx < 9.4 ? 9.5 / mx : 1, n0 = (src.nums || [])[0], kU = n0 && n0.size > 0 && n0.size < 10.4 ? 10.5 / n0.size : 1;
+    src = Object.assign({}, src, { __szNorm: 1, items: kN === 1 ? src.items : src.items.map(i => i.k === "t" ? Object.assign({}, i, { size: i.size * kN }) : i), nums: kU === 1 ? src.nums : (src.nums || []).map(n => Object.assign({}, n, { size: n.size * kU })) });
+    window.__studioTownSrc = src;
+  }
   if (!src || !src.items || !src.items.length || !r || !r.sw || !r.rs) {
     window.__studioTownBoxes = [];
     if (window.__studioTownKept) window.__studioTownKept[k] = null;

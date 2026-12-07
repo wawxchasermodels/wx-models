@@ -1,1852 +1,1950 @@
 {
-  "note": "Shared town-to-airport sample pins (ASOS/AWOS). Labels stay at the town; numbers read at these coordinates in every view and model.",
-  "ksea_note": "Seattle samples KSEA SeaTac at 47.4447, -122.3144 (IEM/NWS). FAA ARP is about 47.449, -122.309.",
-  "towns": {
-    "Seattle": [
-      {
-        "icao": "KSEA",
-        "lat": 47.4447,
-        "lon": -122.3144,
-        "name": "Seattle-Tacoma Intl",
-        "abs": {
-          "nbm": [
-            1203.0,
-            414.0
-          ],
-          "hrrr": [
-            946.0,
-            277.0
-          ],
-          "rrfs": [
-            946.0,
-            277.0
-          ]
-        }
-      }
-    ],
-    "Port Angeles": [
-      {
-        "icao": "KCLM",
-        "lat": 48.122,
-        "lon": -123.5066,
-        "name": "Port Angeles / William R. Fairchild",
-        "abs": {
-          "nbm": [
-            1242.51,
-            383.14
-          ],
-          "hrrr": [
-            978.7,
-            254.97
-          ],
-          "rrfs": [
-            978.7,
-            254.97
-          ]
-        }
-      }
-    ],
-    "Spokane": [
-      {
-        "icao": "KGEG",
-        "lat": 47.6216,
-        "lon": -117.528,
-        "name": "Spokane Intl",
-        "abs": {
-          "nbm": [
-            1183.12,
-            567.05
-          ],
-          "hrrr": [
-            923.18,
-            396.36
-          ],
-          "rrfs": [
-            923.18,
-            396.36
-          ]
-        }
-      }
-    ],
-    "Yakima": [
-      {
-        "icao": "KYKM",
-        "lat": 46.5682,
-        "lon": -120.5441,
-        "name": "Yakima Air Terminal",
-        "abs": {
-          "nbm": [
-            1151.06,
-            462.18
-          ],
-          "hrrr": [
-            902.6,
-            312.3
-          ],
-          "rrfs": [
-            902.6,
-            312.3
-          ]
-        }
-      }
-    ],
-    "Wenatchee": [
-      {
-        "icao": "KEAT",
-        "lat": 47.399,
-        "lon": -120.207,
-        "name": "Pangborn Memorial",
-        "abs": {
-          "nbm": [
-            1187.79,
-            480.25
-          ],
-          "hrrr": [
-            930.68,
-            328.32
-          ],
-          "rrfs": [
-            930.68,
-            328.32
-          ]
-        }
-      }
-    ],
-    "Olympia": [
-      {
-        "icao": "KOLM",
-        "lat": 46.9733,
-        "lon": -122.9033,
-        "name": "Olympia Rgnl",
-        "abs": {
-          "nbm": [
-            1184.89,
-            390.83
-          ],
-          "hrrr": [
-            933.01,
-            257.78
-          ],
-          "rrfs": [
-            933.01,
-            257.78
-          ]
-        }
-      }
-    ],
-    "Bellingham": [
-      {
-        "icao": "KBLI",
-        "lat": 48.7927,
-        "lon": -122.5375,
-        "name": "Bellingham Intl",
-        "abs": {
-          "nbm": [
-            1267.72,
-            419.99
-          ],
-          "hrrr": [
-            996.37,
-            285.17
-          ],
-          "rrfs": [
-            996.37,
-            285.17
-          ]
-        }
-      }
-    ],
-    "Tri-Cities": [
-      {
-        "icao": "KPSC",
-        "lat": 46.2647,
-        "lon": -119.119,
-        "name": "Tri-Cities / Pasco",
-        "abs": {
-          "nbm": [
-            1128.49,
-            505.23
-          ],
-          "hrrr": [
-            882.74,
-            345.27
-          ],
-          "rrfs": [
-            882.74,
-            345.27
-          ]
-        }
-      }
-    ],
-    "Pasco": [
-      {
-        "icao": "KPSC",
-        "lat": 46.2647,
-        "lon": -119.119,
-        "name": "Tri-Cities / Pasco",
-        "abs": {
-          "nbm": [
-            1128.49,
-            505.23
-          ],
-          "hrrr": [
-            882.74,
-            345.27
-          ],
-          "rrfs": [
-            882.74,
-            345.27
-          ]
-        }
-      }
-    ],
-    "Walla Walla": [
-      {
-        "icao": "KALW",
-        "lat": 46.0948,
-        "lon": -118.289,
-        "name": "Walla Walla Rgnl",
-        "abs": {
-          "nbm": [
-            1115.88,
-            530.54
-          ],
-          "hrrr": [
-            871.64,
-            364.75
-          ],
-          "rrfs": [
-            871.64,
-            364.75
-          ]
-        }
-      }
-    ],
-    "Moses Lake": [
-      {
-        "icao": "KMWH",
-        "lat": 47.2086,
-        "lon": -119.3191,
-        "name": "Grant County Intl",
-        "abs": {
-          "nbm": [
-            1173.67,
-            506.78
-          ],
-          "hrrr": [
-            918.33,
-            348.54
-          ],
-          "rrfs": [
-            918.33,
-            348.54
-          ]
-        }
-      }
-    ],
-    "Vancouver": [
-      {
-        "icao": "KVUO",
-        "lat": 45.6204,
-        "lon": -122.6565,
-        "name": "Pearson Field (Vancouver WA)",
-        "abs": {
-          "nbm": [
-            1120.69,
-            385.71
-          ],
-          "hrrr": [
-            882.54,
-            250.19
-          ],
-          "rrfs": [
-            882.54,
-            250.19
-          ]
-        }
-      },
-      {
-        "icao": "CYVR",
-        "lat": 49.183,
-        "lon": -123.1682,
-        "name": "Vancouver Intl (BC)",
-        "abs": {
-          "nbm": [
-            1290.24,
-            404.27
-          ],
-          "hrrr": [
-            1014.78,
-            274.15
-          ],
-          "rrfs": [
-            1014.78,
-            274.15
-          ]
-        }
-      }
-    ],
-    "Everett": [
-      {
-        "icao": "KPAE",
-        "lat": 47.907,
-        "lon": -122.2816,
-        "name": "Paine Field",
-        "abs": {
-          "nbm": [
-            1224.42,
-            419.45
-          ],
-          "hrrr": [
-            962.52,
-            282.42
-          ],
-          "rrfs": [
-            962.52,
-            282.42
-          ]
-        }
-      }
-    ],
-    "Pullman": [
-      {
-        "icao": "KPUW",
-        "lat": 46.7439,
-        "lon": -117.1096,
-        "name": "Pullman-Moscow Rgnl",
-        "abs": {
-          "nbm": [
-            1139.73,
-            573.55
-          ],
-          "hrrr": [
-            888.73,
-            399.75
-          ],
-          "rrfs": [
-            888.73,
-            399.75
-          ]
-        }
-      }
-    ],
-    "Ellensburg": [
-      {
-        "icao": "KELN",
-        "lat": 47.033,
-        "lon": -120.5307,
-        "name": "Bowers Field",
-        "abs": {
-          "nbm": [
-            1172.63,
-            466.73
-          ],
-          "hrrr": [
-            919.39,
-            316.94
-          ],
-          "rrfs": [
-            919.39,
-            316.94
-          ]
-        }
-      }
-    ],
-    "Omak": [
-      {
-        "icao": "KOMK",
-        "lat": 48.4644,
-        "lon": -119.5181,
-        "name": "Omak",
-        "abs": {
-          "nbm": [
-            1233.88,
-            511.26
-          ],
-          "hrrr": [
-            965.38,
-            354.8
-          ],
-          "rrfs": [
-            965.38,
-            354.8
-          ]
-        }
-      }
-    ],
-    "Aberdeen": [
-      {
-        "icao": "KHQM",
-        "lat": 46.9712,
-        "lon": -123.9366,
-        "name": "Bowerman / Hoquiam",
-        "abs": {
-          "nbm": [
-            1191.76,
-            358.07
-          ],
-          "hrrr": [
-            940.28,
-            232.36
-          ],
-          "rrfs": [
-            940.28,
-            232.36
-          ]
-        }
-      }
-    ],
-    "Hoquiam": [
-      {
-        "icao": "KHQM",
-        "lat": 46.9712,
-        "lon": -123.9366,
-        "name": "Bowerman / Hoquiam",
-        "abs": {
-          "nbm": [
-            1191.76,
-            358.07
-          ],
-          "hrrr": [
-            940.28,
-            232.36
-          ],
-          "rrfs": [
-            940.28,
-            232.36
-          ]
-        }
-      }
-    ],
-    "Tacoma": [
-      {
-        "icao": "KTIW",
-        "lat": 47.2675,
-        "lon": -122.5761,
-        "name": "Tacoma Narrows",
-        "abs": {
-          "nbm": [
-            1196.43,
-            404.03
-          ],
-          "hrrr": [
-            941.37,
-            268.81
-          ],
-          "rrfs": [
-            941.37,
-            268.81
-          ]
-        }
-      }
-    ],
-    "Spokane Valley": [
-      {
-        "icao": "KSFF",
-        "lat": 47.6828,
-        "lon": -117.3226,
-        "name": "Felts Field",
-        "abs": {
-          "nbm": [
-            1184.92,
-            574.05
-          ],
-          "hrrr": [
-            924.31,
-            401.93
-          ],
-          "rrfs": [
-            924.31,
-            401.93
-          ]
-        }
-      }
-    ],
-    "Deer Park": [
-      {
-        "icao": "KDEW",
-        "lat": 47.9689,
-        "lon": -117.4211,
-        "name": "Deer Park",
-        "abs": {
-          "nbm": [
-            1198.93,
-            573.18
-          ],
-          "hrrr": [
-            935.34,
-            401.81
-          ],
-          "rrfs": [
-            935.34,
-            401.81
-          ]
-        }
-      }
-    ],
-    "Clarkston": [
-      {
-        "icao": "KLWS",
-        "lat": 46.3745,
-        "lon": -117.0154,
-        "name": "Lewiston-Nez Perce",
-        "abs": {
-          "nbm": [
-            1121.99,
-            573.74
-          ],
-          "hrrr": [
-            874.69,
-            399.2
-          ],
-          "rrfs": [
-            874.69,
-            399.2
-          ]
-        }
-      }
-    ],
-    "Portland": [
-      {
-        "icao": "KPDX",
-        "lat": 45.5908,
-        "lon": -122.6003,
-        "name": "Portland Intl",
-        "abs": {
-          "nbm": [
-            1118.95,
-            387.24
-          ],
-          "hrrr": [
-            881.08,
-            251.31
-          ],
-          "rrfs": [
-            881.08,
-            251.31
-          ]
-        }
-      }
-    ],
-    "Forks": [
-      {
-        "icao": "KUIL",
-        "lat": 47.9366,
-        "lon": -124.5626,
-        "name": "Quillayute State (serves Forks)",
-        "abs": {
-          "nbm": [
-            1241.02,
-            348.21
-          ],
-          "hrrr": [
-            979.56,
-            227.53
-          ],
-          "rrfs": [
-            979.56,
-            227.53
-          ]
-        }
-      }
-    ],
-    "Longview": [
-      {
-        "icao": "KKLS",
-        "lat": 46.12,
-        "lon": -122.9,
-        "name": "Kelso-Longview",
-        "abs": {
-          "nbm": [
-            1145.34,
-            382.68
-          ],
-          "hrrr": [
-            902.24,
-            249.15
-          ],
-          "rrfs": [
-            902.24,
-            249.15
-          ]
-        }
-      }
-    ],
-    "Kelso": [
-      {
-        "icao": "KKLS",
-        "lat": 46.12,
-        "lon": -122.9,
-        "name": "Kelso-Longview",
-        "abs": {
-          "nbm": [
-            1145.34,
-            382.68
-          ],
-          "hrrr": [
-            902.24,
-            249.15
-          ],
-          "rrfs": [
-            902.24,
-            249.15
-          ]
-        }
-      }
-    ],
-    "Mount Vernon": [
-      {
-        "icao": "KBVS",
-        "lat": 48.47,
-        "lon": -122.42,
-        "name": "Skagit Rgnl / Burlington-Mount Vernon",
-        "abs": {
-          "nbm": [
-            1251.75,
-            420.52
-          ],
-          "hrrr": [
-            983.87,
-            284.73
-          ],
-          "rrfs": [
-            983.87,
-            284.73
-          ]
-        }
-      }
-    ],
-    "Oak Harbor": [
-      {
-        "icao": "KOKH",
-        "lat": 48.2515,
-        "lon": -122.6737,
-        "name": "Oak Harbor",
-        "abs": {
-          "nbm": [
-            1243.11,
-            410.48
-          ],
-          "hrrr": [
-            977.65,
-            276.4
-          ],
-          "rrfs": [
-            977.65,
-            276.4
-          ]
-        }
-      }
-    ],
-    "Port Townsend": [
-      {
-        "icao": "0S9",
-        "lat": 48.0538,
-        "lon": -122.8106,
-        "name": "Jefferson County Intl",
-        "abs": {
-          "nbm": [
-            1234.72,
-            404.26
-          ],
-          "hrrr": [
-            971.42,
-            271.08
-          ],
-          "rrfs": [
-            971.42,
-            271.08
-          ]
-        }
-      }
-    ],
-    "Arlington": [
-      {
-        "icao": "KAWO",
-        "lat": 48.1608,
-        "lon": -122.159,
-        "name": "Arlington Muni",
-        "abs": {
-          "nbm": [
-            1235.54,
-            425.72
-          ],
-          "hrrr": [
-            970.91,
-            287.93
-          ],
-          "rrfs": [
-            970.91,
-            287.93
-          ]
-        }
-      }
-    ],
-    "Chehalis": [
-      {
-        "icao": "KCLS",
-        "lat": 46.677,
-        "lon": -122.9827,
-        "name": "Chehalis-Centralia",
-        "abs": {
-          "nbm": [
-            1171.66,
-            385.43
-          ],
-          "hrrr": [
-            922.88,
-            252.79
-          ],
-          "rrfs": [
-            922.88,
-            252.79
-          ]
-        }
-      }
-    ],
-    "Shelton": [
-      {
-        "icao": "KSHN",
-        "lat": 47.2336,
-        "lon": -123.1476,
-        "name": "Sanderson Field",
-        "abs": {
-          "nbm": [
-            1198.62,
-            385.63
-          ],
-          "hrrr": [
-            944.11,
-            254.45
-          ],
-          "rrfs": [
-            944.11,
-            254.45
-          ]
-        }
-      }
-    ],
-    "Winthrop": [
-      {
-        "icao": "S52",
-        "lat": 48.4249,
-        "lon": -120.1459,
-        "name": "Methow Valley / Winthrop",
-        "abs": {
-          "nbm": [
-            1235.66,
-            491.23
-          ],
-          "hrrr": [
-            967.71,
-            339.22
-          ],
-          "rrfs": [
-            967.71,
-            339.22
-          ]
-        }
-      }
-    ],
-    "Colville": [
-      {
-        "icao": "63S",
-        "lat": 48.5442,
-        "lon": -117.8835,
-        "name": "Colville Muni",
-        "abs": {
-          "nbm": [
-            1228.6,
-            563.2
-          ],
-          "hrrr": [
-            958.99,
-            395.2
-          ],
-          "rrfs": [
-            958.99,
-            395.2
-          ]
-        }
-      }
-    ],
-    "Pendleton": [
-      {
-        "icao": "KPDT",
-        "lat": 45.6951,
-        "lon": -118.8414,
-        "name": "Eastern Oregon Rgnl",
-        "abs": {
-          "nbm": [
-            1100.48,
-            509.46
-          ],
-          "hrrr": [
-            860.35,
-            347.36
-          ],
-          "rrfs": [
-            860.35,
-            347.36
-          ]
-        }
-      }
-    ],
-    "Friday Harbor": [
-      {
-        "icao": "KFHR",
-        "lat": 48.522,
-        "lon": -123.0244,
-        "name": "Friday Harbor",
-        "abs": {
-          "nbm": [
-            1258.11,
-            402.18
-          ],
-          "hrrr": [
-            989.83,
-            270.73
-          ],
-          "rrfs": [
-            989.83,
-            270.73
-          ]
-        }
-      }
-    ],
-    "Bremerton": [
-      {
-        "icao": "KPWT",
-        "lat": 47.4902,
-        "lon": -122.7648,
-        "name": "Bremerton National",
-        "abs": {
-          "nbm": [
-            1208.05,
-            400.22
-          ],
-          "hrrr": [
-            950.72,
-            266.45
-          ],
-          "rrfs": [
-            950.72,
-            266.45
-          ]
-        }
-      }
-    ],
-    "Renton": [
-      {
-        "icao": "KRNT",
-        "lat": 47.4931,
-        "lon": -122.2158,
-        "name": "Renton Muni",
-        "abs": {
-          "nbm": [
-            1204.63,
-            417.57
-          ],
-          "hrrr": [
-            947.09,
-            279.9
-          ],
-          "rrfs": [
-            947.09,
-            279.9
-          ]
-        }
-      }
-    ],
-    "Puyallup": [
-      {
-        "icao": "KPLU",
-        "lat": 47.1039,
-        "lon": -122.2872,
-        "name": "Pierce County-Thun Field",
-        "abs": {
-          "nbm": [
-            1186.93,
-            411.62
-          ],
-          "hrrr": [
-            933.49,
-            274.26
-          ],
-          "rrfs": [
-            933.49,
-            274.26
-          ]
-        }
-      }
-    ],
-    "Ephrata": [
-      {
-        "icao": "KEPH",
-        "lat": 47.3081,
-        "lon": -119.5147,
-        "name": "Ephrata Muni",
-        "abs": {
-          "nbm": [
-            1179.46,
-            501.42
-          ],
-          "hrrr": [
-            923.13,
-            344.58
-          ],
-          "rrfs": [
-            923.13,
-            344.58
-          ]
-        }
-      }
-    ],
-    "Sunnyside": [
-      {
-        "icao": "1S5",
-        "lat": 46.3271,
-        "lon": -119.9704,
-        "name": "Sunnyside Muni",
-        "abs": {
-          "nbm": [
-            1136.4,
-            478.43
-          ],
-          "hrrr": [
-            890.23,
-            324.44
-          ],
-          "rrfs": [
-            890.23,
-            324.44
-          ]
-        }
-      }
-    ],
-    "Davenport": [
-      {
-        "icao": "68S",
-        "lat": 47.6536,
-        "lon": -118.1689,
-        "name": "Davenport",
-        "abs": {
-          "nbm": [
-            1188.09,
-            546.99
-          ],
-          "hrrr": [
-            927.91,
-            380.8
-          ],
-          "rrfs": [
-            927.91,
-            380.8
-          ]
-        }
-      }
-    ],
-    "Astoria": [
-      {
-        "icao": "KAST",
-        "lat": 46.1569,
-        "lon": -123.8825,
-        "name": "Astoria Rgnl",
-        "abs": {
-          "nbm": [
-            1153.72,
-            351.63
-          ],
-          "hrrr": [
-            910.64,
-            225.07
-          ],
-          "rrfs": [
-            910.64,
-            225.07
-          ]
-        }
-      }
-    ],
-    "Hermiston": [
-      {
-        "icao": "KHRI",
-        "lat": 45.8258,
-        "lon": -119.2611,
-        "name": "Hermiston Muni",
-        "abs": {
-          "nbm": [
-            1108.96,
-            496.98
-          ],
-          "hrrr": [
-            867.64,
-            337.85
-          ],
-          "rrfs": [
-            867.64,
-            337.85
-          ]
-        }
-      }
-    ],
-    "The Dalles": [
-      {
-        "icao": "KDLS",
-        "lat": 45.6186,
-        "lon": -121.1673,
-        "name": "The Dalles Muni",
-        "abs": {
-          "nbm": [
-            1110.95,
-            433.68
-          ],
-          "hrrr": [
-            872.28,
-            287.73
-          ],
-          "rrfs": [
-            872.28,
-            287.73
-          ]
-        }
-      }
-    ],
-    "Coeur d'Alene": [
-      {
-        "icao": "KCOE",
-        "lat": 47.7743,
-        "lon": -116.8196,
-        "name": "Coeur d'Alene",
-        "abs": {
-          "nbm": [
-            1186.61,
-            590.7
-          ],
-          "hrrr": [
-            924.98,
-            415.09
-          ],
-          "rrfs": [
-            924.98,
-            415.09
-          ]
-        }
-      }
-    ],
-    "Sandpoint": [
-      {
-        "icao": "KSZT",
-        "lat": 48.2994,
-        "lon": -116.56,
-        "name": "Sandpoint",
-        "abs": {
-          "nbm": [
-            1210.11,
-            602.92
-          ],
-          "hrrr": [
-            942.95,
-            425.56
-          ],
-          "rrfs": [
-            942.95,
-            425.56
-          ]
-        }
-      }
-    ],
-    "Moscow": [
-      {
-        "icao": "KPUW",
-        "lat": 46.7439,
-        "lon": -117.1096,
-        "name": "Pullman-Moscow Rgnl",
-        "abs": {
-          "nbm": [
-            1139.73,
-            573.55
-          ],
-          "hrrr": [
-            888.73,
-            399.75
-          ],
-          "rrfs": [
-            888.73,
-            399.75
-          ]
-        }
-      }
-    ],
-    "Victoria": [
-      {
-        "icao": "CYYJ",
-        "lat": 48.6408,
-        "lon": -123.4328,
-        "name": "Victoria Intl",
-        "abs": {
-          "nbm": [
-            1266.39,
-            390.64
-          ],
-          "hrrr": [
-            996.95,
-            262.18
-          ],
-          "rrfs": [
-            996.95,
-            262.18
-          ]
-        }
-      }
-    ],
-    "Abbotsford": [
-      {
-        "icao": "CYXX",
-        "lat": 49.0274,
-        "lon": -122.3771,
-        "name": "Abbotsford",
-        "abs": {
-          "nbm": [
-            1277.79,
-            427.25
-          ],
-          "hrrr": [
-            1003.83,
-            291.37
-          ],
-          "rrfs": [
-            1003.83,
-            291.37
-          ]
-        }
-      }
-    ],
-    "Nanaimo": [
-      {
-        "icao": "CYCD",
-        "lat": 49.0516,
-        "lon": -123.8741,
-        "name": "Nanaimo",
-        "abs": {
-          "nbm": [
-            1288.69,
-            381.1
-          ],
-          "hrrr": [
-            1014.89,
-            256.01
-          ],
-          "rrfs": [
-            1014.89,
-            256.01
-          ]
-        }
-      }
-    ],
-    "Campbell River": [
-      {
-        "icao": "CYBL",
-        "lat": 49.9508,
-        "lon": -125.2708,
-        "name": "Campbell River",
-        "abs": {
-          "nbm": [
-            1340.8,
-            347.59
-          ],
-          "hrrr": [
-            1057.36,
-            233.05
-          ],
-          "rrfs": [
-            1057.36,
-            233.05
-          ]
-        }
-      }
-    ],
-    "Powell River": [
-      {
-        "icao": "CYPW",
-        "lat": 49.8342,
-        "lon": -124.5,
-        "name": "Powell River",
-        "abs": {
-          "nbm": [
-            1329.97,
-            369.93
-          ],
-          "hrrr": [
-            1047.63,
-            249.73
-          ],
-          "rrfs": [
-            1047.63,
-            249.73
-          ]
-        }
-      }
-    ],
-    "Tofino": [
-      {
-        "icao": "CYAZ",
-        "lat": 49.0796,
-        "lon": -125.7666,
-        "name": "Tofino / Long Beach",
-        "abs": {
-          "nbm": [
-            1303.09,
-            322.93
-          ],
-          "hrrr": [
-            1029.58,
-            211.57
-          ],
-          "rrfs": [
-            1029.58,
-            211.57
-          ]
-        }
-      }
-    ],
-    "Pemberton": [
-      {
-        "icao": "CYPS",
-        "lat": 50.3025,
-        "lon": -122.7378,
-        "name": "Pemberton",
-        "abs": {
-          "nbm": [
-            1340.74,
-            428.65
-          ],
-          "hrrr": [
-            1052.66,
-            295.83
-          ],
-          "rrfs": [
-            1052.66,
-            295.83
-          ]
-        }
-      }
-    ],
-    "Princeton": [
-      {
-        "icao": "CYDC",
-        "lat": 49.4667,
-        "lon": -120.5167,
-        "name": "Princeton",
-        "abs": {
-          "nbm": [
-            1287.25,
-            489.03
-          ],
-          "hrrr": [
-            1008.06,
-            339.96
-          ],
-          "rrfs": [
-            1008.06,
-            339.96
-          ]
-        }
-      }
-    ],
-    "Hope": [
-      {
-        "icao": "CYHE",
-        "lat": 49.3699,
-        "lon": -121.4936,
-        "name": "Hope",
-        "abs": {
-          "nbm": [
-            1288.52,
-            457.89
-          ],
-          "hrrr": [
-            1010.59,
-            315.8
-          ],
-          "rrfs": [
-            1010.59,
-            315.8
-          ]
-        }
-      }
-    ],
-    "Courtenay": [
-      {
-        "icao": "CYQQ",
-        "lat": 49.7108,
-        "lon": -124.8867,
-        "name": "Comox / Courtenay",
-        "abs": {
-          "nbm": [
-            1326.76,
-            356.78
-          ],
-          "hrrr": [
-            1045.91,
-            239.33
-          ],
-          "rrfs": [
-            1045.91,
-            239.33
-          ]
-        }
-      }
-    ],
-    "Comox": [
-      {
-        "icao": "CYQQ",
-        "lat": 49.7108,
-        "lon": -124.8867,
-        "name": "Comox",
-        "abs": {
-          "nbm": [
-            1326.76,
-            356.78
-          ],
-          "hrrr": [
-            1045.91,
-            239.33
-          ],
-          "rrfs": [
-            1045.91,
-            239.33
-          ]
-        }
-      }
-    ],
-    "Squamish": [
-      {
-        "icao": "CWSK",
-        "lat": 49.7832,
-        "lon": -123.1612,
-        "name": "Squamish",
-        "abs": {
-          "nbm": [
-            1318.68,
-            410.49
-          ],
-          "hrrr": [
-            1036.55,
-            280.56
-          ],
-          "rrfs": [
-            1036.55,
-            280.56
-          ]
-        }
-      }
-    ],
-    "Coupeville": [
-      {
-        "icao": "KNRA",
-        "lat": 48.1833,
-        "lon": -122.6333,
-        "name": "Coupeville Naval (5.7 km)",
-        "abs": {
-          "nbm": [
-            1239.64,
-            411.08
-          ],
-          "hrrr": [
-            974.9,
-            276.69
-          ],
-          "rrfs": [
-            974.9,
-            276.69
-          ]
-        }
-      }
-    ],
-    "Burlington": [
-      {
-        "icao": "KBVS",
-        "lat": 48.47,
-        "lon": -122.42,
-        "name": "BURLINGTON/MT_VE (7.0 km)",
-        "abs": {
-          "nbm": [
-            1251.75,
-            420.52
-          ],
-          "hrrr": [
-            983.87,
-            284.73
-          ],
-          "rrfs": [
-            983.87,
-            284.73
-          ]
-        }
-      }
-    ],
-    "Boise": [
-      {
-        "icao": "KBOI",
-        "lat": 43.5667,
-        "lon": -116.2406,
-        "name": "BOISE MUNICIPAL (4.8 km)",
-        "abs": {
-          "nbm": [
-            988.23,
-            578.19
-          ],
-          "hrrr": [
-            767.95,
-            397.6
-          ],
-          "rrfs": [
-            767.95,
-            397.6
-          ]
-        }
-      }
-    ],
-    "Salem": [
-      {
-        "icao": "KSLE",
-        "lat": 44.9095,
-        "lon": -123.0025,
-        "name": "SALEM/MCNARY (2.7 km)",
-        "abs": {
-          "nbm": [
-            1090.39,
-            367.75
-          ],
-          "hrrr": [
-            859.47,
-            234.23
-          ],
-          "rrfs": [
-            859.47,
-            234.23
-          ]
-        }
-      }
-    ],
-    "Eugene": [
-      {
-        "icao": "KEUG",
-        "lat": 44.1246,
-        "lon": -123.212,
-        "name": "EUGENE/MAHLON SWEET (12.2 km)",
-        "abs": {
-          "nbm": [
-            1056.01,
-            353.4
-          ],
-          "hrrr": [
-            832.87,
-            220.84
-          ],
-          "rrfs": [
-            832.87,
-            220.84
-          ]
-        }
-      }
-    ],
-    "Kelowna": [
-      {
-        "icao": "CYLW",
-        "lat": 49.9535,
-        "lon": -119.3748,
-        "name": "KELOWNA (9.8 km)",
-        "abs": {
-          "nbm": [
-            1303.94,
-            528.63
-          ],
-          "hrrr": [
-            1019.19,
-            371.51
-          ],
-          "rrfs": [
-            1019.19,
-            371.51
-          ]
-        }
-      }
-    ],
-    "Medford": [
-      {
-        "icao": "KMFR",
-        "lat": 42.3811,
-        "lon": -122.8722,
-        "name": "MEDFORD/JACKSON CO. (6.0 km)",
-        "abs": {
-          "nbm": [
-            974.75,
-            348.04
-          ],
-          "hrrr": [
-            767.97,
-            211.92
-          ],
-          "rrfs": [
-            767.97,
-            211.92
-          ]
-        }
-      }
-    ],
-    "Idaho Falls": [
-      {
-        "icao": "KIDA",
-        "lat": 43.5137,
-        "lon": -112.0708,
-        "name": "IDAHO FALLS/FANNING (6.0 km)",
-        "abs": {
-          "nbm": [
-            966.08,
-            716.47
-          ],
-          "hrrr": [
-            745.77,
-            507.88
-          ],
-          "rrfs": [
-            745.77,
-            507.88
-          ]
-        }
-      }
-    ],
-    "Bend": [
-      {
-        "icao": "KBDN",
-        "lat": 44.0946,
-        "lon": -121.2002,
-        "name": "Bend (9.8 km)",
-        "abs": {
-          "nbm": [
-            1041.26,
-            418.94
-          ],
-          "hrrr": [
-            817.52,
-            272.42
-          ],
-          "rrfs": [
-            817.52,
-            272.42
-          ]
-        }
-      }
-    ],
-    "Kamloops": [
-      {
-        "icao": "CYKA",
-        "lat": 50.7022,
-        "lon": -120.4419,
-        "name": "KAMLOOPS (8.6 km)",
-        "abs": {
-          "nbm": [
-            1346.01,
-            502.58
-          ],
-          "hrrr": [
-            1052.97,
-            353.29
-          ],
-          "rrfs": [
-            1052.97,
-            353.29
-          ]
-        }
-      }
-    ],
-    "Pocatello": [
-      {
-        "icao": "KPIH",
-        "lat": 42.9098,
-        "lon": -112.5959,
-        "name": "POCATELLO MUNICIPAL (13.0 km)",
-        "abs": {
-          "nbm": [
-            940.64,
-            695.37
-          ],
-          "hrrr": [
-            725.89,
-            490.22
-          ],
-          "rrfs": [
-            725.89,
-            490.22
-          ]
-        }
-      }
-    ],
-    "Lewiston": [
-      {
-        "icao": "KLWS",
-        "lat": 46.3745,
-        "lon": -117.0154,
-        "name": "Lewiston (4.7 km)",
-        "abs": {
-          "nbm": [
-            1121.99,
-            573.74
-          ],
-          "hrrr": [
-            874.69,
-            399.2
-          ],
-          "rrfs": [
-            874.69,
-            399.2
-          ]
-        }
-      }
-    ],
-    "Klamath Falls": [
-      {
-        "icao": "KLMT",
-        "lat": 42.1469,
-        "lon": -121.7242,
-        "name": "KLAMATH FALLS/KINGS (9.9 km)",
-        "abs": {
-          "nbm": [
-            956.4,
-            384.15
-          ],
-          "hrrr": [
-            751.18,
-            240.03
-          ],
-          "rrfs": [
-            751.18,
-            240.03
-          ]
-        }
-      }
-    ],
-    "Caldwell": [
-      {
-        "icao": "KEUL",
-        "lat": 43.6419,
-        "lon": -116.6358,
-        "name": "CALDWELL (3.5 km)",
-        "abs": {
-          "nbm": [
-            993.76,
-            565.64
-          ],
-          "hrrr": [
-            772.87,
-            387.74
-          ],
-          "rrfs": [
-            772.87,
-            387.74
-          ]
-        }
-      }
-    ],
-    "Corvallis": [
-      {
-        "icao": "KCVO",
-        "lat": 44.4971,
-        "lon": -123.2895,
-        "name": "Corvallis Muni (8.4 km)",
-        "abs": {
-          "nbm": [
-            1073.52,
-            354.46
-          ],
-          "hrrr": [
-            846.78,
-            222.68
-          ],
-          "rrfs": [
-            846.78,
-            222.68
-          ]
-        }
-      }
-    ],
-    "Albany": [
-      {
-        "icao": "KS12",
-        "lat": 44.6378,
-        "lon": -123.0594,
-        "name": "Albany (3.0 km)",
-        "abs": {
-          "nbm": [
-            1078.36,
-            363.29
-          ],
-          "hrrr": [
-            850.14,
-            230.0
-          ],
-          "rrfs": [
-            850.14,
-            230.0
-          ]
-        }
-      }
-    ],
-    "Twin Falls": [
-      {
-        "icao": "KTWF",
-        "lat": 42.4818,
-        "lon": -114.4878,
-        "name": "TWIN FALLS/JOSLIN (9.1 km)",
-        "abs": {
-          "nbm": [
-            929.84,
-            629.2
-          ],
-          "hrrr": [
-            719.18,
-            436.57
-          ],
-          "rrfs": [
-            719.18,
-            436.57
-          ]
-        }
-      }
-    ],
-    "Grants Pass": [
-      {
-        "icao": "3S8",
-        "lat": 42.509,
-        "lon": -123.3886,
-        "name": "Grants Pass (9.2 km)",
-        "abs": {
-          "nbm": [
-            984.12,
-            332.09
-          ],
-          "hrrr": [
-            776.43,
-            199.62
-          ],
-          "rrfs": [
-            776.43,
-            199.62
-          ]
-        }
-      }
-    ],
-    "Richland": [
-      {
-        "icao": "KRLD",
-        "lat": 46.3015,
-        "lon": -119.3012,
-        "name": "Richland (1.3 km)",
-        "abs": {
-          "nbm": [
-            1131.26,
-            499.69
-          ],
-          "hrrr": [
-            885.18,
-            341.01
-          ],
-          "rrfs": [
-            885.18,
-            341.01
-          ]
-        }
-      }
-    ],
-    "Penticton": [
-      {
-        "icao": "CYYF",
-        "lat": 49.4599,
-        "lon": -119.6057,
-        "name": "PENTICTON (4.8 km)",
-        "abs": {
-          "nbm": [
-            1281.65,
-            517.19
-          ],
-          "hrrr": [
-            1002.38,
-            361.61
-          ],
-          "rrfs": [
-            1002.38,
-            361.61
-          ]
-        }
-      }
-    ],
-    "Roseburg": [
-      {
-        "icao": "KRBG",
-        "lat": 43.2388,
-        "lon": -123.3559,
-        "name": "ROSEBURG MUNICIPAL (2.3 km)",
-        "abs": {
-          "nbm": [
-            1016.83,
-            340.17
-          ],
-          "hrrr": [
-            802.25,
-            208.0
-          ],
-          "rrfs": [
-            802.25,
-            208.0
-          ]
-        }
-      }
-    ],
-    "Cranbrook": [
-      {
-        "icao": "CYXC",
-        "lat": 49.6122,
-        "lon": -115.7819,
-        "name": "CRANBROOK A (10.7 km)",
-        "abs": {
-          "nbm": [
-            1268.88,
-            637.13
-          ],
-          "hrrr": [
-            987.58,
-            454.42
-          ],
-          "rrfs": [
-            987.58,
-            454.42
-          ]
-        }
-      }
-    ],
-    "La Grande": [
-      {
-        "icao": "KLGD",
-        "lat": 45.2902,
-        "lon": -118.0071,
-        "name": "LA GRANDE (AWOS) (7.4 km)",
-        "abs": {
-          "nbm": [
-            1077.03,
-            533.24
-          ],
-          "hrrr": [
-            840.69,
-            365.24
-          ],
-          "rrfs": [
-            840.69,
-            365.24
-          ]
-        }
-      }
-    ]
-  }
+ "note": "Shared town-to-airport sample pins (ASOS/AWOS). Labels stay at the town; numbers read at these coordinates in every view and model. 12-07-26: pins flagged stn:true are verified ASOS/AWOS stations (aviationweather.gov stations list, METAR sites) at the station's own coordinates; the town dot and the label anchor sit there too (temp_maps.town_dot_ll). Pins without stn keep the town dot and the old readout point.",
+ "ksea_note": "Seattle samples KSEA SeaTac at 47.4447, -122.3144 (IEM/NWS). FAA ARP is about 47.449, -122.309.",
+ "towns": {
+  "Seattle": [
+   {
+    "icao": "KSEA",
+    "lat": 47.44467,
+    "lon": -122.31442,
+    "name": "Seattle-Tacoma Intl",
+    "abs": {
+     "nbm": [
+      1203.0,
+      414.0
+     ],
+     "hrrr": [
+      946.0,
+      277.0
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Port Angeles": [
+   {
+    "icao": "KCLM",
+    "lat": 48.12193,
+    "lon": -123.50657,
+    "name": "Port Angeles / William R. Fairchild",
+    "abs": {
+     "nbm": [
+      1242.51,
+      383.14
+     ],
+     "hrrr": [
+      978.69,
+      254.97
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Spokane": [
+   {
+    "icao": "KGEG",
+    "lat": 47.62169,
+    "lon": -117.52796,
+    "name": "Spokane Intl",
+    "abs": {
+     "nbm": [
+      1183.13,
+      567.05
+     ],
+     "hrrr": [
+      923.18,
+      396.37
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Yakima": [
+   {
+    "icao": "KYKM",
+    "lat": 46.56398,
+    "lon": -120.53489,
+    "name": "Yakima Air Terminal",
+    "abs": {
+     "nbm": [
+      1150.81,
+      462.44
+     ],
+     "hrrr": [
+      902.39,
+      312.49
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Wenatchee": [
+   {
+    "icao": "KEAT",
+    "lat": 47.39748,
+    "lon": -120.20126,
+    "name": "Pangborn Memorial",
+    "abs": {
+     "nbm": [
+      1187.68,
+      480.42
+     ],
+     "hrrr": [
+      930.58,
+      328.44
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Olympia": [
+   {
+    "icao": "KOLM",
+    "lat": 46.97371,
+    "lon": -122.90494,
+    "name": "Olympia Rgnl",
+    "abs": {
+     "nbm": [
+      1184.92,
+      390.78
+     ],
+     "hrrr": [
+      933.04,
+      257.74
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Bellingham": [
+   {
+    "icao": "KBLI",
+    "lat": 48.7991,
+    "lon": -122.5407,
+    "name": "Bellingham Intl",
+    "abs": {
+     "nbm": [
+      1268.04,
+      419.95
+     ],
+     "hrrr": [
+      996.62,
+      285.16
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Tri-Cities": [
+   {
+    "icao": "KPSC",
+    "lat": 46.2695,
+    "lon": -119.11817,
+    "name": "Tri-Cities / Pasco",
+    "abs": {
+     "nbm": [
+      1128.71,
+      505.3
+     ],
+     "hrrr": [
+      882.91,
+      345.33
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Pasco": [
+   {
+    "icao": "KPSC",
+    "lat": 46.2695,
+    "lon": -119.11817,
+    "name": "Tri-Cities / Pasco",
+    "abs": {
+     "nbm": [
+      1128.71,
+      505.3
+     ],
+     "hrrr": [
+      882.91,
+      345.33
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Walla Walla": [
+   {
+    "icao": "KALW",
+    "lat": 46.09457,
+    "lon": -118.28572,
+    "name": "Walla Walla Rgnl",
+    "abs": {
+     "nbm": [
+      1115.85,
+      530.64
+     ],
+     "hrrr": [
+      871.61,
+      364.83
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Moses Lake": [
+   {
+    "icao": "KMWH",
+    "lat": 47.19295,
+    "lon": -119.31459,
+    "name": "Grant County Intl",
+    "abs": {
+     "nbm": [
+      1172.91,
+      506.79
+     ],
+     "hrrr": [
+      917.73,
+      348.52
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Vancouver": [
+   {
+    "icao": "KVUO",
+    "lat": 45.62102,
+    "lon": -122.65421,
+    "name": "Pearson Field (Vancouver WA)",
+    "abs": {
+     "nbm": [
+      1120.7,
+      385.79
+     ],
+     "hrrr": [
+      882.55,
+      250.25
+     ]
+    },
+    "stn": true
+   },
+   {
+    "icao": "CYVR",
+    "lat": 49.183,
+    "lon": -123.168,
+    "name": "Vancouver Intl (BC)",
+    "abs": {
+     "nbm": [
+      1290.24,
+      404.28
+     ],
+     "hrrr": [
+      1014.78,
+      274.15
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Everett": [
+   {
+    "icao": "KPAE",
+    "lat": 47.92323,
+    "lon": -122.28308,
+    "name": "Paine Field",
+    "abs": {
+     "nbm": [
+      1225.19,
+      419.56
+     ],
+     "hrrr": [
+      963.12,
+      282.55
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Pullman": [
+   {
+    "icao": "KPUW",
+    "lat": 46.74377,
+    "lon": -117.11582,
+    "name": "Pullman-Moscow Rgnl",
+    "abs": {
+     "nbm": [
+      1139.76,
+      573.35
+     ],
+     "hrrr": [
+      888.76,
+      399.59
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Ellensburg": [
+   {
+    "icao": "KELN",
+    "lat": 47.03376,
+    "lon": -120.53135,
+    "name": "Bowers Field",
+    "abs": {
+     "nbm": [
+      1172.67,
+      466.72
+     ],
+     "hrrr": [
+      919.43,
+      316.93
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Omak": [
+   {
+    "icao": "KOMK",
+    "lat": 48.46114,
+    "lon": -119.52091,
+    "name": "Omak",
+    "abs": {
+     "nbm": [
+      1233.74,
+      511.14
+     ],
+     "hrrr": [
+      965.28,
+      354.7
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Aberdeen": [
+   {
+    "icao": "KHQM",
+    "lat": 46.97288,
+    "lon": -123.93079,
+    "name": "Bowerman / Hoquiam",
+    "abs": {
+     "nbm": [
+      1191.8,
+      358.27
+     ],
+     "hrrr": [
+      940.3,
+      232.52
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Hoquiam": [
+   {
+    "icao": "KHQM",
+    "lat": 46.97288,
+    "lon": -123.93079,
+    "name": "Bowerman / Hoquiam",
+    "abs": {
+     "nbm": [
+      1191.8,
+      358.27
+     ],
+     "hrrr": [
+      940.3,
+      232.52
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Tacoma": [
+   {
+    "icao": "KTIW",
+    "lat": 47.26744,
+    "lon": -122.57624,
+    "name": "Tacoma Narrows",
+    "abs": {
+     "nbm": [
+      1196.43,
+      404.03
+     ],
+     "hrrr": [
+      941.37,
+      268.8
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Spokane Valley": [
+   {
+    "icao": "KSFF",
+    "lat": 47.68575,
+    "lon": -117.32142,
+    "name": "Felts Field",
+    "abs": {
+     "nbm": [
+      1185.05,
+      574.11
+     ],
+     "hrrr": [
+      924.41,
+      401.99
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Deer Park": [
+   {
+    "icao": "KDEW",
+    "lat": 47.97416,
+    "lon": -117.42921,
+    "name": "Deer Park",
+    "abs": {
+     "nbm": [
+      1199.22,
+      572.96
+     ],
+     "hrrr": [
+      935.58,
+      401.65
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Clarkston": [
+   {
+    "icao": "KLWS",
+    "lat": 46.37458,
+    "lon": -117.01531,
+    "name": "Lewiston-Nez Perce",
+    "abs": {
+     "nbm": [
+      1121.99,
+      573.75
+     ],
+     "hrrr": [
+      874.7,
+      399.21
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Portland": [
+   {
+    "icao": "KPDX",
+    "lat": 45.59578,
+    "lon": -122.60917,
+    "name": "Portland Intl",
+    "abs": {
+     "nbm": [
+      1119.24,
+      387.0
+     ],
+     "hrrr": [
+      881.32,
+      251.13
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Forks": [
+   {
+    "icao": "KUIL",
+    "lat": 47.93695,
+    "lon": -124.55757,
+    "name": "Quillayute State (serves Forks)",
+    "abs": {
+     "nbm": [
+      1241.0,
+      348.37
+     ],
+     "hrrr": [
+      979.54,
+      227.65
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Longview": [
+   {
+    "icao": "KKLS",
+    "lat": 46.118,
+    "lon": -122.898,
+    "name": "Kelso-Longview",
+    "abs": {
+     "nbm": [
+      1145.24,
+      382.73
+     ],
+     "hrrr": [
+      902.16,
+      249.18
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Kelso": [
+   {
+    "icao": "KKLS",
+    "lat": 46.118,
+    "lon": -122.898,
+    "name": "Kelso-Longview",
+    "abs": {
+     "nbm": [
+      1145.24,
+      382.73
+     ],
+     "hrrr": [
+      902.16,
+      249.18
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Mount Vernon": [
+   {
+    "icao": "KBVS",
+    "lat": 48.46958,
+    "lon": -122.41892,
+    "name": "Skagit Rgnl / Burlington-Mount Vernon",
+    "abs": {
+     "nbm": [
+      1251.72,
+      420.55
+     ],
+     "hrrr": [
+      983.84,
+      284.75
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Oak Harbor": [
+   {
+    "icao": "KNUW",
+    "lat": 48.355,
+    "lon": -122.664,
+    "name": "Whidbey Island NAS (Ault Field)",
+    "abs": {
+     "nbm": [
+      1247.91,
+      411.79
+     ],
+     "hrrr": [
+      981.33,
+      277.69
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Port Townsend": [
+   {
+    "icao": "0S9",
+    "lat": 48.0538,
+    "lon": -122.8106,
+    "name": "Jefferson County Intl",
+    "abs": {
+     "nbm": [
+      1234.72,
+      404.26
+     ],
+     "hrrr": [
+      971.42,
+      271.08
+     ],
+     "rrfs": [
+      971.42,
+      271.08
+     ]
+    }
+   }
+  ],
+  "Arlington": [
+   {
+    "icao": "KAWO",
+    "lat": 48.15839,
+    "lon": -122.15914,
+    "name": "Arlington Muni",
+    "abs": {
+     "nbm": [
+      1235.43,
+      425.69
+     ],
+     "hrrr": [
+      970.82,
+      287.9
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Chehalis": [
+   {
+    "icao": "KCLS",
+    "lat": 46.67745,
+    "lon": -122.98571,
+    "name": "Chehalis-Centralia",
+    "abs": {
+     "nbm": [
+      1171.7,
+      385.34
+     ],
+     "hrrr": [
+      922.92,
+      252.72
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Shelton": [
+   {
+    "icao": "KSHN",
+    "lat": 47.23843,
+    "lon": -123.14151,
+    "name": "Sanderson Field",
+    "abs": {
+     "nbm": [
+      1198.8,
+      385.87
+     ],
+     "hrrr": [
+      944.24,
+      254.65
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Winthrop": [
+   {
+    "icao": "S52",
+    "lat": 48.4249,
+    "lon": -120.1459,
+    "name": "Methow Valley / Winthrop",
+    "abs": {
+     "nbm": [
+      1235.66,
+      491.23
+     ],
+     "hrrr": [
+      967.71,
+      339.22
+     ],
+     "rrfs": [
+      967.71,
+      339.22
+     ]
+    }
+   }
+  ],
+  "Colville": [
+   {
+    "icao": "63S",
+    "lat": 48.5442,
+    "lon": -117.8835,
+    "name": "Colville Muni",
+    "abs": {
+     "nbm": [
+      1228.6,
+      563.2
+     ],
+     "hrrr": [
+      958.99,
+      395.2
+     ],
+     "rrfs": [
+      958.99,
+      395.2
+     ]
+    }
+   }
+  ],
+  "Pendleton": [
+   {
+    "icao": "KPDT",
+    "lat": 45.69751,
+    "lon": -118.83445,
+    "name": "Eastern Oregon Rgnl",
+    "abs": {
+     "nbm": [
+      1100.55,
+      509.7
+     ],
+     "hrrr": [
+      860.39,
+      347.56
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Friday Harbor": [
+   {
+    "icao": "KFHR",
+    "lat": 48.51997,
+    "lon": -123.02642,
+    "name": "Friday Harbor",
+    "abs": {
+     "nbm": [
+      1258.03,
+      402.09
+     ],
+     "hrrr": [
+      989.77,
+      270.66
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Bremerton": [
+   {
+    "icao": "KPWT",
+    "lat": 47.49416,
+    "lon": -122.7594,
+    "name": "Bremerton National",
+    "abs": {
+     "nbm": [
+      1208.2,
+      400.43
+     ],
+     "hrrr": [
+      950.82,
+      266.62
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Renton": [
+   {
+    "icao": "KRNT",
+    "lat": 47.49512,
+    "lon": -122.21443,
+    "name": "Renton Muni",
+    "abs": {
+     "nbm": [
+      1204.71,
+      417.64
+     ],
+     "hrrr": [
+      947.15,
+      279.95
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Puyallup": [
+   {
+    "icao": "KPLU",
+    "lat": 47.10048,
+    "lon": -122.28526,
+    "name": "Pierce County-Thun Field",
+    "abs": {
+     "nbm": [
+      1186.76,
+      411.65
+     ],
+     "hrrr": [
+      933.35,
+      274.28
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Ephrata": [
+   {
+    "icao": "KEPH",
+    "lat": 47.30777,
+    "lon": -119.5155,
+    "name": "Ephrata Muni",
+    "abs": {
+     "nbm": [
+      1179.45,
+      501.39
+     ],
+     "hrrr": [
+      923.12,
+      344.56
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Sunnyside": [
+   {
+    "icao": "1S5",
+    "lat": 46.3271,
+    "lon": -119.9704,
+    "name": "Sunnyside Muni",
+    "abs": {
+     "nbm": [
+      1136.4,
+      478.43
+     ],
+     "hrrr": [
+      890.23,
+      324.44
+     ],
+     "rrfs": [
+      890.23,
+      324.44
+     ]
+    }
+   }
+  ],
+  "Davenport": [
+   {
+    "icao": "68S",
+    "lat": 47.6536,
+    "lon": -118.1689,
+    "name": "Davenport",
+    "abs": {
+     "nbm": [
+      1188.09,
+      546.99
+     ],
+     "hrrr": [
+      927.91,
+      380.8
+     ],
+     "rrfs": [
+      927.91,
+      380.8
+     ]
+    }
+   }
+  ],
+  "Astoria": [
+   {
+    "icao": "KAST",
+    "lat": 46.15695,
+    "lon": -123.88326,
+    "name": "Astoria Rgnl",
+    "abs": {
+     "nbm": [
+      1153.73,
+      351.61
+     ],
+     "hrrr": [
+      910.65,
+      225.05
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Hermiston": [
+   {
+    "icao": "KHRI",
+    "lat": 45.82589,
+    "lon": -119.26121,
+    "name": "Hermiston Muni",
+    "abs": {
+     "nbm": [
+      1108.96,
+      496.98
+     ],
+     "hrrr": [
+      867.64,
+      337.85
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "The Dalles": [
+   {
+    "icao": "KDLS",
+    "lat": 45.61901,
+    "lon": -121.16571,
+    "name": "The Dalles Muni",
+    "abs": {
+     "nbm": [
+      1110.96,
+      433.73
+     ],
+     "hrrr": [
+      872.28,
+      287.77
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Coeur d'Alene": [
+   {
+    "icao": "KCOE",
+    "lat": 47.77187,
+    "lon": -116.83324,
+    "name": "Coeur d'Alene",
+    "abs": {
+     "nbm": [
+      1186.57,
+      590.25
+     ],
+     "hrrr": [
+      924.97,
+      414.73
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Sandpoint": [
+   {
+    "icao": "KSZT",
+    "lat": 48.2945,
+    "lon": -116.56747,
+    "name": "Sandpoint",
+    "abs": {
+     "nbm": [
+      1209.92,
+      602.64
+     ],
+     "hrrr": [
+      942.81,
+      425.34
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Moscow": [
+   {
+    "icao": "KPUW",
+    "lat": 46.74377,
+    "lon": -117.11582,
+    "name": "Pullman-Moscow Rgnl",
+    "abs": {
+     "nbm": [
+      1139.76,
+      573.35
+     ],
+     "hrrr": [
+      888.76,
+      399.59
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Victoria": [
+   {
+    "icao": "CYYJ",
+    "lat": 48.642,
+    "lon": -123.433,
+    "name": "Victoria Intl",
+    "abs": {
+     "nbm": [
+      1266.45,
+      390.64
+     ],
+     "hrrr": [
+      996.99,
+      262.19
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Abbotsford": [
+   {
+    "icao": "CYXX",
+    "lat": 49.027,
+    "lon": -122.377,
+    "name": "Abbotsford",
+    "abs": {
+     "nbm": [
+      1277.77,
+      427.25
+     ],
+     "hrrr": [
+      1003.82,
+      291.37
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Nanaimo": [
+   {
+    "icao": "CYCD",
+    "lat": 49.052,
+    "lon": -123.874,
+    "name": "Nanaimo",
+    "abs": {
+     "nbm": [
+      1288.71,
+      381.11
+     ],
+     "hrrr": [
+      1014.9,
+      256.02
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Campbell River": [
+   {
+    "icao": "CYBL",
+    "lat": 49.951,
+    "lon": -125.269,
+    "name": "Campbell River",
+    "abs": {
+     "nbm": [
+      1340.8,
+      347.64
+     ],
+     "hrrr": [
+      1057.35,
+      233.1
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Powell River": [
+   {
+    "icao": "CYPW",
+    "lat": 49.835,
+    "lon": -124.499,
+    "name": "Powell River",
+    "abs": {
+     "nbm": [
+      1330.01,
+      369.97
+     ],
+     "hrrr": [
+      1047.65,
+      249.76
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Tofino": [
+   {
+    "icao": "CYAZ",
+    "lat": 49.08,
+    "lon": -125.767,
+    "name": "Tofino / Long Beach",
+    "abs": {
+     "nbm": [
+      1303.11,
+      322.92
+     ],
+     "hrrr": [
+      1029.6,
+      211.57
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Pemberton": [
+   {
+    "icao": "CYPS",
+    "lat": 50.3025,
+    "lon": -122.7378,
+    "name": "Pemberton",
+    "abs": {
+     "nbm": [
+      1340.74,
+      428.65
+     ],
+     "hrrr": [
+      1052.66,
+      295.83
+     ],
+     "rrfs": [
+      1052.66,
+      295.83
+     ]
+    }
+   }
+  ],
+  "Princeton": [
+   {
+    "icao": "CYDC",
+    "lat": 49.468,
+    "lon": -120.514,
+    "name": "Princeton",
+    "abs": {
+     "nbm": [
+      1287.3,
+      489.12
+     ],
+     "hrrr": [
+      1008.09,
+      340.04
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Hope": [
+   {
+    "icao": "CYHE",
+    "lat": 49.37,
+    "lon": -121.493,
+    "name": "Hope",
+    "abs": {
+     "nbm": [
+      1288.52,
+      457.91
+     ],
+     "hrrr": [
+      1010.59,
+      315.81
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Courtenay": [
+   {
+    "icao": "CYQQ",
+    "lat": 49.712,
+    "lon": -124.895,
+    "name": "Comox / Courtenay",
+    "abs": {
+     "nbm": [
+      1326.87,
+      356.53
+     ],
+     "hrrr": [
+      1046.01,
+      239.15
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Comox": [
+   {
+    "icao": "CYQQ",
+    "lat": 49.712,
+    "lon": -124.895,
+    "name": "Comox",
+    "abs": {
+     "nbm": [
+      1326.87,
+      356.53
+     ],
+     "hrrr": [
+      1046.01,
+      239.15
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Squamish": [
+   {
+    "icao": "CWSK",
+    "lat": 49.783,
+    "lon": -123.161,
+    "name": "Squamish",
+    "abs": {
+     "nbm": [
+      1318.67,
+      410.49
+     ],
+     "hrrr": [
+      1036.54,
+      280.56
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Coupeville": [
+   {
+    "icao": "KNRA",
+    "lat": 48.1833,
+    "lon": -122.6333,
+    "name": "Coupeville Naval (5.7 km)",
+    "abs": {
+     "nbm": [
+      1239.64,
+      411.08
+     ],
+     "hrrr": [
+      974.9,
+      276.69
+     ],
+     "rrfs": [
+      974.9,
+      276.69
+     ]
+    }
+   }
+  ],
+  "Burlington": [
+   {
+    "icao": "KBVS",
+    "lat": 48.46958,
+    "lon": -122.41892,
+    "name": "BURLINGTON/MT_VE (7.0 km)",
+    "abs": {
+     "nbm": [
+      1251.72,
+      420.55
+     ],
+     "hrrr": [
+      983.84,
+      284.75
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Boise": [
+   {
+    "icao": "KBOI",
+    "lat": 43.56704,
+    "lon": -116.24061,
+    "name": "BOISE MUNICIPAL (4.8 km)",
+    "abs": {
+     "nbm": [
+      988.24,
+      578.19
+     ],
+     "hrrr": [
+      767.97,
+      397.6
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Salem": [
+   {
+    "icao": "KSLE",
+    "lat": 44.90489,
+    "lon": -123.00104,
+    "name": "SALEM/MCNARY (2.7 km)",
+    "abs": {
+     "nbm": [
+      1090.17,
+      367.75
+     ],
+     "hrrr": [
+      859.3,
+      234.22
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Eugene": [
+   {
+    "icao": "KEUG",
+    "lat": 44.13313,
+    "lon": -123.21562,
+    "name": "EUGENE/MAHLON SWEET (12.2 km)",
+    "abs": {
+     "nbm": [
+      1056.43,
+      353.36
+     ],
+     "hrrr": [
+      833.2,
+      220.83
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Kelowna": [
+   {
+    "icao": "CYLW",
+    "lat": 49.953,
+    "lon": -119.375,
+    "name": "KELOWNA (9.8 km)",
+    "abs": {
+     "nbm": [
+      1303.92,
+      528.62
+     ],
+     "hrrr": [
+      1019.17,
+      371.51
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Medford": [
+   {
+    "icao": "KMFR",
+    "lat": 42.37503,
+    "lon": -122.87702,
+    "name": "MEDFORD/JACKSON CO. (6.0 km)",
+    "abs": {
+     "nbm": [
+      974.51,
+      347.82
+     ],
+     "hrrr": [
+      767.79,
+      211.73
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Idaho Falls": [
+   {
+    "icao": "KIDA",
+    "lat": 43.52042,
+    "lon": -112.06755,
+    "name": "IDAHO FALLS/FANNING (6.0 km)",
+    "abs": {
+     "nbm": [
+      966.37,
+      716.62
+     ],
+     "hrrr": [
+      746.01,
+      508.0
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Bend": [
+   {
+    "icao": "KBDN",
+    "lat": 44.10056,
+    "lon": -121.19837,
+    "name": "Bend (9.8 km)",
+    "abs": {
+     "nbm": [
+      1041.52,
+      419.05
+     ],
+     "hrrr": [
+      817.72,
+      272.52
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Kamloops": [
+   {
+    "icao": "CYKA",
+    "lat": 50.704,
+    "lon": -120.444,
+    "name": "KAMLOOPS (8.6 km)",
+    "abs": {
+     "nbm": [
+      1346.1,
+      502.53
+     ],
+     "hrrr": [
+      1053.05,
+      353.26
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Pocatello": [
+   {
+    "icao": "KPIH",
+    "lat": 42.91969,
+    "lon": -112.57233,
+    "name": "POCATELLO MUNICIPAL (13.0 km)",
+    "abs": {
+     "nbm": [
+      940.99,
+      696.22
+     ],
+     "hrrr": [
+      726.14,
+      490.92
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Lewiston": [
+   {
+    "icao": "KLWS",
+    "lat": 46.37458,
+    "lon": -117.01531,
+    "name": "Lewiston (4.7 km)",
+    "abs": {
+     "nbm": [
+      1121.99,
+      573.75
+     ],
+     "hrrr": [
+      874.7,
+      399.21
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Klamath Falls": [
+   {
+    "icao": "KLMT",
+    "lat": 42.14702,
+    "lon": -121.72553,
+    "name": "KLAMATH FALLS/KINGS (9.9 km)",
+    "abs": {
+     "nbm": [
+      956.41,
+      384.1
+     ],
+     "hrrr": [
+      751.2,
+      239.99
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Caldwell": [
+   {
+    "icao": "KEUL",
+    "lat": 43.64049,
+    "lon": -116.63018,
+    "name": "CALDWELL (3.5 km)",
+    "abs": {
+     "nbm": [
+      993.67,
+      565.82
+     ],
+     "hrrr": [
+      772.79,
+      387.88
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Corvallis": [
+   {
+    "icao": "KCVO",
+    "lat": 44.50126,
+    "lon": -123.29304,
+    "name": "Corvallis Muni (8.4 km)",
+    "abs": {
+     "nbm": [
+      1073.73,
+      354.38
+     ],
+     "hrrr": [
+      846.95,
+      222.64
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Albany": [
+   {
+    "icao": "KS12",
+    "lat": 44.6378,
+    "lon": -123.0594,
+    "name": "Albany (3.0 km)",
+    "abs": {
+     "nbm": [
+      1078.36,
+      363.29
+     ],
+     "hrrr": [
+      850.14,
+      230.0
+     ],
+     "rrfs": [
+      850.14,
+      230.0
+     ]
+    }
+   }
+  ],
+  "Twin Falls": [
+   {
+    "icao": "KTWF",
+    "lat": 42.47848,
+    "lon": -114.47745,
+    "name": "TWIN FALLS/JOSLIN (9.1 km)",
+    "abs": {
+     "nbm": [
+      929.64,
+      629.52
+     ],
+     "hrrr": [
+      719.01,
+      436.82
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Grants Pass": [
+   {
+    "icao": "3S8",
+    "lat": 42.509,
+    "lon": -123.3886,
+    "name": "Grants Pass (9.2 km)",
+    "abs": {
+     "nbm": [
+      984.12,
+      332.09
+     ],
+     "hrrr": [
+      776.43,
+      199.62
+     ],
+     "rrfs": [
+      776.43,
+      199.62
+     ]
+    }
+   }
+  ],
+  "Richland": [
+   {
+    "icao": "KRLD",
+    "lat": 46.30859,
+    "lon": -119.30581,
+    "name": "Richland (1.3 km)",
+    "abs": {
+     "nbm": [
+      1131.62,
+      499.6
+     ],
+     "hrrr": [
+      885.46,
+      340.96
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Penticton": [
+   {
+    "icao": "CYYF",
+    "lat": 49.46,
+    "lon": -119.606,
+    "name": "PENTICTON (4.8 km)",
+    "abs": {
+     "nbm": [
+      1281.66,
+      517.18
+     ],
+     "hrrr": [
+      1002.39,
+      361.6
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Roseburg": [
+   {
+    "icao": "KRBG",
+    "lat": 43.23366,
+    "lon": -123.35776,
+    "name": "ROSEBURG MUNICIPAL (2.3 km)",
+    "abs": {
+     "nbm": [
+      1016.61,
+      340.06
+     ],
+     "hrrr": [
+      802.08,
+      207.9
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Cranbrook": [
+   {
+    "icao": "CYXC",
+    "lat": 49.614,
+    "lon": -115.784,
+    "name": "CRANBROOK A (10.7 km)",
+    "abs": {
+     "nbm": [
+      1268.97,
+      637.08
+     ],
+     "hrrr": [
+      987.66,
+      454.38
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "La Grande": [
+   {
+    "icao": "KLGD",
+    "lat": 45.29063,
+    "lon": -118.00884,
+    "name": "LA GRANDE (AWOS) (7.4 km)",
+    "abs": {
+     "nbm": [
+      1077.06,
+      533.18
+     ],
+     "hrrr": [
+      840.71,
+      365.2
+     ]
+    },
+    "stn": true
+   }
+  ],
+  "Grand Coulee": [
+   {
+    "icao": "K3W7",
+    "lat": 47.9219,
+    "lon": -119.0771,
+    "name": "Electric City/Grand Coulee Arpt",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      1205.77,
+      520.49
+     ],
+     "hrrr": [
+      942.94,
+      360.76
+     ]
+    }
+   }
+  ],
+  "Salt Lake City": [
+   {
+    "icao": "KSLC",
+    "lat": 40.7707,
+    "lon": -111.96503,
+    "name": "Salt Lake City Intl",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      840.61,
+      704.27
+     ],
+     "hrrr": [
+      644.69,
+      494.75
+     ]
+    }
+   }
+  ],
+  "Helena": [
+   {
+    "icao": "KHLN",
+    "lat": 46.60446,
+    "lon": -111.98918,
+    "name": "Helena Rgnl",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      1109.29,
+      737.28
+     ],
+     "hrrr": [
+      859.36,
+      528.14
+     ]
+    }
+   }
+  ],
+  "Eureka": [
+   {
+    "icao": "KEKA",
+    "lat": 40.803,
+    "lon": -124.113,
+    "name": "Eureka/Murray Fld",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      912.95,
+      291.41
+     ],
+     "hrrr": [
+      721.31,
+      162.51
+     ]
+    }
+   }
+  ],
+  "Elko": [
+   {
+    "icao": "KEKO",
+    "lat": 40.82402,
+    "lon": -115.78634,
+    "name": "Elko Rgnl",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      861.32,
+      574.01
+     ],
+     "hrrr": [
+      665.63,
+      389.49
+     ]
+    }
+   }
+  ],
+  "Medicine Hat": [
+   {
+    "icao": "CYXH",
+    "lat": 50.018,
+    "lon": -110.717,
+    "name": "Medicine Hat Arpt",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      1267.1,
+      797.31
+     ],
+     "hrrr": [
+      981.65,
+      578.9
+     ]
+    }
+   }
+  ],
+  "Butte": [
+   {
+    "icao": "KBTM",
+    "lat": 45.96435,
+    "lon": -112.50146,
+    "name": "Butte/Mooney Arpt",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      1081.42,
+      716.86
+     ],
+     "hrrr": [
+      837.82,
+      511.24
+     ]
+    }
+   }
+  ],
+  "Ogden": [
+   {
+    "icao": "KOGD",
+    "lat": 41.19406,
+    "lon": -112.01682,
+    "name": "Ogden/Hinckley Arpt",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      860.0,
+      704.92
+     ],
+     "hrrr": [
+      660.43,
+      495.78
+     ]
+    }
+   }
+  ],
+  "Logan": [
+   {
+    "icao": "KLGU",
+    "lat": 41.7865,
+    "lon": -111.85188,
+    "name": "Logan/Cache Arpt",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      886.2,
+      713.9
+     ],
+     "hrrr": [
+      681.43,
+      503.74
+     ]
+    }
+   }
+  ],
+  "Crescent City": [
+   {
+    "icao": "KCEC",
+    "lat": 41.78361,
+    "lon": -124.23796,
+    "name": "Crescent City/McNama",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      957.66,
+      296.79
+     ],
+     "hrrr": [
+      757.18,
+      169.58
+     ]
+    }
+   }
+  ],
+  "Revelstoke": [
+   {
+    "icao": "CYRV",
+    "lat": 50.958,
+    "lon": -118.176,
+    "name": "Revelstoke Arpt",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      1345.83,
+      573.99
+     ],
+     "hrrr": [
+      1049.65,
+      408.43
+     ]
+    }
+   }
+  ],
+  "Mt. Shasta": [
+   {
+    "icao": "KMHS",
+    "lat": 41.31493,
+    "lon": -122.31711,
+    "name": "Mount Shasta",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      923.04,
+      356.72
+     ],
+     "hrrr": [
+      725.71,
+      216.05
+     ]
+    }
+   }
+  ],
+  "Salmon": [
+   {
+    "icao": "KSMN",
+    "lat": 45.12828,
+    "lon": -113.88329,
+    "name": "Salmon/Lemhi Cnty",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      1048.59,
+      666.56
+     ],
+     "hrrr": [
+      813.18,
+      470.31
+     ]
+    }
+   }
+  ],
+  "John Day": [
+   {
+    "icao": "KGCD",
+    "lat": 44.40289,
+    "lon": -118.96717,
+    "name": "John Day/Grant Cnty",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      1041.67,
+      494.75
+     ],
+     "hrrr": [
+      814.18,
+      333.02
+     ]
+    }
+   }
+  ],
+  "Burley": [
+   {
+    "icao": "KBYI",
+    "lat": 42.54525,
+    "lon": -113.76861,
+    "name": "Burley Muni",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      929.3,
+      653.77
+     ],
+     "hrrr": [
+      717.96,
+      456.37
+     ]
+    }
+   }
+  ],
+  "Ontario": [
+   {
+    "icao": "KONO",
+    "lat": 44.01425,
+    "lon": -117.00813,
+    "name": "Ontario Muni",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      1012.82,
+      556.11
+     ],
+     "hrrr": [
+      788.51,
+      380.85
+     ]
+    }
+   }
+  ],
+  "Tillamook": [
+   {
+    "icao": "KTMK",
+    "lat": 45.42096,
+    "lon": -123.81441,
+    "name": "Tillamook Arpt",
+    "stn": true,
+    "abs": {
+     "nbm": [
+      1119.4,
+      346.5
+     ],
+     "hrrr": [
+      883.75,
+      219.0
+     ]
+    }
+   }
+  ]
+ }
 }
