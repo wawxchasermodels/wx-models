@@ -1407,13 +1407,12 @@ function paintStudioTowns(c, k, r, top, bot) {
   // stored on the Wide labels; the two views use different figure scales, so a bare camera scale
   // would make Wide labels larger on screen. typ brings a 9.5 pt name to the same frame-pixel
   // size as on the Washington view. Collision uses these boxes and drops a label that still overlaps.
-  let typ = 1;
-  if ((typeof S !== "undefined" ? S.view : "") === "wawide") {
-    const m = (last && last.cur && last.cur.run || "").split("/")[0];
-    const wp = (((((S.man || {}).models || {})[m] || {}).views || {}).wa || {}).panel;
-    // typ includes the frame zoom (kk) so names and numbers stay Washington's on-screen size when the loop is zoomed.
-    if (wp && wp[2] && wp[3] && kk) typ = Math.max(f.W / wp[2], f.H / wp[3]) / kk;
-  }
+  // 12-07 (Benjamin t3675u "the Western Washington label size is PERFECT ... make every view the same"): every view and both frames draw town text at ONE size in output
+  // pixels, the Western Washington size at zoom 100 % (a 9.5 pt name = 16.6 px in 16:9, 21.8 px in 9:16). typ makes kk * typ the same everywhere; like Western Washington the
+  // labels grow with the frame zoom, except Washington (wide, for loops), which keeps a fixed size while zoomed.
+  const WIDE0 = (typeof S !== "undefined" ? S.view : "") === "wawide";
+  const KT_BASE = k === "h" ? 1.2606 * f.W / 1920 : 1.6523 * f.W / 1080, fz0 = Math.max(1, (typeof getFr === "function" ? (((getFr(k) || {}).zoom) || 1) : 1));
+  const typ = kk ? KT_BASE * (WIDE0 ? 1 : fz0) / kk : 1;
   const toF = (figX, figY) => [(figX * rs - r.sx) * sc, (figY * rs - r.sy) * (f.H / r.sh)];
   // 12-04-26 (Benjamin t3588u "why are the numbers on this map all JACKED up"): one label = one unit. A town / pass
   // name and its number were each placed at their own stored figure spot while the text was drawn typ x smaller (Wide
@@ -1530,9 +1529,14 @@ function paintStudioTowns(c, k, r, top, bot) {
         const ntw = c.measureText(NUM_REF).width, nhh = nfs * 0.55;
         nb = [nx, ny - nhh, nx + ntw, ny + nhh * 0.75];
       }
-      if (hitsW(placedW, b) || (nb && hitsW(placedW, nb))) continue;
-      placedW.push(b); if (nb) placedW.push(nb);
-      names.push({ t: it.t, x: it.x, y: it.y, size: it.size, style: it.style, w: it.w, halo: it.halo, fill: it.fill, dx: 0, dy: 0 });
+      // 12-07: a label that would overlap another is nudged up / down (in text heights), never dropped; if nothing is free it keeps its own spot
+      let dyU = 0, bb = b, nbb = nb;
+      if (hitsW(placedW, b) || (nb && hitsW(placedW, nb))) {
+        for (const m_ of [1, -1, 2, -2, 3, -3]) { const o_ = m_ * 0.9 * fs, b2 = [b[0], b[1] + o_, b[2], b[3] + o_], n2 = nb && [nb[0], nb[1] + o_, nb[2], nb[3] + o_];
+          if (!hitsW(placedW, b2) && !(n2 && hitsW(placedW, n2))) { dyU = m_ * 0.9; bb = b2; nbb = n2; break; } }
+      }
+      placedW.push(bb); if (nbb) placedW.push(nbb);
+      names.push({ t: it.t, x: it.x, y: it.y, size: it.size, style: it.style, w: it.w, halo: it.halo, fill: it.fill, dx: 0, dy: 0, dyU });
     }
     return names;
   };
@@ -1545,7 +1549,7 @@ function paintStudioTowns(c, k, r, top, bot) {
   for (const rec of names) {
     const it = byT.get(rec.t) || rec;
     const U = unitF(it), x0 = U.NX, y0 = U.NY, fs = it.size * dpi / 72 * kk * typ;
-    const { base } = nameBox(it, x0, y0, fs), dx = rec.dx || 0, dy = rec.dy || 0;
+    const { base } = nameBox(it, x0, y0, fs), dx = rec.dx || 0, dy = rec.dyU ? rec.dyU * fs : (rec.dy || 0);
     const b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
     const n = numOf.get(it.t);
     const nb = n ? numBoxAt(n, U.UX, U.UY, dx, dy) : null;
@@ -1555,7 +1559,11 @@ function paintStudioTowns(c, k, r, top, bot) {
     // 12-04: a label cut by the frame edge is not drawn (name and number go together); it is back once fully inside
     const partOff = (q) => q[0] < 0 || q[1] < 0 || q[2] > f.W || q[3] > f.H;
     paintRec.keptN++;
-    if (partOff(b) || (nb && partOff(nb))) { paintRec.edgeN++; continue; }
+    // 12-07 (Benjamin t3675u "make it so the towns never disappear"): a label cut by the frame edge is drawn and clipped by the frame, never switched off;
+    // only a label with no part inside the frame is not drawn (nothing of it could show).
+    if (offFrame(b) && (!nb || offFrame(nb))) { paintRec.edgeN++; continue; }
+    if (partOff(b) || (nb && partOff(nb))) paintRec.clipN = (paintRec.clipN || 0) + 1;
+    { const an = ancOf.get(it.t), [ax_, ay_] = an ? toF(an.x * src.LW, an.y * src.LH) : [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; if (ax_ >= 0 && ax_ <= f.W && ay_ >= 0 && ay_ <= f.H) (paintRec.expect = paintRec.expect || []).push(it.t); }
     // 12-07 (Benjamin t3674u, standing complaint): a town is never hidden because an overlay (header, F+ badge, lows key / list, color-bar band) is near it.
     // It used to be skipped here, so zooming / panning made labels flicker off as those boxes moved. Now it is drawn (above them) and only counted.
     if (inChrome(b) || (nb && inChrome(nb))) paintRec.overChrome++;
@@ -1572,12 +1580,12 @@ function paintStudioTowns(c, k, r, top, bot) {
     if (src.items.some((t) => t.k === "t" && t.t === n.name) && !kept.has(n.name)) continue;
     const Un = unitPos.get(n.name), sh = kept.get(n.name), [x0, y0] = Un ? [Un.UX, Un.UY] : toF(n.x * src.LW, n.y * src.LH), dx = sh ? sh[0] : 0, dy = sh ? sh[1] : 0;
     const b = numBoxAt(n, x0, y0, dx, dy);
-    if (b[0] < 0 || b[1] < 0 || b[2] > f.W || b[3] > f.H) continue;   // 12-07: overlays no longer hide numbers
+    if (offFrame(b)) continue;   // 12-07: only a number with no part in the frame is skipped; edge-cut numbers are drawn and clipped
     if (kept.has(n.name) && !placed.some((a) => a === (sh && sh[2]))) continue;  // name was hidden (chrome / off-frame): hold the number too
     placed.push(b); paintNum(n, x0, y0, dx, dy); paintRec.nums.push({ name: n.name, b });
   }
   c.restore();
-  window.__studioTownPaint = Object.assign(window.__studioTownPaint || {}, { [k]: Object.assign(paintRec, { W: f.W, H: f.H, typ, kk, bot }) });
+  window.__studioTownPaint = Object.assign(window.__studioTownPaint || {}, { [k]: Object.assign(paintRec, { W: f.W, H: f.H, typ, kk, bot, px95: 9.5 * dpi / 72 * kk * typ, view: (typeof S !== "undefined" ? S.view : "") }) });
   window.__studioTownBoxes = placed;
   store[k] = fontsOK ? { key: srcKey, names } : null;
   window.__studioTownStable = Object.assign(window.__studioTownStable || {}, { [k]: { key: srcKey, names: names.map((n) => n.t).slice().sort(), z: zSnap, painted: paintedNames.slice().sort() } });
