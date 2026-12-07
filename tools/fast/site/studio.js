@@ -3002,7 +3002,9 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
   // opens Studio > Meteogram on that pass, same model (the meteogram page's newest run = the Pass Forecaster's run). Hover = a DOM
   // outline over the canvas (never drawn into the frame, so Save PNG and recordings stay clean). A "Back to Pass Forecaster" button sits
   // in the menu panel; studio:mgfrom keeps it across a refresh.
-  const PFSEC = { ifs9: "ifs" }, pfProd = (m) => (m === "eps" || m === "aens") ? `${m}_snow_plume` : `${m}_winter_summary`;
+  // 12-07 (Benjamin t3667u): a pass click opens the pass's Surface Summary (temperature, freezing level, snowfall, precip, gusts: the Pass Forecaster chart) for the
+  // model and run picked, for every model. It used to open the Total Snow Plume on EPS / AIFS ENS and the Winter Weather Summary elsewhere; RRFS NA has no meteogram section, so it opens RRFS (same model).
+  const PFSEC = { ifs9: "ifs", rrfsna: "rrfs" }, pfProd = (m) => `${m}_surface_summary`;
   const pfRow = (k, e) => { const f = F[k], L = f.pfL; if (!PASSM() || !PF.rows || !L || !L.names) return -1; const b = f.cv.getBoundingClientRect();
     const X = (e.clientX - b.left) * f.W / b.width, Y = (e.clientY - b.top) * f.H / b.height, i = Math.floor((Y - L.y0) / L.rh);
     return X >= L.x && X <= L.x + L.w && i >= 0 && i < L.names.length && L.names[i] ? i : -1; };
@@ -3012,7 +3014,7 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
   const backBtn = document.createElement("button"); backBtn.type = "button"; backBtn.id = "pfback"; backBtn.textContent = "\u2190 Back to Pass Forecaster";
   const backSync = () => { const on = MG.on && MG.kind === "mg" && localStorage.getItem("studio:mgfrom") === "pass"; backBtn.hidden = !on; if (on && backBtn.parentNode !== pnl) pnl.insertBefore(backBtn, pnl.firstChild); };
   backBtn.onclick = () => { localStorage.removeItem("studio:mgfrom"); sel.value = "pass"; setMode("pass"); backSync(); };
-  const pfOpen = (name) => { const [m, cyc] = PF.run.split("/"), q = { s: PFSEC[m] || m, w: name, p: pfProd(PFSEC[m] || m) }; if (cyc) q.r = cyc;
+  const pfOpen = (name) => { const [m, cyc] = PF.run.split("/"), q = { s: PFSEC[m] || m, w: name, p: pfProd(PFSEC[m] || m) }; if (cyc && !(m === "rrfsna" && !((S.man.runs.rrfs || []).includes(cyc)))) q.r = cyc;
     const h = "#" + new URLSearchParams(q).toString();
     localStorage.setItem("studio:mghash", h); localStorage.setItem("studio:mgfrom", "pass"); hov.hidden = true;
     if (fr_) { MG.img = null; MG.src = ""; try { fr_.contentWindow.location.hash = h; } catch (e) { fr_.src = "meteograms.html" + h; } }

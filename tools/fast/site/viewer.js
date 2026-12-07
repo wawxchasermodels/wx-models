@@ -3180,9 +3180,19 @@ function mgOpen(kind, opts) {
   addEventListener("resize", mgResize); mgDraw();
 }
 function mgClose(re) { try { sessionStorage.removeItem("vw:mg"); } catch (e) { /* private mode */ } if (!re && !Q.get("studio") && !Q.get("embed")) try { const u = new URL(location); if (/(^|&)mg=/.test(u.hash.slice(1))) { u.hash = ""; history.replaceState(null, "", u); } } catch (e) { /* private mode */ } const o = $("mg"); if (o) o.remove(); MG.open = null; removeEventListener("resize", mgResize); }
+// 12-07 (Benjamin t3673u): on landscape screens (>= 900 px wide) the Pass Forecaster table and pass chart sit in a centered 16:9 stage so a screen recording reads as widescreen;
+// portrait phones and short landscape phones keep the old scrolling layout.
+(() => { const st = document.createElement("style"); st.textContent = "#mgbody.mgwide{box-sizing:border-box}#mgbody.mgwide table.pf{font-size:var(--mgfs,16px);width:100%}#mgbody.mgwide table.pf th,#mgbody.mgwide table.pf td{padding:.5em .7em}#mgbody.mgwide .mg-note{font-size:max(12px,.72em)}#mgbody.mgwide td small.el,#mgbody.mgwide th small{font-size:.78em}"; document.head.appendChild(st); })();
+function mgFitWide() {
+  const o = $("mg"), body = $("mgbody"), top = o && o.querySelector(".mg-top"); if (!body || !top) return false;
+  const land = innerWidth >= 900 && innerWidth > innerHeight; body.classList.toggle("mgwide", land);
+  if (!land) { body.style.cssText = ""; return false; }
+  const aw = o.clientWidth, ah = o.clientHeight - top.offsetHeight, w = Math.floor(Math.min(aw, ah * 16 / 9)), h = Math.floor(w * 9 / 16);
+  body.style.cssText = `flex:none;width:${w}px;height:${h}px;margin:${Math.max(0, Math.floor((ah - h) / 2))}px auto 0;padding:0;overflow:auto;--mgfs:${Math.max(13, Math.min(26, w / 80)).toFixed(1)}px`; return true;
+}
 let mgT = null; function mgResize() { clearTimeout(mgT); mgT = setTimeout(() => MG.open && mgDraw(), 150); }
 async function mgDraw() {
-  const tok = ++mgTok; mgSyncPickers(); mgSyncUrl();
+  const tok = ++mgTok; mgSyncPickers(); mgSyncUrl(); mgFitWide();
   const body = $("mgbody"), D = await mgSeries(MG.run); if (!MG.open || tok !== mgTok) return;
   if (!D) { body.innerHTML = `<div class="mg-msg">This run was made before town forecasts were added. Pick a newer run.</div>`; return; }
   if (MG.open === "pass") return passTable(body, D);
@@ -3207,7 +3217,8 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
   const frzArr = T.frz || T.frzp, frzOn = !!(T.P && T.P.k === "pass" && frzArr && frzArr.some(v => v != null) && MG_FRZ_MODELS.has(MG.run.split("/")[0]) && PASS_ELEV[MG.town]);
   let axisPcp = null, axisPcpHi = null, axisPcpR = null, axisSnow = null, stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
   const npan = [T.t2m, frzOn, T.wind || T.gust, T.pcp || T.snow || T.snow6 || T.pcp6, snowPan].filter(Boolean).length;   // 12-05 t3631u: no cloud panel; each remaining panel has its own time axis
-  const H = Math.max(sm0 ? 520 : 560, 52 + 40 * npan + (sm0 ? 52 : 60) * (8 + (frzOn ? 3 : 0)), box.clientHeight - 4);
+  const wide = !!(box.classList && box.classList.contains("mgwide"));   // 12-07 widescreen stage: the chart fills the 16:9 box exactly
+  const H = wide ? Math.max(400, box.clientHeight - 2) : Math.max(sm0 ? 520 : 560, 52 + 40 * npan + (sm0 ? 52 : 60) * (8 + (frzOn ? 3 : 0)), box.clientHeight - 4);
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
   const c = cv.getContext("2d"); c.scale(dpr, dpr); c.fillStyle = "#15171c"; c.fillRect(0, 0, W, H);
   const [m] = MG.run.split("/"), site = S.man.models[m].site, small = W < 600;

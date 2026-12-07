@@ -392,7 +392,8 @@ function figFrame(spec) {
 // 470 px wide, ~250 px per panel; the desktop layout is unchanged.
 function figPanels(spec) {
   const nr = !!spec.narrow, n = spec.panels.length, hIn = spec.hIn || 13.5;
-  const F = nr ? newFig(470, Math.round(130 + n * 255), 110) : newFig(1320, Math.round(hIn * 110), 110), W = F.W, H = F.H;
+  // 12-07 (Benjamin t3673u): pass summaries draw widescreen (16:9) on desktop / Studio; phones keep the narrow portrait layout
+  const F = nr ? newFig(470, Math.round(130 + n * 255), 110) : spec.wide ? newFig(1760, 990, 110) : newFig(1320, Math.round(hIn * 110), 110), W = F.W, H = F.H;
   if (nr) {
     ftext(F, spec.title, 0.03 * W, 10, 800, 10.5, K.INK);
     ftext(F, spec.sub, 0.03 * W, 32, 600, 7.5, K.ACCENT);
@@ -728,6 +729,13 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
       panels.push({ kind: "temp", ylab: "\u00b0F", legend: "upper right", items, hover: { t2m: cut(T.t2m), t2sd: T.t2sd ? cut(T.t2sd) : null, x } });
     }
     if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null, pvFrzArg); if (fp) { fp.kind = "frz"; panels.push(fp); } }
+    // 12-07: passes get the same snowfall panel as the Pass Forecaster chart (temperature, freezing level, snowfall, precip, gusts); the Surface Summary had none.
+    if (town.pt.k === "pass" && T.snow) {
+      const sn = cut(T.snow), SN = T.snowTot ? cut(T.snowTot).map((v) => v || 0) : null, s6x = [], s6 = [];
+      f.forEach((F_, i) => { if (F_ % 6 !== 0 || F_ === 0) return; let v = 0; f.forEach((g, j) => { if (g > F_ - 6 && g <= F_) v += sn[j] || 0; }); s6x.push(x[i] - 3 * 36e5); s6.push(v); });
+      const mx = Math.max(0, ...s6), tot = s6.reduce((a_, v) => a_ + v, 0);
+      if (s6.length) panels.push({ kind: "snow", ylab: "in per 6 h", legend: "upper right", ylim: () => [0, Math.max(MG_FLOORS.passSnow6In, mx * 1.2)], items: [{ t: "bars", x: s6x, y: s6, w: 6 * 36e5 * 0.85, color: K.SNOW, label: `Snow per 6 h${T.snowEst ? " (est. 10:1 where \u2264 33\u00b0F)" : ""}  \u00b7  max ${mx.toFixed(1)} in, ${tot.toFixed(1)} in in all` }], hover: { s6, s6x, srun: SN, f, x } });
+    }
     if (A) {
       const pHi = Math.max(0, ...Pinc.filter(fin)), pFloor = town.pt.k === "pass" ? MG_FLOORS.passPrecipIn : 0.05, tot = A[A.length - 1] || 0;
       let items = [{ t: "bars", x, y: Pinc, w: w[1] || w[0], color: K.RAIN, label: `${every}-hour precip` }, { t: "line", x, y: A, color: K.INK, lw: 2, axis: "right", label: `Running total ${tot.toFixed(2)} in (right axis)` }];
@@ -744,7 +752,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
     }
     // 12-05 t3631u: Surface Summary no longer draws a cloud-cover panel (the dedicated Member Cloud Cover product is unchanged).
     if (!panels.length) return { empty: ["Not in this model", "This model has no surface fields at this place."] };
-    return Object.assign(base, { fig: "panels", hIn: 13.5 * panels.length / 4, hourly, title: `${name} ${sec.tag} Surface Summary`, sub: runL, panels });
+    return Object.assign(base, { fig: "panels", hIn: 13.5 * panels.length / 4, wide: town.pt.k === "pass", hourly, title: `${name} ${sec.tag} Surface Summary`, sub: runL, panels });
   }
   if (k === "winter") {
     if (!T.t2m && !A) return { empty: ["Not enough data", "This model has no temperature or precipitation at this place."] };
@@ -930,7 +938,7 @@ function meteoSpecInfo(spec, sec, prod, town) {
     return { ylab: P.ylab, legend: P.legend, ylim, ylimR, yright: !!P.yright, frz: !!P.frz,
       items: (P.items || []).map((it) => ({ t: it.t, color: it.color, label: it.label || "", lw: it.lw, dash: it.dash || "", alpha: it.alpha, axis: it.axis || "" })) };
   });
-  return { fig: spec.fig, title: spec.title, hIn: spec.hIn || null, hourly: !!spec.hourly, narrow: !!spec.narrow,
+  return { fig: spec.fig, title: spec.title, hIn: spec.hIn || null, wide: !!spec.wide, hourly: !!spec.hourly, narrow: !!spec.narrow,
     floors: { passPrecipIn: MG_FLOORS.passPrecipIn, passSnow6In: MG_FLOORS.passSnow6In },
     colors: K, font: "Montserrat", sc: MG_SC, panels,
     sec: sec.id, prod: prod.id, kind: prod.kind, town: town.pt && town.pt.n, pass: !!(town.pt && town.pt.k === "pass") };
