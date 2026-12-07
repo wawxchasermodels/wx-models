@@ -1539,7 +1539,7 @@ function paintStudioTowns(c, k, r, top, bot) {
 
   const names = (prev && prev.names && prev.names.length) ? prev.names : pickZoomSet();
   const unitPos = new Map();
-  const paintedNames = [], paintRec = { names: [], nums: [] };   // 12-04: what this frame drew (label_pair_guard)
+  const paintedNames = [], paintRec = { names: [], nums: [], keptN: 0, edgeN: 0, overChrome: 0 };   // 12-04: what this frame drew (label_pair_guard)
   const byT = new Map(src.items.filter((it) => it.k === "t").map((it) => [it.t, it]));
   const numOf = new Map((src.nums || []).map((n) => [n.name, n]));
   for (const rec of names) {
@@ -1554,8 +1554,11 @@ function paintStudioTowns(c, k, r, top, bot) {
     // Keep the name in the set even when it is off-screen or under the title; just do not draw it then.
     // 12-04: a label cut by the frame edge is not drawn (name and number go together); it is back once fully inside
     const partOff = (q) => q[0] < 0 || q[1] < 0 || q[2] > f.W || q[3] > f.H;
-    if (partOff(b) || (nb && partOff(nb))) continue;
-    if (inChrome(b) || (nb && inChrome(nb))) continue;
+    paintRec.keptN++;
+    if (partOff(b) || (nb && partOff(nb))) { paintRec.edgeN++; continue; }
+    // 12-07 (Benjamin t3674u, standing complaint): a town is never hidden because an overlay (header, F+ badge, lows key / list, color-bar band) is near it.
+    // It used to be skipped here, so zooming / panning made labels flicker off as those boxes moved. Now it is drawn (above them) and only counted.
+    if (inChrome(b) || (nb && inChrome(nb))) paintRec.overChrome++;
     placed.push(b); if (nb) placed.push(nb);
     paintName(it, x0, y0, fs, dx, dy);
     paintedNames.push(it.t); paintRec.names.push({ t: it.t, b, italic: it.style === "italic" });
@@ -1563,14 +1566,13 @@ function paintStudioTowns(c, k, r, top, bot) {
   for (const it of src.items) if (it.k === "m" && !dotGone(it)) {
     const [x, y] = toF(it.x * src.LW, it.y * src.LH);
     if (x < -24 || y < -24 || x > f.W + 24 || y > f.H + 24) continue;
-    if (markInChrome(x, y)) continue;
-    paintDot(it, x, y);
+    paintDot(it, x, y);   // 12-07: marks are never hidden by overlays either
   }
   for (const n of src.nums || []) {
     if (src.items.some((t) => t.k === "t" && t.t === n.name) && !kept.has(n.name)) continue;
     const Un = unitPos.get(n.name), sh = kept.get(n.name), [x0, y0] = Un ? [Un.UX, Un.UY] : toF(n.x * src.LW, n.y * src.LH), dx = sh ? sh[0] : 0, dy = sh ? sh[1] : 0;
     const b = numBoxAt(n, x0, y0, dx, dy);
-    if (b[0] < 0 || b[1] < 0 || b[2] > f.W || b[3] > f.H || inChrome(b)) continue;
+    if (b[0] < 0 || b[1] < 0 || b[2] > f.W || b[3] > f.H) continue;   // 12-07: overlays no longer hide numbers
     if (kept.has(n.name) && !placed.some((a) => a === (sh && sh[2]))) continue;  // name was hidden (chrome / off-frame): hold the number too
     placed.push(b); paintNum(n, x0, y0, dx, dy); paintRec.nums.push({ name: n.name, b });
   }
