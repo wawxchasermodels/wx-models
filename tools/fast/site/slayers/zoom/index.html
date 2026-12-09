@@ -67,9 +67,12 @@ body.fixed.ctlroom{padding-top:58px;box-sizing:border-box}
 .maplibregl-ctrl-bottom-right{bottom:16px}
 body.f916 .legend{bottom:20px}
 body.f916 .seg{top:160px;bottom:auto;left:auto;right:18px;transform:none}
+.back{position:absolute;right:16px;top:50%;transform:translateY(-50%);font:700 13px Montserrat;color:#eceff4;text-decoration:none;white-space:nowrap;z-index:6}
+.back:hover{color:#fff}
+#ctl .track,#ctl .ticks{margin-right:52px}
 </style></head>
 <body>
-  <div class="bar" id="ctl"><button class="play" id="play" aria-label="Play"></button><div class="track" id="track"><div class="rail"></div><div class="fill" id="fill"></div><div class="knob" id="knob"></div></div><div class="ticks" id="ticks"></div></div>
+  <div class="bar" id="ctl"><button class="play" id="play" aria-label="Play"></button><a class="back" href="/">Map</a><div class="track" id="track"><div class="rail"></div><div class="fill" id="fill"></div><div class="knob" id="knob"></div></div><div class="ticks" id="ticks"></div></div>
 <div id="stage"><div id="map"></div><div id="towns"></div>
   <div class="scrim"></div><div class="hd"><div class="pill"><b>HRRR</b><span id="runl"></span></div><h1 id="title"></h1><div class="valid" id="valid"></div></div>
   <div class="seg" id="seg"><button data-p="t2m">Temperature</button><button data-p="refc">Radar</button><button data-p="gust">Wind gusts</button></div>

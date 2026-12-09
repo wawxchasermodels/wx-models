@@ -701,7 +701,14 @@ async function boot() {
   if ($("barbtog")) { $("barbtog").checked = S.barbs; $("barbtog").onchange = e => { S.barbs = e.target.checked; try { if (!Q.get("clean") && !Q.get("embed")) localStorage.setItem("vw:barbs", S.barbs ? "1" : "0"); } catch (err) { /* private mode */ } draw(); }; }
   $("mgbtn") && ($("mgbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("mg") : mgOpen("town"))); $("pfbtn") && ($("pfbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("pass") : mgOpen("pass")));
   $("prod").onchange = e => { S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; setLists(); draw(); };
-  $("view").onchange = async e => { S.view = e.target.value; S.wantView = S.view; resetZoom();
+  $("view").onchange = async e => {
+    // 12-09: Zoomable is its own page (slayers/zoom). Choosing it in View opens that sector.
+    if (e.target.value === "zoomable") {
+      const studio = /(^|\/)studio(\.html)?\/?$/.test(location.pathname) || Q.get("studio");
+      location.href = studio ? "/slayers/zoom/studio.html" : "/slayers/zoom/";
+      return;
+    }
+    S.view = e.target.value; S.wantView = S.view; resetZoom();
     try { if (await ensureRrfsGrid(S.view)) setLists(); } catch (err) { showErr(err); return; }
     draw(); };
   const sl = $("step"), endDrag = () => { if (S.dragging) { S.dragging = false; draw(); } };
@@ -1221,6 +1228,12 @@ function setLists() {   // products this run carries (all their fields present),
   S.view = pickPersistentView(S.wantView || S.view, V, wavy, S.view);
   fill($("prod"), tabs.find(t => t[0] === cur)[2].map(([k, p]) => [k, prodTitle(k, p.title)]), S.prod);
   fill($("view"), Object.entries(V).filter(([k, v]) => !v.waveOnly || wavy).map(([k, v]) => [k, v.label]), S.view);
+  { const vs = $("view");
+    if (vs && ![...vs.options].some(o => o.value === "zoomable")) {
+      const o = document.createElement("option"); o.value = "zoomable"; o.textContent = "Zoomable";
+      const anchor = [...vs.options].find(x => x.value === "pnwtw") || [...vs.options].find(x => x.value === "pnwt");
+      if (anchor) anchor.after(o); else vs.appendChild(o);
+    } }
   $("step").max = R_.steps.length - 1; S.i = Math.min(S.i, R_.steps.length - 1);
   S.runMenu && S.runMenu();   // 11-03 (t2228u): Runs picker follows the open tab
 }
