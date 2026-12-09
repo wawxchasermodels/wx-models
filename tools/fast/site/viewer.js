@@ -668,8 +668,10 @@ async function boot() {
     runMenu(o2, a2); loadNote();
   }, 120e3);
   setLists();
-  if (!Q.get("view") && alignRrfsViewToRun()) setLists();
-  if (await ensureRrfsGrid(S.view)) setLists();
+  // 12-09 Zoomable draws each run on its own grid (no camera), so a ?run= / ?model= of RRFS NA stays RRFS NA: no swap to 3 km RRFS for
+  // the hidden base view; the base view follows the run instead (same as an explicit Runs menu pick).
+  if ((!Q.get("view") || S.zoomable) && alignRrfsViewToRun()) setLists();
+  if (!S.zoomable && await ensureRrfsGrid(S.view)) setLists();
   if (vKeep != null && !(S.runs[S.run] && S.runs[S.run].steps || []).some(x => Math.abs(Date.parse(x.valid) - vKeep) <= 3 * 3600e3)) vKeep = null;
   const f0 = vKeep != null ? null : Q.get("f"), steps = (S.runs[S.run] && S.runs[S.run].steps) || [], found = f0 ? steps.findIndex(s => s.f == +f0) : -1;
   S.i = found >= 0 ? found : (DAILY_M.includes(String(S.run || "").split("/")[0]) ? Math.max(0, steps.length - 1) : 0);   // 11-03: daily analyses open on the newest day. A missing hour is not index 0 via findIndex -1.
@@ -3667,7 +3669,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm2";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm3";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);

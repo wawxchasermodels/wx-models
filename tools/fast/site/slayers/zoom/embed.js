@@ -184,7 +184,7 @@ async function apply(z) {
     mins: P.min_show != null ? P.min_show : -1e29, op: /refc|ptype|prt/.test(z.pid + (P.fill || "")) ? 0.92 : 0.86, ramp: md.m === "nbm" ? 24 : 20, ready: true });
   if (!P.over && !P.colors) GL.over = [0, 0, 0, 0];
   const prodChanged = !CUR.P || CUR.P !== P;
-  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, md, pid: z.pid });
+  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid });
   if (prodChanged) drawLegend(P, z.pid);
   header(z); setTownNumbers(); map.triggerRepaint();
   window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, grid: md.grid, w: G.w, h: G.h, mate: mate ? mate.run + " F+" + mate.f : null, ready: true };
@@ -213,9 +213,21 @@ addEventListener("keydown", e => { if (e.key === "ArrowRight" || e.key === "Arro
 map.on("mousemove", e => {
   const tip = $("tip"); if (!CUR.P || !CUR.G) { tip.style.display = "none"; return; }
   const { lng, lat } = e.lngLat; let v = sampleAt(CUR.G, CUR.F, lat, lng, GL.cat);
-  if (!(v === v) && CUR.G1) v = sampleAt(CUR.G1, CUR.F1, lat, lng, GL.cat);
-  if (!(v === v) || GL.cat) { tip.style.display = "none"; return; }
-  tip.textContent = (CUR.P.min_show != null && v < CUR.P.min_show) ? (CUR.pid === "refc" ? "No echo" : API.fmt(CUR.P, Math.max(0, v)) + API.units(CUR.pid)) : API.fmt(CUR.P, v) + API.units(CUR.pid);
+  let srcG = CUR.G, srcD = CUR.D;
+  if (!(v === v) && CUR.G1) { v = sampleAt(CUR.G1, CUR.F1, lat, lng, GL.cat); srcG = CUR.G1; srcD = CUR.D1; }
+  if (!(v === v)) { tip.style.display = "none"; return; }
+  let s;
+  if (GL.cat || CUR.pid === "ptype") {   // 12-09: precip type hover shows type and rate, same wording as the regular maps
+    const c = Math.round(v), t = ["Rain", "Snow", "Sleet / mix", "Freezing rain"][c >> 4], b = c & 15;
+    s = c < 1 || !t || !b ? "No precip" : `${t} \u00b7 ${["", "< 0.01", "0.01-0.02", "0.02-0.05", "0.05-0.1", "0.1-0.2", "0.2-0.4", "0.4+", "0.4+"][b] || ""} in/h`;
+  } else {
+    s = (CUR.P.min_show != null && v < CUR.P.min_show) ? (CUR.pid === "refc" ? "No echo" : API.fmt(CUR.P, Math.max(0, v)) + API.units(CUR.pid)) : API.fmt(CUR.P, v) + API.units(CUR.pid);
+  }
+  if (srcD && srcD.iso && CUR.P.isobars && CUR.pid !== "eswp") {
+    const m = sampleAt(srcG, srcD.iso, lat, lng, false), mb = !CUR.P.isobars.field || CUR.P.isobars.field === "mslp";
+    if (isFinite(m)) s += mb ? ` \u00b7 ${m.toFixed(CUR.pid === "aifswind" ? 1 : 0)} mb` : ` \u00b7 ${Math.round(m)} ${CUR.P.isobars.unit || "dam"}`;
+  }
+  tip.textContent = s;
   tip.style.display = "block"; tip.style.left = e.point.x + "px"; tip.style.top = e.point.y + "px";
 });
 map.on("mouseout", () => { $("tip").style.display = "none"; });
