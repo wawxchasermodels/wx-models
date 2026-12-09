@@ -43,8 +43,17 @@ function barbsPref() {
   if (Q.get("clean") || Q.get("embed")) return true;
   try { return localStorage.getItem("vw:barbs") !== "0"; } catch (e) { return true; }
 }
+// 12-08 (Benjamin 4:18 PM "precip type and composite radar ... smoothed a little bit, or ... toggle on smoothing"): a Smoothing checkbox on
+// MSLP + Precipitation Type (ptype) and Composite Reflectivity (refc), every model that has them, viewer and Studio. Default ON (light);
+// OFF = exactly the look before 12-08. ?smooth=0/1 forces it (Studio clean / OBS / Compare frames follow the URL, default on).
+const SMOOTH_PIDS = /^(ptype|refc)$/;
+function smoothPref() {
+  if (Q.get("smooth") === "0") return false; if (Q.get("smooth") === "1") return true;
+  if (Q.get("clean") || Q.get("embed")) return true;
+  try { return localStorage.getItem("vw:smooth") !== "0"; } catch (e) { return true; }
+}
 const DATA = window.WX_DATA || "data/";   // "/d/" on the hosted fast page (Pages Function -> R2)
-const S = { man: null, runs: {}, view: Q.get("view") || "wa", prod: Q.get("prod") || "t2m", run: null, i: 0,
+const S = { smooth: smoothPref(), man: null, runs: {}, view: Q.get("view") || "wa", prod: Q.get("prod") || "t2m", run: null, i: 0,
             wantView: Q.get("view") || "wa",   // 11-28 (t3432u / t3457u): last view the user picked; retried when the product or model changes
             fields: new Map(), derived: new Map(), statics: {}, pix: {}, timings: [],
             barbs: barbsPref(), bwc: new Map(), bzq: null };
@@ -671,6 +680,7 @@ async function boot() {
   placeSteps(); addEventListener("resize", fitPhone); window.visualViewport && visualViewport.addEventListener("resize", fitPhone); (mq.addEventListener ? mq.addEventListener("change", placeSteps) : mq.addListener(placeSteps));
   setupPointer(); $("share") && ($("share").onclick = share); $("save") && ($("save").onclick = saveImage);
   $("obsbtn") && ($("obsbtn").onclick = obsOpen);
+  if ($("smoothtog")) { $("smoothtog").checked = S.smooth; $("smoothtog").onchange = e => { S.smooth = e.target.checked; try { if (!Q.get("clean") && !Q.get("embed")) localStorage.setItem("vw:smooth", S.smooth ? "1" : "0"); } catch (err) { /* private mode */ } S.fillC = null; draw(); }; }
   if ($("barbtog")) { $("barbtog").checked = S.barbs; $("barbtog").onchange = e => { S.barbs = e.target.checked; try { if (!Q.get("clean") && !Q.get("embed")) localStorage.setItem("vw:barbs", S.barbs ? "1" : "0"); } catch (err) { /* private mode */ } draw(); }; }
   $("mgbtn") && ($("mgbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("mg") : mgOpen("town"))); $("pfbtn") && ($("pfbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("pass") : mgOpen("pass")));
   $("prod").onchange = e => { S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; setLists(); draw(); };
@@ -1319,7 +1329,7 @@ function blur(a, w, h, sigma) {               // separable gaussian (scipy gauss
   return o;
 }
 async function productFields(run, pid, f) {
-  const P = allProds(S.man.models[run.split("/")[0]])[pid], key = `${rk(run)}/${pid}/${f}`;
+  const P = allProds(S.man.models[run.split("/")[0]])[pid], key = `${rk(run)}/${pid}/${f}` + (SMOOTH_PIDS.test(pid) && S.smooth ? "/sm" : "");
   if (S.derived.has(key)) return S.derived.get(key);
   const p = (async () => {
     const F = {}; for (const n of P.fields) F[n] = await getField(run, n, f);
@@ -1382,7 +1392,9 @@ async function productFields(run, pid, f) {
     } else if (P.fill === "hmax") { const a = F.swh.v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = a[k] < 0 ? a[k] : a[k] * 1.86; out.fill = o;
     } else if (P.fill === "thick") { const a = F.z500.v, b = F.z1000.v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = (a[k] - b[k]) / 10; out.fill = blur(o, g.w, g.h, 1.0);
     } else if (P.fill === "snowlvl") { const a = F.frz.v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = Math.max(0, a[k] - 1000); out.fill = o; }
-    else if (P.fill === "prt" && F.prt && !Q.get("ptraw")) out.fill = prtSmooth(F.prt.v, g.w, g.h, !/^(hrrr|rrfs)/.test(run.split("/")[0]));   // 11-12 precip type smoothing (?ptraw=1: as encoded)
+    else if (P.fill === "prt" && F.prt && !Q.get("ptraw")) { const lone = !/^(hrrr|rrfs)/.test(run.split("/")[0]); out.fill = prtSmooth(F.prt.v, g.w, g.h, lone);   // 11-12 precip type smoothing (?ptraw=1: as encoded)
+      if (SMOOTH_PIDS.test(pid) && S.smooth) out.fill = prtSmoothLight(prtSmooth(out.fill, g.w, g.h, lone), g.w, g.h); }   // 12-08 Smoothing on: a 2nd type pass + light rate-band smoothing
+    else if (P.fill === "refc" && F.refc && SMOOTH_PIDS.test(pid) && S.smooth) out.fill = refcSmooth(F.refc.v, g.w, g.h, /^(hrrr|rrfs)$/.test(run.split("/")[0]) ? 1.0 : 0.7, P.min_show ?? 5);
     else out.fill = F[P.fill] ? F[P.fill].v : g.v;
     if (P.lows && F.mslp) out.mslpRaw = F.mslp.v;   // ensemble-mean lows (L + central pressure)
     if (P.lows || P.spag) out.ens = await fetch(`${DATA}runs/${run}/single/ens_f${String(f).padStart(3, "0")}.json`).then(r => r.ok ? r.json() : null, () => null);
@@ -1467,6 +1479,29 @@ function prtSmooth(src, w, h, lone) {
     if (lone && (c[t0] > 2 || c[tb] < 5 || c[0] + c[1] + c[2] + c[3] - 2 < 6)) continue;
     if (tb !== t0) o[k] = (tb << 4) | (Math.round(src[k]) & 15);
   }
+  return o;
+}
+// 12-08 Smoothing (light): precip type. Wet / dry points never change (dry stays 0, wet stays wet), types never mix into new colors; the
+// rate band of a wet point is nudged toward its wet neighbors' mean (center weight 4, each wet neighbor 1) and may move at most ONE band.
+function prtSmoothLight(src, w, h) {
+  const o = new Float32Array(src);
+  for (let r = 0; r < h; r++) for (let q = 0; q < w; q++) {
+    const k = r * w + q, v = Math.round(src[k]), b0 = v & 15; if (!(v >= 1) || !b0) continue;
+    let s = 4 * b0, n = 4;
+    for (let dr = -1; dr <= 1; dr++) { const rr = r + dr; if (rr < 0 || rr >= h) continue;
+      for (let dq = -1; dq <= 1; dq++) { const qq = q + dq; if ((!dr && !dq) || qq < 0 || qq >= w) continue; const u = Math.round(src[rr * w + qq]), bu = u & 15; if (u >= 1 && bu) { s += bu; n++; } } }
+    const b = Math.min(b0 + 1, Math.max(b0 - 1, Math.round(s / n)));   // at most one band either way
+    o[k] = (v & ~15) | Math.max(1, Math.min(15, b));
+  }
+  return o;
+}
+// 12-08 Smoothing (light): composite reflectivity. A normalized gaussian among echo points only (>= min_show dBZ): where there is an echo
+// and where there is none stay exactly as encoded (no halo, no shrinking), only the dBZ inside the echo is lightly smoothed (sigma in grid cells).
+function refcSmooth(src, w, h, sigma, mins) {
+  const n = w * h, m = new Float32Array(n), a = new Float32Array(n);
+  for (let k = 0; k < n; k++) { const v = src[k]; if (v >= mins) { m[k] = 1; a[k] = v; } }
+  const bm = blur(m, w, h, sigma), ba = blur(a, w, h, sigma), o = new Float32Array(src);
+  for (let k = 0; k < n; k++) if (m[k] && bm[k] > 1e-6) o[k] = Math.max(mins, ba[k] / bm[k]);
   return o;
 }
 // sampleTypeNN (HRRR / RRFS precip type; GFS keeps sampleNN: soft edges inside 25 km blocks would thin one-cell bands): wet / dry and the rate band come from the nearest grid point exactly as before
@@ -1661,7 +1696,7 @@ async function render(lite) {
   if (!V) return;
   const ctx = sizeMap(cv, V, lite), [LW, LH] = V.fig, rs = cv._rs; ctx.fillStyle = S.man.style.BG; ctx.fillRect(0, 0, LW, LH);
   // 1. color fill: value -> bin color, exactly the site's bins (contourf + BoundaryNorm)
-  const smp0 = P.fill === "prt" ? (/^(ifs|ifs9)$/.test(run.split("/")[0]) ? sampleType : /^(hrrr|rrfs)/.test(run.split("/")[0]) && !Q.get("ptraw") ? sampleTypeNN : sampleNN) : (P.mask_edge || pid === "ssta" || pid === "ssha") && P.min_show !== undefined ? (st_, F_, k_) => sampleMask(st_, F_, k_, P.min_show) : sample;
+  const smp0 = P.fill === "prt" ? (/^(ifs|ifs9)$/.test(run.split("/")[0]) || (S.smooth && SMOOTH_PIDS.test(pid) && /^(hrrr|rrfs)/.test(run.split("/")[0]) && !Q.get("ptraw")) ? sampleType : /^(hrrr|rrfs)/.test(run.split("/")[0]) && !Q.get("ptraw") ? sampleTypeNN : sampleNN) : (P.mask_edge || pid === "ssta" || pid === "ssha") && P.min_show !== undefined ? (st_, F_, k_) => sampleMask(st_, F_, k_, P.min_show) : sample;
   let GF = null; try { GF = await gfP; } catch (e) { GF = null; }
   if (GF && (GF.st.W !== st.W || GF.st.H !== st.H)) GF = null;
   S.gapfill = !!GF;
@@ -1692,7 +1727,7 @@ async function render(lite) {
   }
   const frs = fieldRS(LW, LH), zoomFill = !lite && !S.timer && rs > frs + 0.01;
   if (zoomFill) {
-    const sig = `${rk(run)}/${pid}/${vid}/${f}@${frs}`;
+    const sig = `${rk(run)}/${pid}/${vid}/${f}@${frs}` + (SMOOTH_PIDS.test(pid) && S.smooth ? "/sm" : "");
     if (!S.fillC || S.fillC.sig !== sig) {
       const oc = document.createElement("canvas"); oc.width = Math.max(1, Math.round(LW * frs)); oc.height = Math.max(1, Math.round(LH * frs));
       const ox = oc.getContext("2d"); ox.setTransform(frs, 0, 0, frs, 0, 0); ox.imageSmoothingEnabled = true; ox.imageSmoothingQuality = "high";
@@ -2676,7 +2711,7 @@ function gustBarbsOK(run, pid) {
   if (!GUST_BARB_PIDS.test(pid) || Q.get("barbs") === "none") return false;
   const R_ = S.runs[run], fl = R_ && R_.fields; return !!(fl && fl.includes("u10") && fl.includes("v10") && fl.includes("gust")) && !isMemRun(run);
 }
-function barbUI(ok) { const l = $("barblab"); if (l) l.hidden = !ok; const c = $("barbtog"); if (c && c.checked !== S.barbs) c.checked = S.barbs; }
+function barbUI(ok) { { const sl = $("smoothlab"); if (sl) sl.hidden = !SMOOTH_PIDS.test(S.prod); } const l = $("barblab"); if (l) l.hidden = !ok; const c = $("barbtog"); if (c && c.checked !== S.barbs) c.checked = S.barbs; }
 function barbZq() {   // barb density step: 1 at 1x; zooming in adds barbs (finer grid) so the on-screen spacing and barb size stay about the same
   if (Q.get("embed")) return 1;
   if (Q.get("studio")) {   // Studio crops the figure to its frame: zoomed-in cameras (Washington Wide, Coast) get a finer grid so the barbs stay the size they are on the regular Washington frame
