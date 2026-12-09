@@ -13,7 +13,11 @@ const LIVE = Q.get("live") === "0" ? null : await (async () => { try {
   const man = await fetch(DATA + "manifest.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null);
   if (!man || !man.runs || !man.runs.hrrr || !man.models || !man.models.hrrr) return null;
   let R = null, run = null;
-  for (const r_ of man.runs.hrrr.slice().reverse()) { const x = await fetch(`${DATA}runs/hrrr/${r_}/run.json`, { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null); if (x && x.steps && x.steps.length >= 3) { R = x; run = r_; break; } }
+  // newest run that is complete (or has at least 18 hours in); a run still coming in is used only when no other is readable
+  let R3 = null, run3 = null;
+  for (const r_ of man.runs.hrrr.slice().reverse()) { const x = await fetch(`${DATA}runs/hrrr/${r_}/run.json`, { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null);
+    if (!x || !x.steps || x.steps.length < 3) continue; if (x.complete || x.steps.length >= 18) { R = x; run = r_; break; } if (!R3) { R3 = x; run3 = r_; } }
+  if (!R) { R = R3; run = run3; }
   if (!R) return null;
   const crop = man.models.hrrr.crop, NX = R.grid.nx, NY = R.grid.ny, I0 = crop[0], J0 = crop[2];
   const RE = 6371229.0, p1 = 38.5 * Math.PI / 180, nn = Math.sin(p1), FF = Math.cos(p1) * Math.pow(Math.tan(Math.PI / 4 + p1 / 2), nn) / nn, rho0 = RE * FF / Math.pow(Math.tan(Math.PI / 4 + p1 / 2), nn), L0 = -97.5 * Math.PI / 180;
@@ -42,10 +46,12 @@ if (LIVE) {
 // opacity stays constant (no seam, no doubled colors). RRFS NA is a rotated lat-lon grid (cartopy RotatedPole 67E / 35N), row 0 = south.
 const NA = LIVE && Q.get("na") !== "hrrr" ? await (async () => { try {
   const runs = (LIVE.man.runs.rrfsna || []).slice().reverse(); if (!runs.length) return null;
-  let R = null, run = null; const v0 = Date.parse(meta.hours[0].valid);
-  for (const r_ of runs) { const x = await fetch(`${DATA}runs/rrfsna/${r_}/run.json`, { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null);
-    if (x && x.steps && x.steps.some(s => Date.parse(s.valid) <= v0)) { R = x; run = r_; break; } }
-  if (!R) return null;
+  // newest RRFS NA run that has (nearly) every HRRR valid time; else the one that has the most of them
+  let R = null, run = null, best = -1; const want = new Set(meta.hours.map(h => Date.parse(h.valid)));
+  for (const r_ of runs.slice(0, 3)) { const x = await fetch(`${DATA}runs/rrfsna/${r_}/run.json`, { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null);
+    if (!x || !x.steps) continue; const cov = x.steps.filter(s => want.has(Date.parse(s.valid))).length / want.size;
+    if (cov > best) { best = cov; R = x; run = r_; } if (cov >= 0.9) break; }
+  if (!R || best <= 0) return null;
   const NX = R.grid.nx, NY = R.grid.ny, RL0 = 299.0, RT0 = -36.9303, DR = 0.1083, sp = Math.sin(35 * Math.PI / 180), cp = Math.cos(35 * Math.PI / 180), d2r = Math.PI / 180;
   const ij = (la, lo) => { const lam = (lo - 247) * d2r, ph = la * d2r, cph = Math.cos(ph);
     let rl = Math.atan2(cph * Math.sin(lam), sp * cph * Math.cos(lam) + cp * Math.sin(ph)) / d2r; const rt = Math.asin(sp * Math.sin(ph) - cp * cph * Math.cos(lam)) / d2r;
@@ -62,6 +68,8 @@ if (NA) NA.mask = fetch(new URL("/slayers/static/mask_rrfsna_domain.png?v=202611
 if (NA) window.__na = { run: NA.run, hours: NA.f.filter(x => x != null).length, tex: [NA.w, NA.h] };
 const TITLES = { t2m: "2 m Temperature", refc: "Simulated Radar", gust: "Wind Gusts" }, UNITS = { t2m: "°F", refc: " dBZ", gust: " mph" };
 const S = { prod: Q.get("prod") || "t2m", i: +(Q.get("f") || 0), playing: false, mixT: 1 };
+// 12-08 late: with no ?f= the map opens on the hour nearest to now (not the run's first hour, which is many hours old)
+if (Q.get("f") == null && meta.hours && meta.hours.length) { const now = Date.now(); let b = 0; meta.hours.forEach((h, k) => { if (Math.abs(Date.parse(h.valid) - now) < Math.abs(Date.parse(meta.hours[b].valid) - now)) b = k; }); S.i = b; }
 const frame = Q.get("frame");
 if (frame === "169" || frame === "916") { const [w, h] = frame === "169" ? [1920, 1080] : [1080, 1920]; const st = document.getElementById("stage");
   document.body.classList.add("fixed", "f" + frame); st.style.width = w + "px"; st.style.height = h + "px"; }
