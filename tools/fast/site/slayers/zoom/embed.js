@@ -167,7 +167,7 @@ async function apply(z) {
   let D; try { D = await API.field(z.run, z.pid, z.f); } catch (e) {
     if (my !== applySeq) return;   // like the canvas map: no weather drawn for an hour / run that has none (the page shows its own note and jump button)
     showMsg(String(e && e.message).startsWith("nodata:") ? `No ${z.title} map at F+${z.f}` : "This map could not load");
-    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, P, md, pid: z.pid }); header(z); setTownNumbers(); map.triggerRepaint();
+    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, D: null, D1: null, P, md, pid: z.pid }); header(z); setTownNumbers(); drawIso(); map.triggerRepaint();
     window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, nodata: true, ready: true }; return; }
   if (my !== applySeq) return;
   const G = gridOf(md, D.w, D.h); if (!G) { showMsg(md.name + ": this grid is not supported here yet"); return; }
@@ -186,8 +186,77 @@ async function apply(z) {
   const prodChanged = !CUR.P || CUR.P !== P;
   Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid });
   if (prodChanged) drawLegend(P, z.pid);
-  header(z); setTownNumbers(); map.triggerRepaint();
+  header(z); setTownNumbers(); map.triggerRepaint(); setTimeout(() => { if (my === applySeq) drawIso(); }, 0);
   window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, grid: md.grid, w: G.w, h: G.h, mate: mate ? mate.run + " F+" + mate.f : null, ready: true };
+}
+
+// ---- 12-09 isobar / height lines: the same smoothed field (D.iso) and spacing (P.isobars.every, 2 mb for MSLP) the regular maps contour,
+// drawn as map lines with inline numbers so "MSLP + ..." products show their isobars here too. RRFS NA lines only outside the 3 km box.
+function gridInv(G) {   // fractional (row, col) -> [lng, lat]; inverse of G.ij
+  const A = G.a, B = G.b, R2D = 180 / Math.PI, wrap = lo => ((((lo + 225) % 360) + 360) % 360) - 225;   // continuous over the dateline (139 E .. 135 W .. 0): a line crossing 180 is never drawn across the whole map
+  if (G.type === 0) return (r, c) => [wrap((c + A[2]) * A[0]), 90 - (r + A[1]) * A[0]];
+  if (G.type === 1) { const [n, K, rho0, L0] = A; return (r, c) => { const x = c + B[0], y = r + B[1], rr = Math.hypot(x, rho0 - y), t = Math.atan2(x, rho0 - y);
+    return [wrap((L0 + t / n) * R2D), (2 * Math.atan(Math.pow(K / rr, 1 / n)) - Math.PI / 2) * R2D]; }; }
+  const [sp, cp, RL, RT] = A, DR = B[0];
+  return (r, c) => { const rt = (RT + r * DR) * D2R, rl = (RL + c * DR) * D2R, xp = Math.cos(rt) * Math.cos(rl), yp = Math.cos(rt) * Math.sin(rl), zp = Math.sin(rt);
+    const vx = sp * xp - cp * zp, vz = cp * xp + sp * zp; return [wrap(Math.atan2(yp, vx) * R2D + B[1]), Math.asin(Math.max(-1, Math.min(1, vz))) * R2D]; };
+}
+function contourLines(F, w, h, every, L0, skip) {   // marching squares, every level in one pass over the cells; segments chained into polylines of (row, col)
+  const byL = new Map();
+  for (let r = 0; r < h - 1; r++) for (let c = 0; c < w - 1; c++) {
+    if (skip && skip[r * (w - 1) + c]) continue;
+    const a = F[r * w + c], b = F[r * w + c + 1], d = F[(r + 1) * w + c + 1], e = F[(r + 1) * w + c];
+    if (!(a === a && b === b && d === d && e === e)) continue;
+    const mn = Math.min(a, b, d, e), mx = Math.max(a, b, d, e);
+    for (let L = Math.max(Math.ceil(mn / every) * every, L0); L <= mx; L += every) {
+      const k = (a >= L ? 8 : 0) | (b >= L ? 4 : 0) | (d >= L ? 2 : 0) | (e >= L ? 1 : 0); if (k === 0 || k === 15) continue;
+      let segs = byL.get(L); if (!segs) byL.set(L, segs = []);
+      const P = q => q === 0 ? [(r * w + c) * 2, r, c + (L - a) / (b - a)] : q === 1 ? [(r * w + c + 1) * 2 + 1, r + (L - b) / (d - b), c + 1]
+        : q === 2 ? [((r + 1) * w + c) * 2, r + 1, c + (L - e) / (d - e)] : [(r * w + c) * 2 + 1, r + (L - a) / (e - a), c];   // 0 top 1 right 2 bottom 3 left; [edge id, row, col]
+      const add = (p, q) => segs.push([P(p), P(q)]);
+      switch (k) { case 1: case 14: add(3, 2); break; case 2: case 13: add(2, 1); break; case 3: case 12: add(3, 1); break; case 4: case 11: add(0, 1); break;
+        case 6: case 9: add(0, 2); break; case 7: case 8: add(3, 0); break;
+        case 5: case 10: { const m = (a + b + d + e) / 4; if ((k === 5) === (m >= L)) { add(3, 0); add(2, 1); } else { add(0, 1); add(3, 2); } break; } }
+    }
+  }
+  const out = [];
+  for (const [L, segs] of byL) {
+    const ends = new Map(); for (let i = 0; i < segs.length; i++) for (const p of segs[i]) { const l = ends.get(p[0]); if (l) l.push(i); else ends.set(p[0], [i]); }
+    const used = new Uint8Array(segs.length);
+    for (let i = 0; i < segs.length; i++) { if (used[i]) continue; used[i] = 1; const line = [segs[i][0], segs[i][1]];
+      for (const dir of [1, 0]) { for (;;) { const tip = dir ? line[line.length - 1] : line[0], cand = (ends.get(tip[0]) || []).find(j => !used[j]); if (cand == null) break; used[cand] = 1;
+          const s2 = segs[cand], nx = s2[0][0] === tip[0] ? s2[1] : s2[0]; if (dir) line.push(nx); else line.unshift(nx); } }
+      out.push([L, line]); } }
+  return out;
+}
+const isoMask = new Map();   // RRFS NA grid cells covered by the 3 km grid (their lines come from the 3 km field); geometry only, so cached per grid pair
+function mateSkip(G1, G) { const mk = [G1.type, G1.w, G1.h, ...G1.a, G.type, G.w, G.h, ...G.a, ...G.b].join(","); let s = isoMask.get(mk); if (s) return s;
+  const inv = gridInv(G1); s = new Uint8Array((G1.w - 1) * (G1.h - 1));
+  for (let r = 0; r < G1.h - 1; r++) for (let c = 0; c < G1.w - 1; c++) { const [lo, la] = inv(r + 0.5, c + 0.5), [fi, fj] = G.ij(la, lo);
+    if (fi >= 1 && fj >= 1 && fi <= G.h - 2 && fj <= G.w - 2) s[r * (G1.w - 1) + c] = 1; }
+  isoMask.set(mk, s); return s; }
+let isoKey = "";
+function drawIso() {
+  const src = map.getSource("iso"); if (!src) return;
+  const P = CUR.P, I = P && P.isobars, D = CUR.D, key = CUR.key + (I ? I.every : "");
+  if (!I || !D || !D.iso || CUR.pid === "eswp" || !GL.ready) { if (isoKey !== "") { src.setData({ type: "FeatureCollection", features: [] }); isoKey = ""; } return; }
+  if (key === isoKey) return; isoKey = key;
+  const feats = [], sfx = I.suffix || "", t0 = performance.now();
+  const one = (G, F, skip) => { const inv = gridInv(G);
+    for (const [L, l] of contourLines(F, G.w, G.h, I.every, I.min ?? -Infinity, skip)) if (l.length > 3) {
+      const co = []; for (let k = 0; k < l.length; k++) { if (k % 2 && k !== l.length - 1 && l.length > 40) continue; const q = inv(l[k][1], l[k][2]); co.push([Math.round(q[0] * 1e5) / 1e5, Math.round(q[1] * 1e5) / 1e5]); }
+      feats.push({ type: "Feature", properties: { v: L, lab: String(Math.round(L * 10) / 10) + sfx }, geometry: { type: "LineString", coordinates: co } }); } };
+  one(CUR.G, D.iso, null);
+  if (CUR.G1 && CUR.D1 && CUR.D1.iso) one(CUR.G1, CUR.D1.iso, mateSkip(CUR.G1, CUR.G));
+  src.setData({ type: "FeatureCollection", features: feats });
+  const col = I.color || "#15171c", lw = (I.lw || 1) * 1.33 * TXT, halo = (I.halo || 2) * 1.33 * TXT;
+  map.setPaintProperty("iso-line", "line-color", col); map.setPaintProperty("iso-line", "line-width", lw);
+  map.setPaintProperty("iso-halo", "line-width", lw + halo); map.setPaintProperty("iso-lab", "text-color", col);
+  window.__isoInfo = { n: feats.length, ms: Math.round(performance.now() - t0), every: I.every };
+  window.__isoCheck = () => { let n = 0, bad = 0, worst = 0;   // test hook: each line point's own value vs its level
+    for (const f of feats) for (const [lo, la] of f.geometry.coordinates.filter((_, k) => k % 7 === 0)) { let v = sampleAt(CUR.G, D.iso, la, lo, false);
+      if (!(v === v) && CUR.G1) v = sampleAt(CUR.G1, CUR.D1.iso, la, lo, false); if (!(v === v)) continue; n++; const e = Math.abs(v - f.properties.v); worst = Math.max(worst, e); if (e > I.every * 0.25) bad++; }
+    return { n, bad, worst: Math.round(worst * 100) / 100 }; };
 }
 window.__zoomSet = z => apply(z);
 function header(z) {
@@ -380,6 +449,11 @@ map.on("load", () => {
   map.addLayer(layer, firstAbove);
   map.addLayer({ id: "shore", type: "line", source: "openmaptiles", "source-layer": "water", paint: { "line-color": "#1f2329", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.6, 10, 1.4], "line-opacity": 0.85 } }, firstAbove);
   map.moveLayer("shore", style.layers.find(L => /^(highway|tunnel|boundary)/.test(L.id)).id);
+  map.addSource("iso", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });   // 12-09 isobars / height lines
+  map.addLayer({ id: "iso-halo", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "rgba(255,255,255,0.55)", "line-width": 3 } });
+  map.addLayer({ id: "iso-line", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#15171c", "line-width": 1 } });
+  map.addLayer({ id: "iso-lab", type: "symbol", source: "iso", layout: { "symbol-placement": "line", "symbol-spacing": 420 * TXT, "text-field": ["get", "lab"], "text-font": ["Noto Sans Bold"],
+    "text-size": 11.5 * TXT, "text-keep-upright": true, "text-max-angle": 30, "text-padding": 6 }, paint: { "text-color": "#15171c", "text-halo-color": "#ffffff", "text-halo-width": 1.6 * TXT } });
   mapLoaded = true; const go = () => { const z = pend || API.state(); pend = null; CUR.key = ""; apply(z); };
   if (layer.gl) go(); else layer._pending = go;
   window.__zoomReady = true;

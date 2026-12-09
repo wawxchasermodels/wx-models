@@ -965,6 +965,8 @@ async function reconcileRrfsSelectedView() {
   const m = (S.run || "").split("/")[0];
   if (!rrfsMate(m) || !S.view) return false;
   if ((VIEWS() || {})[S.view]) return false;
+  // Zoomable draws each run on its own grid; its hidden base view must not swap RRFS NA to 3 km RRFS (12-09 65d68fa), so it only moves to a native view
+  if (S.zoomable) return alignRrfsViewToRun();
   if (await ensureRrfsGrid(S.view)) return true;
   if (alignRrfsViewToRun()) { S.wantView = S.view; return true; }
   return false;
@@ -3688,7 +3690,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm3";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm4";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
