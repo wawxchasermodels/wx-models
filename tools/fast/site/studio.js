@@ -1395,6 +1395,7 @@ function renderMg(k, frO) {
 // at backing scale. Membership is a fixed set per zoom bucket (world / map coordinates, not the current
 // viewport): panning never adds or removes towns. Labels that have left the frame or sit in the title /
 // color-bar band are only hidden for that paint, and come back when they are in the map again (t3383u).
+const EDGE_IN_VIEWS = new Set(["pnwtw"]);   // views whose partly cut town labels are moved inside the Studio frame (see paintStudioTowns)
 function paintStudioTowns(c, k, r, top, bot) {
   let src = window.__studioTownSrc;
   if (src && src.items && src.items.length && !src.__szNorm) {   // 12-07: every view's town text on the Western Washington point sizes (names 9.5 / 8 pt, numbers 10.5 pt); the Pacific NW high-res labels are stored at 7.4 / 6.6 / 6.2 pt
@@ -1570,7 +1571,10 @@ function paintStudioTowns(c, k, r, top, bot) {
     let moved = false;
     if (dotIn) {
       let b0 = nbox(dx, dy), r0 = rbox(dx, dy);
-      if (offFrame(b0) || (r0 && offFrame(r0))) {
+      // 12-08 late (Benjamin: Pacific NW tight (wide), "Fix every label clipped by the frame edge", Moose Jaw showed as "Moo"): on that view a
+      // unit whose dot is in the frame and whose name or number is only PARTLY outside is moved inside the same way (other side, then clamped)
+      const partOut = (q) => q[0] < 0 || q[1] < 0 || q[2] > f.W || q[3] > f.H;
+      if (offFrame(b0) || (r0 && offFrame(r0)) || (EDGE_IN_VIEWS.has(typeof S === "undefined" ? "" : S.view) && (partOut(b0) || (r0 && partOut(r0))))) {
         let u = uni(b0, r0); const wU = u[2] - u[0], hU = u[3] - u[1];
         if (u[0] < 0 && u[2] <= qx + 1) dx += (qx + 5) - u[0];               // left of its dot and cut off on the left: put it right of the dot
         else if (u[2] > f.W && u[0] >= qx - 1) dx += (qx - 5 - wU) - u[0];   // right of its dot and cut off on the right: put it left of the dot
@@ -1580,7 +1584,7 @@ function paintStudioTowns(c, k, r, top, bot) {
         moved = true;
       }
     }
-    LAY.push({ rec, it, U, fs, base, n, nbox, rbox, uni, dx, dy, moved });
+    LAY.push({ rec, it, U, fs, base, n, nbox, rbox, uni, dx, dy, moved, dotIn });
   }
   const ubox = (L, ddy) => L.uni(L.nbox(L.dx, L.dy + ddy), L.rbox(L.dx, L.dy + ddy));
   const hitU = (a, q) => a[0] < q[2] + 2 && a[2] > q[0] - 2 && a[1] < q[3] + 2 && a[3] > q[1] - 2;
@@ -1603,7 +1607,9 @@ function paintStudioTowns(c, k, r, top, bot) {
     paintRec.keptN++;
     // 12-07 (Benjamin t3675u "make it so the towns never disappear"): a label cut by the frame edge is drawn and clipped by the frame, never switched off;
     // only a label with no part inside the frame is not drawn (nothing of it could show).
-    if (offFrame(b)) { paintRec.edgeN++; continue; }   // 12-08: a name with no part in the frame is not drawn (its number is held with it); a unit whose dot is in the frame was moved inside above
+    if (offFrame(b)) { paintRec.edgeN++; continue; }
+    // 12-08 late (pnwtw): a town whose dot is outside the frame is not in the picture; its cut-off name / number ("Moo...") is not painted
+    if (!L.dotIn && EDGE_IN_VIEWS.has(typeof S === "undefined" ? "" : S.view) && ((b[0] < 0 || b[1] < 0 || b[2] > f.W || b[3] > f.H) || (nb && (nb[0] < 0 || nb[1] < 0 || nb[2] > f.W || nb[3] > f.H)))) { paintRec.edgeN++; continue; }   // 12-08: a name with no part in the frame is not drawn (its number is held with it); a unit whose dot is in the frame was moved inside above
     if (partOff(b) || (nb && partOff(nb))) paintRec.clipN = (paintRec.clipN || 0) + 1;
     { const an = ancOf.get(it.t), [ax_, ay_] = an ? toF(an.x * src.LW, an.y * src.LH) : [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; if (ax_ >= 0 && ax_ <= f.W && ay_ >= 0 && ay_ <= f.H) (paintRec.expect = paintRec.expect || []).push(it.t); }
     // 12-07 (Benjamin t3674u, standing complaint): a town is never hidden because an overlay (header, F+ badge, lows key / list, color-bar band) is near it.

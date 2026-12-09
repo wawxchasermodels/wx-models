@@ -130,9 +130,12 @@ const SITE_LABELS = new Set(["bc", "ewa", "lm", "newa", "passes", "pnwhr", "pnwh
 // pnwt one, 36 towns, over the v2 layer's 33 number slots). Extra shipped files rebuilt from the encoder's own placement are tried
 // too (SITE_LABEL_ALTS), and townFit() picks, per model and view, the first file whose names sit beside that model's own numbers.
 const SITE_LABEL_ALTS = { wc: ["wc_g25"] };
+// 12-08 late: a static path starting with "@" ships with the site (site-relative), anything else is on DATA (/d/, R2). Used for every per-view
+// static (LUT, basemap, towns layer, labels, keys), so a view can ship with the site with no R2 write (Pacific NW tight (wide), views_pnwtw.json).
+function dURL(p) { p = String(p || ""); return p[0] === "@" ? p.slice(1) : DATA + p; }
 function labelURLs(townsU, man) {
   const path = String(townsU || "").split("?")[0], m = path.match(/towns_([^/?#]+)\.png$/), out = [];
-  if (man && typeof DATA === "string") out.push(DATA + man);
+  if (man && typeof DATA === "string") out.push(dURL(man));
   if (m && SITE_LABELS.has(m[1])) out.push("slayers/static/labels_" + m[1] + ".json");
   if (m) for (const a of SITE_LABEL_ALTS[m[1]] || []) out.push("slayers/static/labels_" + a + ".json");
   return [...new Set(out)];
@@ -531,6 +534,19 @@ function addStudioViews(man, sv) {
 // 10-31 8:17 PM (Benjamin: "Fix the pacific nw tight view"): per-view overrides from static/view_fixes.json (studio_views.py
 // pnwt_fix) laid over the manifest: Pacific NW tight's town layer (towns_pnwt_v2.png) + the number slots built with it, since the
 // old towns_pnwt.png no longer matched the manifest's slots (numbers sat on other towns' names). Missing file -> manifest as is.
+// 12-08 late (Benjamin: Pacific NW tight, widescreen; ship with no R2 write): views that ship with the SITE (slayers/static/views_<id>.json,
+// every static path "@" = site-relative) are merged into the manifest right after it loads: the view is inserted after its "after" view and each
+// product gets that view's key. A model that already has the view in the R2 manifest keeps the manifest's entry. Missing file -> nothing added.
+let SITE_VIEWS = null;
+function siteViews(man, sj) {
+  if (!sj || !sj.models || Q.get("nositeviews")) return man;
+  for (const [m, o] of Object.entries(sj.models)) { const M = (man.models || {})[m]; if (!M || !M.views || !o.view) continue;
+    const vid = o.id || "pnwtw"; if (M.views[vid] || (sj.after && !M.views[sj.after])) continue;
+    const out = {}; for (const [k, v] of Object.entries(M.views)) { out[k] = v; if (k === sj.after) out[vid] = o.view; } if (!out[vid]) out[vid] = o.view; M.views = out;
+    for (const src of ["products", "products_x", "products_p", "products_n", "products_t", "products_v"]) for (const [pid, P] of Object.entries(M[src] || {}))
+      if (o.keys && o.keys[pid] && P && typeof P === "object") P.keys = Object.assign({}, P.keys || {}, { [vid]: o.keys[pid] }); }
+  return man;
+}
 function viewFixes(man, vf) {
   for (const [m, vs] of Object.entries((vf && vf.models) || {})) { const M = (man.models || {})[m]; if (!M) continue;
     for (const [vid, o] of Object.entries(vs)) {
@@ -579,6 +595,7 @@ async function boot() {
                                    fetch(DATA + "static/wave_views.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
                                    fetch("slayers/static/town_airports.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
                                    fetch("slayers/static/wa_pass_extras.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
+                                   fetch("slayers/static/views_pnwtw.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null).then(j => { SITE_VIEWS = j; }),
                                    document.fonts.load("800 20px Montserrat"), document.fonts.load("500 12px Montserrat"),
                                    Q.get("studio") ? fetch("slayers/static/wawide_s2.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null).then(j => { WAWIDE_S2 = j; }) : null]);
   if (ap && ap.towns) TOWN_AIRPORTS = ap.towns;
@@ -586,7 +603,7 @@ async function boot() {
   if (PV && PV.studio && sv) Object.assign(sv.models || (sv.models = {}), PV.studio);   // 11-03 preview supplement: Studio wide view
   { const sx = await fetch("slayers/static/studio_ifsw.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null);   // 12-01 (t3515u): Studio wide view of the experimental ECMWF swell (shipped with the site: no studio_views.json write)
     if (sx && sx.models && sv) for (const k of Object.keys(sx.models)) if (!(sv.models || (sv.models = {}))[k]) sv.models[k] = sx.models[k]; }
-  S.man = addStudioViews(waveViews(viewFixes(applyWaPassExtras(mergeRunsX(man), WA_PASS_EXTRAS), vf), wv), sv);
+  S.man = addStudioViews(waveViews(viewFixes(applyWaPassExtras(mergeRunsX(siteViews(man, SITE_VIEWS)), WA_PASS_EXTRAS), vf), wv), sv);
   // runs: "model/cycle", newest first per model; models in a fixed order
   const order = ["hrrr", "rrfs", "rrfsna", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens", "aensm", "epsm", "gfsw", "oisst", "sla", "ifsw"].filter(m => S.man.models[m] && (S.man.runs[m] || []).length);
   const all = []; for (const m of order) for (const c of [...S.man.runs[m]].reverse()) all.push(`${m}/${c}`);
@@ -948,7 +965,7 @@ async function mateViewStatic(vid, mateRun) {
   const V = (((S.man.models || {})[mateRun.split("/")[0]] || {}).views || {})[vid];
   if (!V || !V.lut) return null;
   const p = (async () => {
-    const lut = new Float32Array(await fetch(DATA + V.lut + SV()).then(r => { if (!r.ok) throw new Error("nodata: gapfill lut"); return r.arrayBuffer(); }));
+    const lut = new Float32Array(await fetch(dURL(V.lut) + SV()).then(r => { if (!r.ok) throw new Error("nodata: gapfill lut"); return r.arrayBuffer(); }));
     const [px, py, pw, ph] = V.panel, x0 = Math.round(px), y0 = Math.round(py), W = Math.round(px + pw) - x0, H = Math.round(py + ph) - y0;
     const { nx, ny, stride } = V, G = S.runs[mateRun].grid, gnx = G.nx, gny = G.ny;
     const idx = new Int32Array(W * H), wx = new Float32Array(W * H), wy = new Float32Array(W * H);
@@ -1219,8 +1236,8 @@ async function viewStatic(vid) {
   const V = VIEWS()[vid] || rrfsMenuViews()[vid];
   if (!V || !V.lut) return Promise.reject(new Error("nodata: missing view " + vid));
   const p = (async () => {
-    const [lut, base] = await Promise.all([fetch(DATA + V.lut + SV()).then(r => r.arrayBuffer()).then(b => new Float32Array(b)),
-                                           img(DATA + (V.base_png || `static/base_${vid}.png`) + SV())]);
+    const [lut, base] = await Promise.all([fetch(dURL(V.lut) + SV()).then(r => r.arrayBuffer()).then(b => new Float32Array(b)),
+                                           img(dURL(V.base_png || `static/base_${vid}.png`) + SV())]);
     // towns layer is not needed for the first paint: draw without it, redraw when it lands (10-29 first-map speedup)
     const tP = (own ? V0.towns_png : V.towns_png) || `static/towns_${vid}.png`, tU = (tP[0] === "@" ? tP.slice(1) : DATA + tP) + SV();
     const townsP = img(tU).then(im => { obj.towns = im; if (VSRC(S.view) === vid && window.__drawn) draw(); return im; }, () => null);
@@ -1243,7 +1260,7 @@ async function viewStatic(vid) {
         idx[k] = r0 * gnx + c0; wy[k] = fi - r0; wx[k] = fj - c0;
       }
     }
-    const obj = { lut, base, towns: null, townsP, labels: null, labelsP, x0, y0, W, H, idx, wx, wy, gnx, baseU: DATA + (V.base_png || `static/base_${vid}.png`) + SV(), townsU: tU }; return obj;
+    const obj = { lut, base, towns: null, townsP, labels: null, labelsP, x0, y0, W, H, idx, wx, wy, gnx, baseU: dURL(V.base_png || `static/base_${vid}.png`) + SV(), townsU: tU }; return obj;
   })();
   S.statics[sk] = p; return p;
 }
