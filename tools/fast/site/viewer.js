@@ -459,7 +459,7 @@ const PNWT_FS = PNWHR_FS;  // t3585u: Pacific NW tight uses the same size as hig
 const COAST_FS = 0.83;  // Coast view only (t3008u): town names + numbers ~17% smaller (15–20%; still crisp canvas text; preferred sides / US-border placement unchanged)
 function townFs(vid) {
   const v = vid || (typeof S !== "undefined" && S.view) || "";
-  if (v === "pnwt") return PNWT_FS;
+  if (v === "pnwt" || v === "pnwtw") return PNWT_FS;   // 12-08 PM: Pacific NW tight (wide) = same label size as Pacific NW tight
   if (v === "pnwhr") return PNWHR_FS;
   if (v === "coast") return COAST_FS;
   return 1;
