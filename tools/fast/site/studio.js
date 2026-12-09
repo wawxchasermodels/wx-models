@@ -1551,22 +1551,50 @@ function paintStudioTowns(c, k, r, top, bot) {
   const paintedNames = [], paintRec = { names: [], nums: [], keptN: 0, edgeN: 0, overChrome: 0 };   // 12-04: what this frame drew (label_pair_guard)
   const byT = new Map(src.items.filter((it) => it.k === "t").map((it) => [it.t, it]));
   const numOf = new Map((src.nums || []).map((n) => [n.name, n]));
+  // 12-08 (label_pair edge / overlap / steady): lay every unit out first. Only the dot is a fixed point; a unit = name + number.
+  // A unit whose dot is in the frame but whose name or number would sit wholly outside it is moved inside: to the dot's other side
+  // (left / right edge), then clamped to the frame (all edges). The move is decided on the reserved "88.8" number box, not the
+  // value, so a town sits at the same spot on every product / run of a model. A moved unit that lands on another is nudged up / down.
+  const LAY = [];
   for (const rec of names) {
     const it = byT.get(rec.t) || rec;
-    const U = unitF(it), x0 = U.NX, y0 = U.NY, fs = it.size * dpi / 72 * kk * typ;
-    const { base } = nameBox(it, x0, y0, fs); let dx = rec.dx || 0, dy = rec.dyU ? rec.dyU * fs : (rec.dy || 0);
-    let b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
-    const n = numOf.get(it.t);
-    let nb = n ? numBoxAt(n, U.UX, U.UY, dx, dy) : null;
-    {   // 12-07: the dot is in the frame but the whole label sits outside it: put the label on the dot's other side / back inside, so the town is always drawn
-      const an0 = ancOf.get(it.t), [qx, qy] = an0 ? toF(an0.x * src.LW, an0.y * src.LH) : [NaN, NaN];
-      if (qx >= 0 && qx <= f.W && qy >= 0 && qy <= f.H && offFrame(b) && (!nb || offFrame(nb))) {
-        const wU = (nb ? Math.max(b[2], nb[2]) : b[2]) - b[0];
-        if (b[0] >= f.W || b[2] <= 0) dx += (b[0] >= f.W ? qx - 5 - wU : qx + 5) - b[0];
-        if (b[1] >= f.H || b[3] <= 0) dy += b[1] >= f.H ? f.H - 2 - b[3] : 2 - b[1];
-        b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy]; nb = n ? numBoxAt(n, U.UX, U.UY, dx, dy) : null;
+    const U = unitF(it), fs = it.size * dpi / 72 * kk * typ;
+    const { base } = nameBox(it, U.NX, U.NY, fs); let dx = rec.dx || 0, dy = rec.dyU ? rec.dyU * fs : (rec.dy || 0);
+    const n = numOf.get(it.t), an0 = ancOf.get(it.t);
+    const rn = n || (an0 ? { text: NUM_REF, size: it.style === "italic" ? 9.5 : 10.5 } : null);
+    const rbox = (ddx, ddy) => { if (!rn) return null; const q = numBoxAt(rn, U.UX, U.UY, ddx, ddy); if (n) { const fs2 = rn.size * dpi / 72 * kk * typ; c.font = `800 ${fs2}px Montserrat`; q[2] = Math.max(q[2], q[0] + c.measureText(NUM_REF).width); } return q; };
+    const nbox = (ddx, ddy) => [base[0] + ddx, base[1] + ddy, base[2] + ddx, base[3] + ddy];
+    const uni = (a, q) => q ? [Math.min(a[0], q[0]), Math.min(a[1], q[1]), Math.max(a[2], q[2]), Math.max(a[3], q[3])] : a;
+    const [qx, qy] = an0 ? toF(an0.x * src.LW, an0.y * src.LH) : [NaN, NaN];
+    const dotIn = qx >= 0 && qx <= f.W && qy >= 0 && qy <= f.H;
+    let moved = false;
+    if (dotIn) {
+      let b0 = nbox(dx, dy), r0 = rbox(dx, dy);
+      if (offFrame(b0) || (r0 && offFrame(r0))) {
+        let u = uni(b0, r0); const wU = u[2] - u[0], hU = u[3] - u[1];
+        if (u[0] < 0 && u[2] <= qx + 1) dx += (qx + 5) - u[0];               // left of its dot and cut off on the left: put it right of the dot
+        else if (u[2] > f.W && u[0] >= qx - 1) dx += (qx - 5 - wU) - u[0];   // right of its dot and cut off on the right: put it left of the dot
+        u = uni(nbox(dx, dy), rbox(dx, dy));
+        if (wU <= f.W - 4) { if (u[0] < 2) dx += 2 - u[0]; else if (u[2] > f.W - 2) dx += f.W - 2 - u[2]; }
+        if (hU <= f.H - 4) { if (u[1] < 2) dy += 2 - u[1]; else if (u[3] > f.H - 2) dy += f.H - 2 - u[3]; }
+        moved = true;
       }
     }
+    LAY.push({ rec, it, U, fs, base, n, nbox, rbox, uni, dx, dy, moved });
+  }
+  const ubox = (L, ddy) => L.uni(L.nbox(L.dx, L.dy + ddy), L.rbox(L.dx, L.dy + ddy));
+  const hitU = (a, q) => a[0] < q[2] + 2 && a[2] > q[0] - 2 && a[1] < q[3] + 2 && a[3] > q[1] - 2;
+  for (const L of LAY) if (L.moved) {
+    const others = LAY.filter((o) => o !== L).map((o) => ubox(o, 0));
+    if (!others.some((q) => hitU(ubox(L, 0), q))) continue;
+    for (const m_ of [1, -1, 2, -2, 3, -3, 4, -4]) { const o_ = m_ * 0.9 * L.fs, u = ubox(L, o_);
+      if (u[1] < 0 || u[3] > f.H) continue;
+      if (!others.some((q) => hitU(u, q))) { L.dy += o_; break; } }
+  }
+  for (const L of LAY) {
+    const { it, U, fs, base, n } = L, x0 = U.NX, y0 = U.NY, dx = L.dx, dy = L.dy;
+    const b = [base[0] + dx, base[1] + dy, base[2] + dx, base[3] + dy];
+    const nb = n ? numBoxAt(n, U.UX, U.UY, dx, dy) : null;
     unitPos.set(it.t, U);
     kept.set(it.t, [dx, dy, b]);
     // Keep the name in the set even when it is off-screen or under the title; just do not draw it then.
@@ -1575,7 +1603,7 @@ function paintStudioTowns(c, k, r, top, bot) {
     paintRec.keptN++;
     // 12-07 (Benjamin t3675u "make it so the towns never disappear"): a label cut by the frame edge is drawn and clipped by the frame, never switched off;
     // only a label with no part inside the frame is not drawn (nothing of it could show).
-    if (offFrame(b) && (!nb || offFrame(nb))) { paintRec.edgeN++; continue; }
+    if (offFrame(b)) { paintRec.edgeN++; continue; }   // 12-08: a name with no part in the frame is not drawn (its number is held with it); a unit whose dot is in the frame was moved inside above
     if (partOff(b) || (nb && partOff(nb))) paintRec.clipN = (paintRec.clipN || 0) + 1;
     { const an = ancOf.get(it.t), [ax_, ay_] = an ? toF(an.x * src.LW, an.y * src.LH) : [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; if (ax_ >= 0 && ax_ <= f.W && ay_ >= 0 && ay_ <= f.H) (paintRec.expect = paintRec.expect || []).push(it.t); }
     // 12-07 (Benjamin t3674u, standing complaint): a town is never hidden because an overlay (header, F+ badge, lows key / list, color-bar band) is near it.
