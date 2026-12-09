@@ -605,6 +605,11 @@ async function boot() {
     if (sx && sx.models && sv) for (const k of Object.keys(sx.models)) if (!(sv.models || (sv.models = {}))[k]) sv.models[k] = sx.models[k]; }
   S.man = addStudioViews(waveViews(viewFixes(applyWaPassExtras(mergeRunsX(siteViews(man, SITE_VIEWS)), WA_PASS_EXTRAS), vf), wv), sv);
   // runs: "model/cycle", newest first per model; models in a fixed order
+  // 12-09 (Benjamin t3815u): ECMWF snowfall is water x 10 (10:1). Put "10:1" right before "Snowfall" in those product titles
+  // (menus, map header, Studio, Compare): "Snowfall Total (10:1)" -> "10:1 Snowfall Total", "24 h Snowfall (ens. mean, 10:1)" ->
+  // "24 h 10:1 Snowfall (ens. mean)", "6 h Snowfall" (IFS / AIFS) -> "6 h 10:1 Snowfall". Copies only; the R2 manifest is not edited.
+  // HRRR / RRFS / RRFS NA / NBM / GFS snowfall (model snow density) and every Kuchera product keep their titles.
+  for (const [m, md] of Object.entries(S.man.models || {})) if (md && typeof md === "object" && !md._mid) Object.defineProperty(md, "_mid", { value: m, enumerable: false });
   const order = ["hrrr", "rrfs", "rrfsna", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens", "aensm", "epsm", "gfsw", "oisst", "sla", "ifsw"].filter(m => S.man.models[m] && (S.man.runs[m] || []).length);
   const all = []; for (const m of order) for (const c of [...S.man.runs[m]].reverse()) all.push(`${m}/${c}`);
   const qr = Q.get("run"), qm = Q.get("model");
@@ -894,7 +899,18 @@ const allProds = md => md._allP || (md._allP = (() => {
   // 11-15 (Benjamin site sweep, item 1): an anomaly product whose climatology is missing from this model's manifest entry is hidden
   // (menus, Studio, Compare all read allProds) instead of throwing "Cannot read properties of undefined (reading 'hours')".
   for (const [k, P] of Object.entries(A)) if (P && P.clim && !climOK(md, P.clim)) delete A[k];
+  if (SNOW101_MODELS.has(md._mid)) for (const [k, P] of Object.entries(A)) if (P && typeof P.title === "string" && SNOW101_PIDS.test(k)) {
+    const t = snow101Title(P.title); if (t !== P.title) A[k] = Object.assign({}, P, { title: t }); }
   return A; })());
+const SNOW101_MODELS = new Set(["ifs", "ifs9", "aifs", "eps", "aens", "epsm", "aensm"]);
+const SNOW101_PIDS = /^(snow|snow(6|12|24|48)|esnow|esnow(6|12|24|48)|esnow90)$/;
+function snow101Title(title) {
+  let t = String(title || "");
+  if (/kuchera/i.test(t) || !/\bSnowfall\b/.test(t)) return title;
+  t = t.replace(/\(\s*ens\. mean\s*,\s*10:1\s*\)/, "(ens. mean)").replace(/\s*\(\s*10:1\s*\)/, "");
+  if (/\b10:1 Snowfall\b/.test(t)) return t;
+  return t.replace(/\bSnowfall\b/, "10:1 Snowfall").replace(/\s{2,}/g, " ").trim();
+}
 const climOK = (md, varn) => { const C = (md.clim || {})[varn]; return !!(C && Array.isArray(C.files) && C.files.length && Array.isArray(C.ranges) && C.ranges.length === C.files.length); };
 const PRODS = () => allProds(MD()), VIEWS = () => MD().views;
 // When RRFS is selected, wider cameras stay in the view menu and load the 13 km
@@ -1049,6 +1065,14 @@ function sampleRrfsGap(smp0, st3, F3, st13, F13, k, gny, categorical) {
 // GFS_SEAM grid cells (24 x 13 km) inside the RRFS edge so there is no seam. GFS: same cycle (totals / windows: same cycle only, as they count
 // from the run start); instantaneous fields may use the 1-2 previous GFS cycles. Between 3-hourly GFS hours: linear in time.
 // Color fill and isobars only; wind barbs, H / L and the "in view" range stay RRFS-only. ?nogfsfill=1 = old way.
+// 12-09: cells where the RRFS snow depth (SNOD) is missing = ocean and other water (RRFS bitmap), on each model's stored crop grid.
+// The encoder filled them with the run's minimum snow depth change, so they showed as a negative change. Shown as 0 (neutral) now,
+// for runs already in R2 too. Real negatives on land are untouched.
+const SNOD_MISS = { rrfs: "slayers/static/mask_rrfs_snodmiss.png?v=20261209snod1", rrfsna: "slayers/static/mask_rrfsna_snodmiss.png?v=20261209snod1" }, snodMissP = {};
+function snodMiss(m) {
+  if (!SNOD_MISS[m]) return Promise.resolve(null);
+  return snodMissP[m] || (snodMissP[m] = getPixels(SNOD_MISS[m]).then(I => { const n = I.w * I.h, o = new Uint8Array(n); for (let k = 0; k < n; k++) o[k] = I.px[k * 4] > 127 ? 1 : 0; return { w: I.w, h: I.h, m: o }; }, () => null));
+}
 const DOMAIN_MASK = { rrfsna: "slayers/static/mask_rrfsna_domain.png?v=20261115ef1" }, GFS_SEAM = 24;
 const domMaskP = {};
 function domainMask(m) {
@@ -1328,6 +1352,10 @@ function getField(run, name, f) {
     if (st.ranges[name][2] === 2) { const d = hi - lo; for (let k = 0; k < n; k++) { const q = px[k * 4 + ch] / 255; out[k] = lo + q * q * d; } }   // sqrt-coded precip
     else for (let k = 0; k < n; k++) out[k] = lo + px[k * 4 + ch] * sc;
     const G = S.runs[run].grid;
+    if (name === "dsnod") {   // 12-09 (Benjamin): 8-bit steps are (hi - lo) / 255, so a true 0 can decode up to half a step off (e.g. +0.07, shown "+0.1").
+      const zstep = (hi - lo) / 255; for (let k = 0; k < n; k++) if (Math.abs(out[k]) <= zstep / 2 + 1e-9) out[k] = 0; }   // snap that level to 0: readout, town numbers, fill
+    if (name === "dsnod" && SNOD_MISS[run.split("/")[0]]) {   // 12-09: RRFS snow depth is missing over water; older runs stored it as the field minimum (a negative change)
+      const SM = await snodMiss(run.split("/")[0]); if (SM && SM.w === I.w && SM.h === I.h) for (let k = 0; k < n; k++) if (SM.m[k]) out[k] = 0; }
     if (DOMAIN_MASK[run.split("/")[0]]) { const DM = await domainMask(run.split("/")[0]); if (DM && DM.w === I.w && DM.h === I.h) for (let k = 0; k < n; k++) if (DM.m[k]) out[k] = NaN; }   // 11-15: outside the RRFS NA domain = no data (was the field minimum)
     if (S.runs[run].half && G) return { v: upHalf(out, I.w, I.h, G.nx, G.ny), w: G.nx, h: G.ny, bytes: I.bytes };   // 0.5 deg member files -> the 0.25 deg crop grid
     return { v: out, w: I.w, h: I.h, bytes: I.bytes };
@@ -1736,6 +1764,7 @@ async function render(lite) {
     if (!coastShown(V)) header(ctx, V, prodTitle(pid, PRODS()[pid].title), prodValid(pid, PRODS()[pid].title, step.valid_line), miss, step.badge);
     showCoast(cv, V, { title: prodTitle(pid, PRODS()[pid].title), valid: prodValid(pid, PRODS()[pid].title, step.valid_line), sub: miss, badge: step.badge, P: PRODS()[pid], pid, towns: true });
     S.cur = null; window.__drawn = `${pid}/${vid}/${f}`; if (window.onStudioSkip) window.onStudioSkip();
+    readoutRefresh();   // 12-09: no map at this hour -> no stale readout
     postCompare(run, pid, vid, step);   // 10-31: still report to the side-by-side page (else sync never starts when a frame opens on such an hour)
     return;
   }
@@ -1925,6 +1954,7 @@ async function render(lite) {
   $("stat").textContent = `F+${f}  data ${S.last.data_ms.toFixed(0)} ms · fill ${S.last.fill_ms.toFixed(0)} ms · lines/labels ${S.last.overlay_ms.toFixed(0)} ms`;
   missHourNote(f, false);
   window.__drawn = `${pid}/${vid}/${f}` + (lite ? "~" : ""); window.__rs = rs;
+  readoutRefresh();
   showCoast(cv, V, { title: prodTitle(pid, P.title), valid: prodValid(pid, P.title, step.valid_line), sub: `${S.runs[run].runline}  \u00b7  ${V.label}  \u00b7  ${extra}`, badge: step.badge, P, pid, maxv, towns: !!(haveTowns && tmode !== "none") });
   if (coastNow && P.lows && S.lowPanel) paintCoastStrongLow(cv, V, S.lowPanel, { maxv });
   postCompare(run, pid, vid, step);
@@ -2266,7 +2296,19 @@ function readout(ev) {
     if (isFinite(m)) s += mb ? ` \u00b7 ${m.toFixed(C.pid === "aifswind" ? 1 : 0)} mb` : ` \u00b7 ${Math.round(m)} ${C.P.isobars.unit || "dam"}`; }
   tip.textContent = s; tip.hidden = false;
   const wr = $("wrap").getBoundingClientRect(); tip.style.left = (ev.clientX - wr.left + 14) + "px"; tip.style.top = (ev.clientY - wr.top - 30) + "px";
+  RO.at = { clientX: ev.clientX, clientY: ev.clientY }; RO.on = true;   // 12-09: remember where, so a new hour can re-sample here
 }
+// 12-09 (Benjamin): the cursor readout only changed when the cursor moved. Keep the last readout position and re-sample it from the
+// frame that just finished drawing (hour slider, step buttons, arrow keys, play / loop, run or model switch), every product.
+const RO = { at: null, on: false };
+function readoutRefresh() {
+  const tip = $("tip"); if (!tip) return;
+  if (Q.get("studio")) { if (typeof window.__studioReadoutRefresh === "function") window.__studioReadoutRefresh(); return; }   // Studio frames have their own tip
+  if (!RO.on || !RO.at) return;
+  if (!S.cur) { tip.hidden = true; return; }
+  readout(RO.at);
+}
+window.readoutRefresh = readoutRefresh;
 // Zoomable map (Benjamin's saved order): wheel / trackpad pinch / two-finger pinch zooms (1-6x) at the pointer, drag pans
 // when zoomed, double-click / double-tap or the "Reset zoom" button resets. At 1x a one-finger swipe still steps hours and a
 // tap reads the value. The zoom is a CSS transform of the drawn map, so it costs no redraw and survives hour/product changes.
@@ -2313,7 +2355,7 @@ function setupPointer() {
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) { moved = true; if ($("tip")) $("tip").hidden = true; }
     }
   });
-  cv.addEventListener("pointerleave", () => { if ($("tip")) $("tip").hidden = true; });
+  cv.addEventListener("pointerleave", () => { if ($("tip")) $("tip").hidden = true; RO.on = false; });
   cv.addEventListener("pointerdown", e => {
     P.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { cv.setPointerCapture(e.pointerId); } catch (_) {}
     if (P.size === 1) { down = { x: e.clientX, y: e.clientY, t: performance.now() }; moved = false; }

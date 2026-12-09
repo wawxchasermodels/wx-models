@@ -2881,13 +2881,29 @@ if (!CLEAN) {
       if (X < r.px || Y < r.py || X > r.px + r.pw || Y > r.py + r.ph) { tip.hidden = true; return; }   // outside the map panel (wide view background)
       const m = document.getElementById("map"), mr = m.getBoundingClientRect(), LW = m._lw || m.width, LH = m._lh || m.height, vt = document.getElementById("tip");
       readout({ clientX: mr.left + X * mr.width / LW, clientY: mr.top + Y * mr.height / LH });
-      if (!vt || vt.hidden || !vt.textContent) { tip.hidden = true; return; }
+      if (!vt || vt.hidden || !vt.textContent) { tip.hidden = true; SRO.on = false; return; }
       tip.textContent = vt.textContent; vt.hidden = true; tip.hidden = false;
       tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY - 32) + "px";
+      SRO.k = k; SRO.at = { clientX: e.clientX, clientY: e.clientY }; SRO.on = true;
     });
-    cv.addEventListener("pointerleave", () => { tip.hidden = true; });
-    cv.addEventListener("pointerdown", () => { tip.hidden = true; });
+    cv.addEventListener("pointerleave", () => { tip.hidden = true; SRO.on = false; });
+    cv.addEventListener("pointerdown", () => { tip.hidden = true; SRO.on = false; });
   }
+  // 12-09 (Benjamin): re-sample the Studio hover readout at the remembered frame position when a new hour / run / model is drawn
+  const SRO = { k: null, at: null, on: false };
+  window.__studioReadoutRefresh = () => {
+    if (!SRO.on || !SRO.at || !SRO.k) return false;
+    const k = SRO.k, f = F[k], cv = f.cv, e = SRO.at;
+    if (!last || MG.on || REC.on || PIN.mode || typeof readout !== "function") { tip.hidden = true; return true; }
+    const r = crop(k, getFr(k)), b = cv.getBoundingClientRect(), X = r.cx + ((e.clientX - b.left) * f.W / b.width - f.W / 2) / r.kk, Y = r.cy + ((e.clientY - b.top) * f.H / b.height - f.H / 2) / r.kk;
+    if (X < r.px || Y < r.py || X > r.px + r.pw || Y > r.py + r.ph) { tip.hidden = true; return true; }
+    const m = document.getElementById("map"), mr = m.getBoundingClientRect(), LW = m._lw || m.width, LH = m._lh || m.height, vt = document.getElementById("tip");
+    readout({ clientX: mr.left + X * mr.width / LW, clientY: mr.top + Y * mr.height / LH });
+    if (!vt || vt.hidden || !vt.textContent) { tip.hidden = true; return true; }
+    tip.textContent = vt.textContent; vt.hidden = true; tip.hidden = false;
+    tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY - 32) + "px";
+    return true;
+  };
   // Request a change: 11-03 (Benjamin t2244u) reqbox.js puts #rqb in the top menu bar (it was in a slot under the 16:9 frame)
 }
 if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the meteograms page's pickers in a small iframe

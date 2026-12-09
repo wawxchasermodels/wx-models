@@ -744,7 +744,9 @@ def step_job(args):
             if bad.any():
                 w = gaussian_filter((~bad).astype(float), 1.5); a = np.where(bad, gaussian_filter(np.where(bad, 0, a), 1.5) / np.maximum(w, 1e-6), a)
         if P and name in PT_FIELDS: ptv[name] = sample_pts(a, P)
-        a = np.where(np.isfinite(a), a, np.nanmin(a))
+        # 12-09: RRFS snow depth is missing (bitmap) over the Pacific and other water. Filling those cells with the field minimum
+        # painted the water as the run's most negative snow depth change. Snow depth change over water is 0: fill missing with 0.
+        a = np.where(np.isfinite(a), a, 0.0 if name == "dsnod" else np.nanmin(a))
         if name == "prt": ranges[name] = [0.0, 255.0]; q[name] = np.clip(a, 0, 255).astype(np.uint8); continue
         if name in SQRT_FIELDS:   # precip totals: square-root steps (fine for light amounts); viewer decodes lo + (q/255)^2 (hi - lo)
             lo_, hi_ = rng(a); ranges[name] = [lo_, hi_, 2]; q[name] = q8(np.sqrt(np.clip((a - lo_) / (hi_ - lo_), 0, 1)), 0, 1); continue
@@ -1649,18 +1651,18 @@ def static(m, out, views_only=None, x2_only=False):
         prods["eqpf90"] = dict(title="Precipitation Total, 90th Percentile", fields=["apcp90"], key="Precip (in)", ticks=HS.QPF18_TICKS, tickfmt=True, keyver="_q18", _cm=HS.qpf18_cmap(),
                                **table(HS.QPF18_LEVELS, HS.qpf18_cmap(), "max"), extra="reasonable high end: 5 of 50 members are wetter  \u00b7  since the run started  \u00b7  max {hi} in in view",
                                pct=[0, 100], dec=2, fmt="in2", accum=True)
-        prods["esnow"] = dict(title="Snowfall Total (ens. mean, 10:1)", fields=["asnow"], key="Snow (in)", ticks=[0.1, 1, 3, 6, 10, 15, 24, 36, 48], tickfmt=True,
+        prods["esnow"] = dict(title="10:1 Snowfall Total (ens. mean)", fields=["asnow"], key="Snow (in)", ticks=[0.1, 1, 3, 6, 10, 15, 24, 36, 48], tickfmt=True,
                               **table(M.SNOW_LEVELS, CM["snow"], "max"), extra="mean of 50 members' snowfall water x 10  \u00b7  since the run started  \u00b7  max {hi} in in view",
                               pct=[0, 100], dec=1, fmt="in1", accum=True)
         for h in (6, 12, 24, 48):   # overnight 10-30: ens-mean snow per window (difference of the mean totals = mean of the members' windows)
-            prods[f"esnow{h}"] = dict(prods["esnow"], cmap_of="snow", title=f"{h} h Snowfall (ens. mean, 10:1)", window=h, wfield="asnow", fill="window", accum=False,
+            prods[f"esnow{h}"] = dict(prods["esnow"], cmap_of="snow", title=f"{h} h 10:1 Snowfall (ens. mean)", window=h, wfield="asnow", fill="window", accum=False,
                                       ticks=SNOW_T[h], extra=f"mean of 50 members' snowfall water x 10 in the {h} h ending at the valid time  \u00b7  max {{hi}} in in view")
         prods["qpf12"] = dict(ALLP["qpf12"], cmap_of="qpf", title="12 h Precipitation (ens. mean)", extra="mean of 50 members  \u00b7  " + ALLP["qpf12"]["extra"])
         if m == "eps":
             for h in (12, 24):
                 prods[f"gust{h}"] = dict(ALLP["gust6"], cmap_of="gust10", title=f"{h} h Max Wind Gust (ens. mean)", window=h,
                                          extra=f"highest of the 6-hourly ens-mean max gusts in the {h} h ending at the valid time  \u00b7  up to {{hi}} mph in view")
-        prods["esnow90"] = dict(prods["esnow"], title="Snowfall Total, 90th Percentile (10:1)", fields=["asnow90"],
+        prods["esnow90"] = dict(prods["esnow"], title="10:1 Snowfall Total, 90th Percentile", fields=["asnow90"],
                                 extra="reasonable high end: 5 of 50 members are snowier  \u00b7  10:1  \u00b7  since the run started  \u00b7  max {hi} in in view")
         if m == "eps": prods["egust90"] = dict(title="Wind Gusts, 90th Percentile", fields=["gust90"], key="Gust (mph)", ticks=GUST_TICKS, **table(GUST_L, CM["gust10"], "max"),
                                 extra="5 of 50 members gust higher (max in the 6 h ending at the valid time)  \u00b7  up to {hi} mph in view", pct=[1, 99.9])
@@ -1730,7 +1732,9 @@ def static(m, out, views_only=None, x2_only=False):
         if k in prods: prods[k]["min_show"] = prods[k]["levels"][0]
     if as_model(m) in ("ifs", "aifs") and "snow" in prods:
         prods["snow"]["extra"] = "ECMWF snowfall water x 10 (10:1)  \u00b7  since the run started  \u00b7  max {hi} in in view"
-        prods["snow"]["title"] = "Snowfall Total (10:1)"
+        prods["snow"]["title"] = "10:1 Snowfall Total"
+        for h in (6, 12, 24, 48):   # 12-09 (t3815u): ECMWF window snowfall is 10:1 too
+            if f"snow{h}" in prods: prods[f"snow{h}"]["title"] = f"{h} h 10:1 Snowfall"
     for k in ("kuchera", "kuch24", "fzra"):
         if k in prods: prods[k]["min_show"] = prods[k]["levels"][0]
     for k in ("qpf", "snow", "refc", "qpf1", "qpf3", "qpf6", "qpf12", "qpf24", "qpf48", "snow1", "snow6", "ltng6"):
