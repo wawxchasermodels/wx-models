@@ -29,6 +29,18 @@ function gridOf(md, w, h) {
         rl = ((rl % 360) + 360) % 360; if (rl < RL0 - 180) rl += 360; return [(rt - RT0) / DR - cr[0], (rl - RL0) / DR - cr[2]]; } }; }
   return null;
 }
+function catMode(m, pid) { const sm = API.smooth(pid) && !API.ptraw();   // same rule as viewer.js render() smp0
+  return /^(ifs|ifs9)$/.test(m) || (sm && /^(hrrr|rrfs|gfs)/.test(m)) ? 1 : /^(hrrr|rrfs)/.test(m) && !API.ptraw() ? 2 : 0; }
+function sampleCat(G, F, la, lo, mode) {
+  const [fi, fj] = G.ij(la, lo); if (!(fi >= -0.5 && fj >= -0.5 && fi <= G.h - 0.5 && fj <= G.w - 0.5)) return NaN;
+  const r = Math.max(0, Math.min(G.h - 2, Math.floor(fi))), c = Math.max(0, Math.min(G.w - 2, Math.floor(fj))), ty = Math.min(1, Math.max(0, fi - r)), tx = Math.min(1, Math.max(0, fj - c)), w = G.w;
+  const C = [F[r * w + c], F[r * w + c + 1], F[(r + 1) * w + c], F[(r + 1) * w + c + 1]], nv = C[(tx >= 0.5 ? 1 : 0) + (ty >= 0.5 ? 2 : 0)];
+  if (!(nv === nv) || !mode) return nv;
+  const W = [(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty], tw = [0, 0, 0, 0]; let band = 0, hi = 0;
+  for (let q = 0; q < 4; q++) { const v = Math.round(C[q]), b = v & 15; if (!(v >= 1) || !b) continue; band += W[q] * b; tw[(v >> 4) & 3] += W[q]; if (b > hi) hi = b; }
+  if (mode === 1) { if (band < 0.5) return 0; let t = 0; for (let q = 1; q < 4; q++) if (tw[q] > tw[t]) t = q; return (t << 4) | Math.min(hi, Math.max(1, Math.round(band))); }
+  const n0 = Math.round(nv), b0 = n0 & 15; if (!(n0 >= 1) || !b0) return nv; let t = (n0 >> 4) & 3; for (let q = 0; q < 4; q++) if (tw[q] > tw[t] + 1e-6) t = q; return (t << 4) | b0;
+}
 const NODATA = -1e30, WAVE = /^(waves|wavemax|wavemax24|swper|swellhs|eswp|eswh)$/;   // wave products: land (< 0) towns show no number
 function sampleAt(G, F, la, lo, nearest) {   // bilinear (all 4 points with data), else nearest; NaN outside
   const [fi, fj] = G.ij(la, lo); if (!(fi >= 0 && fj >= 0 && fi <= G.h - 1 && fj <= G.w - 1)) return NaN;
@@ -78,7 +90,7 @@ void main(){ v_m = vec2(mix(u_box.x, u_box.z, a.x), mix(u_box.y, u_box.w, a.y));
 const FS = `#version 300 es
 precision highp float; precision highp int;
 uniform highp sampler2D u_g0, u_g1, u_lv; uniform sampler2D u_cl;
-uniform vec4 u_a0, u_b0, u_a1, u_b1; uniform vec2 u_s0, u_s1; uniform int u_t0, u_t1, u_nl, u_cat, u_has1;
+uniform vec4 u_a0, u_b0, u_a1, u_b1; uniform vec2 u_s0, u_s1; uniform int u_t0, u_t1, u_nl, u_cat, u_has1, u_cm0, u_cm1;
 uniform vec4 u_under, u_over; uniform float u_mins, u_op, u_ramp;
 in vec2 v_m; out vec4 o;
 const float PI = 3.141592653589793, D2R = 0.017453292519943295;
@@ -91,9 +103,26 @@ vec2 proj(int t, vec4 A, vec4 B, float la, float lo){
 }
 // value at fractional (row, col): bilinear over the points that have data (categorical: nearest); x = NODATA when none
 float fetchv(highp sampler2D g, ivec2 p){ return texelFetch(g, p, 0).r; }
-float val(highp sampler2D g, vec2 rc, vec2 S, out float ok){
+// 12-09 precip type like the canvas map: 0 nearest grid point; 1 sampleType (rate band = bilinear mix of the 4 bands, type = most weight
+// among wet points; ECMWF always, HRRR / RRFS / GFS with Smoothing on); 2 sampleTypeNN (band + wet/dry from the nearest point, type by weight)
+float catv(highp sampler2D g, vec2 rc, vec2 S, int mode, out float ok){
+  vec2 q = clamp(rc, vec2(0.0), vec2(S.y - 1.001, S.x - 1.001)); ivec2 b = ivec2(floor(q.y), floor(q.x)); vec2 t = vec2(q.y - float(b.x), q.x - float(b.y));
+  float c0 = fetchv(g, b), c1 = fetchv(g, b + ivec2(1, 0)), c2 = fetchv(g, b + ivec2(0, 1)), c3 = fetchv(g, b + ivec2(1, 1));
+  float nv = t.x >= 0.5 ? (t.y >= 0.5 ? c3 : c1) : (t.y >= 0.5 ? c2 : c0);
+  ok = nv > -1e29 ? 1.0 : 0.0; if (mode == 0 || ok < 0.5) return nv;
+  float w[4] = float[4]((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y); float c[4] = float[4](c0, c1, c2, c3);
+  float band = 0.0, hi = 0.0; float tw[4] = float[4](0.0, 0.0, 0.0, 0.0);
+  for (int k = 0; k < 4; k++) { if (c[k] < -1e29) continue; int v = int(floor(c[k] + 0.5)); int bb = v & 15; if (v < 1 || bb == 0) continue;
+    band += w[k] * float(bb); tw[(v >> 4) & 3] += w[k]; hi = max(hi, float(bb)); }
+  if (mode == 1) { if (band < 0.5) return 0.0; int tt = 0; for (int k = 1; k < 4; k++) if (tw[k] > tw[tt]) tt = k;
+    return float((tt << 4) | int(min(hi, max(1.0, floor(band + 0.5))))); }
+  int n0 = int(floor(nv + 0.5)); int b0 = n0 & 15; if (n0 < 1 || b0 == 0) return nv;
+  int tt = (n0 >> 4) & 3; for (int k = 0; k < 4; k++) if (tw[k] > tw[tt] + 1e-6) tt = k;
+  return float((tt << 4) | b0);
+}
+float val(highp sampler2D g, vec2 rc, vec2 S, int cm, out float ok){
   ok = 0.0; if (rc.x < -0.5 || rc.y < -0.5 || rc.x > S.y - 0.5 || rc.y > S.x - 0.5) return 0.0;
-  if (u_cat == 1) { ivec2 p = ivec2(clamp(floor(rc.y + 0.5), 0.0, S.x - 1.0), clamp(floor(rc.x + 0.5), 0.0, S.y - 1.0)); float v = fetchv(g, p); ok = v > -1e29 ? 1.0 : 0.0; return v; }
+  if (u_cat == 1) return catv(g, rc, S, cm, ok);
   vec2 q = clamp(rc, vec2(0.0), vec2(S.y - 1.001, S.x - 1.001)); ivec2 b = ivec2(floor(q.y), floor(q.x)); vec2 t = vec2(q.y - float(b.x), q.x - float(b.y));
   float v00 = fetchv(g, b), v10 = fetchv(g, b + ivec2(1, 0)), v01 = fetchv(g, b + ivec2(0, 1)), v11 = fetchv(g, b + ivec2(1, 1));
   float w00 = (1.0 - t.x) * (1.0 - t.y), w10 = t.x * (1.0 - t.y), w01 = (1.0 - t.x) * t.y, w11 = t.x * t.y;
@@ -110,12 +139,12 @@ vec4 colorOf(float v){
 }
 void main(){
   float lo = v_m.x * 360.0 - 180.0, la = degrees(atan(sinh(PI * (1.0 - 2.0 * v_m.y))));
-  vec2 rc0 = proj(u_t0, u_a0, u_b0, la, lo); float ok0; float v0 = val(u_g0, rc0, u_s0, ok0);
+  vec2 rc0 = proj(u_t0, u_a0, u_b0, la, lo); float ok0; float v0 = val(u_g0, rc0, u_s0, u_cm0, ok0);
   vec4 c0 = ok0 > 0.5 ? colorOf(v0) : vec4(0.0);
   float d0 = min(min(rc0.x, rc0.y), min(u_s0.y - 1.0 - rc0.x, u_s0.x - 1.0 - rc0.y));
   float w0 = u_has1 == 1 ? smoothstep(0.0, u_ramp, d0) : smoothstep(-0.5, 1.5, d0);
   vec4 c = c0; float a = c0.a * w0;
-  if (u_has1 == 1 && w0 < 0.999) { vec2 rc1 = proj(u_t1, u_a1, u_b1, la, lo); float ok1; float v1 = val(u_g1, rc1, u_s1, ok1);
+  if (u_has1 == 1 && w0 < 0.999) { vec2 rc1 = proj(u_t1, u_a1, u_b1, la, lo); float ok1; float v1 = val(u_g1, rc1, u_s1, u_cm1, ok1);
     vec4 c1 = ok1 > 0.5 ? colorOf(v1) : vec4(0.0);
     if (c0.a < 0.01 || ok0 < 0.5) { c = c1; a = c1.a * (1.0 - w0) + (ok0 > 0.5 ? 0.0 : c1.a * w0); }
     else if (c1.a < 0.01) { c = c0; a = c0.a * w0; }
@@ -144,7 +173,7 @@ const layer = { id: "wx", type: "custom", renderingMode: "2d",
     const g0 = GL.g0, g1 = GL.g1 || GL.g0;
     gl.uniform4f(U("u_a0"), ...g0.a); gl.uniform4f(U("u_b0"), ...g0.b); gl.uniform2f(U("u_s0"), g0.w, g0.h); gl.uniform1i(U("u_t0"), g0.type);
     gl.uniform4f(U("u_a1"), ...g1.a); gl.uniform4f(U("u_b1"), ...g1.b); gl.uniform2f(U("u_s1"), g1.w, g1.h); gl.uniform1i(U("u_t1"), g1.type);
-    gl.uniform1i(U("u_has1"), GL.g1 ? 1 : 0); gl.uniform1i(U("u_nl"), GL.nl); gl.uniform1i(U("u_cat"), GL.cat ? 1 : 0);
+    gl.uniform1i(U("u_has1"), GL.g1 ? 1 : 0); gl.uniform1i(U("u_nl"), GL.nl); gl.uniform1i(U("u_cat"), GL.cat ? 1 : 0); gl.uniform1i(U("u_cm0"), GL.cm0 || 0); gl.uniform1i(U("u_cm1"), GL.cm1 || 0);
     gl.uniform4f(U("u_under"), ...GL.under); gl.uniform4f(U("u_over"), ...GL.over); gl.uniform1f(U("u_mins"), GL.mins); gl.uniform1f(U("u_op"), GL.op); gl.uniform1f(U("u_ramp"), GL.ramp);
     [[this.t0, "u_g0"], [GL.g1 ? this.t1 : this.t0, "u_g1"], [this.tl, "u_lv"], [this.tc, "u_cl"]].forEach(([t, n], k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(U(n), k); });
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf); const al = gl.getAttribLocation(p, "a"); gl.enableVertexAttribArray(al); gl.vertexAttribPointer(al, 2, gl.FLOAT, false, 0, 0);
@@ -160,14 +189,14 @@ const CUR = { key: "", z: null, P: null, G: null, F: null, G1: null, F1: null, m
 let applySeq = 0, mapLoaded = false, pend = null;
 function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.style.display = t ? "block" : "none"; }
 async function apply(z) {
-  if (!z) return; const key = `${z.rk}/${z.pid}/${z.f}`; if (key === CUR.key && GL.ready) { header(z); return; }
+  if (!z) return; const key = `${z.rk}/${z.pid}/${z.f}` + (z.smooth ? "/sm" : "") + (z.barbs ? "/b" : ""); if (key === CUR.key && GL.ready) { header(z); return; }
   const my = ++applySeq;
   const md = API.model(z.run), P = API.prod(z.run, z.pid);
   if (!P) { showMsg("This product is not available for this model."); return; }
   let D; try { D = await API.field(z.run, z.pid, z.f); } catch (e) {
     if (my !== applySeq) return;   // like the canvas map: no weather drawn for an hour / run that has none (the page shows its own note and jump button)
     showMsg(String(e && e.message).startsWith("nodata:") ? `No ${z.title} map at F+${z.f}` : "This map could not load");
-    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, D: null, D1: null, P, md, pid: z.pid }); header(z); setTownNumbers(); drawIso(); map.triggerRepaint();
+    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, D: null, D1: null, P, md, pid: z.pid }); header(z); setTownNumbers(); drawIso(); drawFreeze(); OVL.barbs = null; OVL.hl = null; map.triggerRepaint();
     window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, nodata: true, ready: true }; return; }
   if (my !== applySeq) return;
   const G = gridOf(md, D.w, D.h); if (!G) { showMsg(md.name + ": this grid is not supported here yet"); return; }
@@ -179,14 +208,14 @@ async function apply(z) {
   const L = P.levels || [0, 1], cols = (P.colors || ["#888888"]).map(hex);
   layer.upF(layer.t0, G.w, G.h, texOf(D.fill)); if (G1) layer.upF(layer.t1, G1.w, G1.h, texOf(mate.D.fill));
   layer.upF(layer.tl, L.length, 1, new Float32Array(L)); layer.upC(cols);
-  Object.assign(GL, { g0: G, g1: G1, nl: L.length, cat: P.fill === "prt", under: P.under ? [...hex(P.under).map(x => x / 255), 1] : [0, 0, 0, 0],
+  Object.assign(GL, { g0: G, g1: G1, nl: L.length, cat: P.fill === "prt", cm0: catMode(md.m, z.pid), cm1: mate ? catMode(mate.run.split("/")[0], z.pid) : 0, under: P.under ? [...hex(P.under).map(x => x / 255), 1] : [0, 0, 0, 0],
     over: P.over ? [...hex(P.over).map(x => x / 255), 1] : (P.colors ? [...cols[cols.length - 1].map(x => x / 255), 1] : [0, 0, 0, 0]),
     mins: P.min_show != null ? P.min_show : -1e29, op: /refc|ptype|prt/.test(z.pid + (P.fill || "")) ? 0.92 : 0.86, ramp: md.m === "nbm" ? 24 : 20, ready: true });
   if (!P.over && !P.colors) GL.over = [0, 0, 0, 0];
   const prodChanged = !CUR.P || CUR.P !== P;
-  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid });
+  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate });
   if (prodChanged) drawLegend(P, z.pid);
-  header(z); setTownNumbers(); map.triggerRepaint(); setTimeout(() => { if (my === applySeq) drawIso(); }, 0);
+  header(z); setTownNumbers(); map.triggerRepaint(); setTimeout(() => { if (my === applySeq) { drawIso(); drawFreeze(); prepOverlays(z, my); } }, 0);
   window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, grid: md.grid, w: G.w, h: G.h, mate: mate ? mate.run + " F+" + mate.f : null, ready: true };
 }
 
@@ -208,7 +237,7 @@ function contourLines(F, w, h, every, L0, skip) {   // marching squares, every l
     const a = F[r * w + c], b = F[r * w + c + 1], d = F[(r + 1) * w + c + 1], e = F[(r + 1) * w + c];
     if (!(a === a && b === b && d === d && e === e)) continue;
     const mn = Math.min(a, b, d, e), mx = Math.max(a, b, d, e);
-    for (let L = Math.max(Math.ceil(mn / every) * every, L0); L <= mx; L += every) {
+    for (let L = every ? Math.max(Math.ceil(mn / every) * every, L0) : (mn <= L0 && L0 <= mx ? L0 : Infinity); L <= mx; L += every || Infinity) {
       const k = (a >= L ? 8 : 0) | (b >= L ? 4 : 0) | (d >= L ? 2 : 0) | (e >= L ? 1 : 0); if (k === 0 || k === 15) continue;
       let segs = byL.get(L); if (!segs) byL.set(L, segs = []);
       const P = q => q === 0 ? [(r * w + c) * 2, r, c + (L - a) / (b - a)] : q === 1 ? [(r * w + c + 1) * 2 + 1, r + (L - b) / (d - b), c + 1]
@@ -236,6 +265,37 @@ function mateSkip(G1, G) { const mk = [G1.type, G1.w, G1.h, ...G1.a, G.type, G.w
     if (fi >= 1 && fj >= 1 && fi <= G.h - 2 && fj <= G.w - 2) s[r * (G1.w - 1) + c] = 1; }
   isoMask.set(mk, s); return s; }
 let isoKey = "";
+// 12-09 sizes in the canvas map's points: one point = PXPT px. Main map: the regular page's figure scale (1050 pt-ish figure height fills the map
+// height: 1.27 px/pt at 1920x1080). Studio frames: the regular Studio frame scale at zoom 100 % (a 9.5 pt town name = 16.6 px in 16:9, 21.8 px in 9:16).
+const PXPT_F = { "169": 1.2606 * 100 / 72, "916": 1.6523 * 100 / 72 };
+let PXPT = 1.27;
+function setPxpt() { PXPT = PXPT_F[frame] || Math.max(0.6, (($("stage").clientHeight || innerHeight) / 1050) * 100 / 72); }
+setPxpt(); addEventListener("resize", () => { setPxpt(); try { isoStyle(); frzStyle(); } catch (e) { /* map not loaded */ } });
+function isoStyle() {
+  const I = CUR.P && CUR.P.isobars; if (!I || !map.getLayer("iso-line")) return;
+  const col = I.color || "#15171c";   // paintIsobars: white halo pt(I.halo), line pt(I.lw) in I.color, numbers 700 10 pt with a 3.2 pt white halo
+  map.setPaintProperty("iso-line", "line-color", col); map.setPaintProperty("iso-line", "line-width", (I.lw || 1) * PXPT);
+  map.setPaintProperty("iso-halo", "line-width", (I.halo || 2) * PXPT); map.setPaintProperty("iso-lab", "text-color", col);
+  map.setLayoutProperty("iso-lab", "text-size", 10 * PXPT); map.setPaintProperty("iso-lab", "text-halo-width", Math.min(2.5, 1.6) * PXPT);
+  map.setLayoutProperty("iso-lab", "symbol-spacing", 600 * 0.72 * PXPT);
+}
+// 32 F (0 C aloft) dashed line: the canvas map's P.freeze contour, 3 pt white dashed halo + P.freeze_lw pt line, dash 3.7 / 1.6 x the line width
+let frzKey = "";
+function frzStyle() {
+  const P = CUR.P; if (!P || P.freeze === undefined || !map.getLayer("frz-line")) return; const lw = P.freeze_lw || 1.6;
+  map.setPaintProperty("frz-line", "line-color", P.freeze_color || "#0b1f4d"); map.setPaintProperty("frz-line", "line-width", lw * PXPT);
+  map.setPaintProperty("frz-line", "line-dasharray", [3.7, 1.6]);
+  map.setPaintProperty("frz-halo", "line-width", 3 * PXPT); map.setPaintProperty("frz-halo", "line-dasharray", [3.7 * lw / 3, 1.6 * lw / 3]);
+}
+function drawFreeze() {
+  const src = map.getSource("frz"); if (!src) return; const P = CUR.P;
+  if (!P || P.freeze === undefined || !CUR.D || !GL.ready) { if (frzKey) { src.setData({ type: "FeatureCollection", features: [] }); frzKey = ""; } return; }
+  if (frzKey === CUR.key) return; frzKey = CUR.key; const feats = [];
+  const one = (G, F, skip) => { const inv = gridInv(G); for (const [, l] of contourLines(F, G.w, G.h, 0, P.freeze, skip)) if (l.length > 2)
+    feats.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: l.map(q => inv(q[1], q[2]).map(x => Math.round(x * 1e5) / 1e5)) } }); };
+  one(CUR.G, CUR.F, null); if (CUR.G1 && CUR.F1) one(CUR.G1, CUR.F1, mateSkip(CUR.G1, CUR.G));
+  src.setData({ type: "FeatureCollection", features: feats }); frzStyle(); window.__frzInfo = { n: feats.length, level: P.freeze };
+}
 function drawIso() {
   const src = map.getSource("iso"); if (!src) return;
   const P = CUR.P, I = P && P.isobars, D = CUR.D, key = CUR.key + (I ? I.every : "");
@@ -249,15 +309,137 @@ function drawIso() {
   one(CUR.G, D.iso, null);
   if (CUR.G1 && CUR.D1 && CUR.D1.iso) one(CUR.G1, CUR.D1.iso, mateSkip(CUR.G1, CUR.G));
   src.setData({ type: "FeatureCollection", features: feats });
-  const col = I.color || "#15171c", lw = (I.lw || 1) * 1.33 * TXT, halo = (I.halo || 2) * 1.33 * TXT;
-  map.setPaintProperty("iso-line", "line-color", col); map.setPaintProperty("iso-line", "line-width", lw);
-  map.setPaintProperty("iso-halo", "line-width", lw + halo); map.setPaintProperty("iso-lab", "text-color", col);
+  isoStyle();
   window.__isoInfo = { n: feats.length, ms: Math.round(performance.now() - t0), every: I.every };
   window.__isoCheck = () => { let n = 0, bad = 0, worst = 0;   // test hook: each line point's own value vs its level
     for (const f of feats) for (const [lo, la] of f.geometry.coordinates.filter((_, k) => k % 7 === 0)) { let v = sampleAt(CUR.G, D.iso, la, lo, false);
       if (!(v === v) && CUR.G1) v = sampleAt(CUR.G1, CUR.D1.iso, la, lo, false); if (!(v === v)) continue; n++; const e = Math.abs(v - f.properties.v); worst = Math.max(worst, e); if (e > I.every * 0.25) bad++; }
     return { n, bad, worst: Math.round(worst * 100) / 100 }; };
 }
+
+// ---- 12-09 overlay canvas (above the weather and lines, under the town labels): wind barbs / flow arrows and H / L centres, drawn in screen
+// pixels every frame at the canvas map's point sizes, so they keep their size and spacing at every zoom (more barbs when zoomed in, like the
+// regular map's zoom step).
+const OVL = { barbs: null, hl: null, hlSets: new Map() };
+const ov = document.createElement("canvas"); ov.id = "ov"; ov.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+$("map").after(ov);
+async function prepOverlays(z, my) {
+  const P = CUR.P, D = CUR.D; OVL.barbs = null; OVL.hl = null; OVL.hlSets = new Map();
+  if (!P || !D) return;
+  // barbs: P.barbs (wind / upper-air maps, from the product's own u / v), else gust maps with the Barbs box on (the page's gustWind: valid-hour
+  // wind, or the wind at each point's max-gust hour for 6 / 12 / 24 h max). Same as the canvas map: nothing for runs without u10 / v10.
+  if (P.barbs) { const B = P.barbs, un = B.u || "u10", vn = B.v || "v10";
+    if (D.raw && D.raw[un] && D.raw[vn]) OVL.barbs = { B, gust: false, src: [[CUR.G, D.raw[un].v, D.raw[vn].v]].concat(CUR.G1 && CUR.D1 && CUR.D1.raw && CUR.D1.raw[un] && CUR.D1.raw[vn] ? [[CUR.G1, CUR.D1.raw[un].v, CUR.D1.raw[vn].v]] : []) }; }
+  else { const pw = API.gustWind(z.run, z.pid, z.f); if (pw) { const W = await pw; if (my !== applySeq) return;
+    if (W && W.u) { const src = [[CUR.G, W.u, W.v]];
+      if (CUR.mate && CUR.G1) { const pm = API.gustWind(CUR.mate.run, z.pid, CUR.mate.f); const M = pm ? await pm : null; if (my !== applySeq) return; if (M && M.u) src.push([CUR.G1, M.u, M.v]); }
+      OVL.barbs = { B: { color: "#16181d", length: 5.6, lw: 0.95 }, gust: true, src }; } } }
+  // H / L: every MSLP-isobar map except the ensemble-lows map (viewer.js hlOn)
+  if ((P.hl || (P.isobars && (P.isobars.field || "mslp") === "mslp")) && D.iso && !P.lows) OVL.hl = true;
+  map.triggerRepaint();
+}
+// H / L centres on the model grid: viewer.js hlGeom (smoothed MSLP, neighbourhood extreme within a radius, prominence vs the ring median,
+// min spacing; the number is the raw extreme within ~30 km). Radius / prominence / smoothing by zoom like the regular views (NA, Pacific NW, Washington).
+function hlSet(z) { return z < 5.2 ? [800, 3.0, 75] : z < 6.6 ? [400, 2.0, 50] : [250, 1.5, 35]; }
+function hlCentres(G, Dd, md, par) {
+  const raw = Dd.raw && Dd.raw.mslp ? Dd.raw.mslp.v : Dd.iso; if (!raw) return [];
+  const ll = md.grid === "ll", ck = ll ? (md.m === "ifs9" ? 11.1 : 27.8) : parseFloat(md.res) || 3, s = ll ? 1 : Math.max(1, Math.round(9 / ck)), w0 = G.w, h0 = G.h;
+  const [rk, prom, smk] = par, cell = ck * s, w = Math.floor((w0 - 1) / s) + 1, h = Math.floor((h0 - 1) / s) + 1, a0 = new Float32Array(w * h);
+  for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) a0[i * w + j] = raw[i * s * w0 + j * s];
+  const a = blurNaN(a0, w, h, Math.max(0.6, smk / cell)), inv = gridInv(G);
+  const latOf = i => inv(i * s, w0 / 2)[1];
+  const ry = Math.max(2, Math.round(rk / cell)), rxOf = i => ll ? Math.max(2, Math.round(rk / (cell * Math.max(0.25, Math.cos(latOf(i) * D2R))))) : ry, out = [];
+  for (const sgn of [1, -1]) {
+    const cand = [];
+    for (let i = 1; i < h - 1; i++) for (let j = 1; j < w - 1; j++) { const v = sgn * a[i * w + j]; if (!(v === v)) continue;
+      if (v < sgn * a[i * w + j - 1] || v < sgn * a[i * w + j + 1] || v < sgn * a[(i - 1) * w + j] || v < sgn * a[(i + 1) * w + j]) continue; cand.push([v, i, j]); }
+    cand.sort((x, y) => y[0] - x[0]); const placed = [];
+    for (const [v, i, j] of cand) {
+      if (placed.length >= 60) break; const rx = rxOf(i); let ok = true;
+      for (let di = -ry; di <= ry && ok; di++) { const ii = i + di; if (ii < 0 || ii >= h) continue;
+        for (let dj = -rx; dj <= rx; dj++) { const jj = j + dj; if (jj < 0 || jj >= w) continue; const q = a[ii * w + jj]; if (!(q === q) || sgn * q > v) { ok = false; break; } } }
+      if (!ok) continue;
+      const ring = []; let tot = 0;
+      for (let t = 0; t < 48; t++) { const th = t / 48 * 2 * Math.PI, ii = Math.round(i + ry * Math.sin(th)), jj = Math.round(j + rx * Math.cos(th));
+        tot++; if (ii >= 0 && jj >= 0 && ii < h && jj < w && a[ii * w + jj] === a[ii * w + jj]) ring.push(a[ii * w + jj]); }
+      if (ring.length < 0.6 * tot) continue; ring.sort((x, y) => x - y); if (sgn * (sgn * v - ring[ring.length >> 1]) < prom) continue;
+      if (placed.some(([pi, pj]) => (i - pi) ** 2 / ry ** 2 + (j - pj) ** 2 / rx ** 2 < 1)) continue;
+      placed.push([i, j]);
+      const R = Math.max(1, Math.round(30 / ck)); let ex = -Infinity;
+      for (let di = -R; di <= R; di++) for (let dj = -R; dj <= R; dj++) { const ii = i * s + di, jj = j * s + dj; if (ii >= 0 && jj >= 0 && ii < h0 && jj < w0 && raw[ii * w0 + jj] === raw[ii * w0 + jj]) ex = Math.max(ex, sgn * raw[ii * w0 + jj]); }
+      const [lo, la] = inv(i * s, j * s); out.push([lo, la, sgn * ex, sgn > 0]);
+    }
+  }
+  return out;
+}
+function blurNaN(a, w, h, sig) {   // separable gaussian that ignores missing points (RRFS NA outside its domain stays missing)
+  const r = Math.max(1, Math.ceil(sig * 2.5)), K = []; for (let k = -r; k <= r; k++) K.push(Math.exp(-k * k / (2 * sig * sig)));
+  const t = new Float32Array(a.length), o = new Float32Array(a.length);
+  for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) { let s_ = 0, ws = 0; for (let k = -r; k <= r; k++) { const jj = j + k; if (jj < 0 || jj >= w) continue; const v = a[i * w + jj]; if (v === v) { s_ += v * K[k + r]; ws += K[k + r]; } } t[i * w + j] = ws ? s_ / ws : NaN; }
+  for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) { if (!(a[i * w + j] === a[i * w + j])) { o[i * w + j] = NaN; continue; } let s_ = 0, ws = 0; for (let k = -r; k <= r; k++) { const ii = i + k; if (ii < 0 || ii >= h) continue; const v = t[ii * w + j]; if (v === v) { s_ += v * K[k + r]; ws += K[k + r]; } } o[i * w + j] = ws ? s_ / ws : NaN; }
+  return o;
+}
+function hlFor(z) {
+  const par = hlSet(z), k = par.join(","); let c = OVL.hlSets.get(k); if (c) return c;
+  c = hlCentres(CUR.G, CUR.D, CUR.md, par);
+  if (CUR.G1 && CUR.D1) { const md1 = API.model(CUR.mate.run); for (const q of hlCentres(CUR.G1, CUR.D1, md1, par)) { const [fi, fj] = CUR.G.ij(q[1], q[0]); if (!(fi >= 2 && fj >= 2 && fi <= CUR.G.h - 3 && fj <= CUR.G.w - 3)) c.push(q); } }
+  OVL.hlSets.set(k, c); return c;
+}
+function barbGlyph(g, X, Y, wx, wy, sp, L) {   // viewer.js barb(): flags 50 / barbs 10 / half 5 (5 kt rounding), open circle = calm
+  const m = 5 * Math.round(sp / 5), nf = Math.floor(m / 50), nb = Math.floor((m % 50) / 10), half = (m % 10) >= 5;
+  if (nf + nb === 0 && !half) { g.beginPath(); g.arc(X, Y, 0.15 * L, 0, 2 * Math.PI); g.stroke(); return; }
+  const hh = Math.hypot(wx, wy), dX = -wx / hh, dY = -wy / hh, pX = dY, pY = -dX, S_ = (a, p) => [X + (dX * a + pX * p), Y - (dY * a + pY * p)];
+  const sp_ = 0.125 * L, ht = 0.4 * L, wd = 0.25 * L; let off = L;
+  g.beginPath(); g.moveTo(X, Y); g.lineTo(...S_(L, 0)); g.stroke();
+  for (let f = 0; f < nf; f++) { if (off !== L) off += sp_ / 2; g.beginPath(); g.moveTo(...S_(off, 0)); g.lineTo(...S_(off - wd / 2, ht)); g.lineTo(...S_(off - wd, 0)); g.closePath(); g.fill(); g.stroke(); off -= wd + sp_; }
+  for (let b = 0; b < nb; b++) { g.beginPath(); g.moveTo(...S_(off, 0)); g.lineTo(...S_(off + sp_, ht)); g.stroke(); off -= sp_; }
+  if (half) { if (off === L) off -= 1.5 * sp_; g.beginPath(); g.moveTo(...S_(off, 0)); g.lineTo(...S_(off + sp_ / 2, ht / 2)); g.stroke(); }
+}
+function arrowGlyph(g, X, Y, dx, dy, L) {   // viewer.js arrow()
+  const x1 = X + dx * L / 2, y1 = Y - dy * L / 2, x0 = X - dx * L / 2, y0 = Y + dy * L / 2, h = Math.max(4, 0.3 * L), w = 0.45 * h;
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1 - dx * h * 0.6, y1 + dy * h * 0.6); g.stroke();
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x1 - dx * h - dy * w, y1 + dy * h - dx * w); g.lineTo(x1 - dx * h + dy * w, y1 + dy * h + dx * w); g.closePath(); g.fill();
+}
+const uvAt = (src, la, lo) => { for (const [G, U, V] of src) { const u = sampleAt(G, U, la, lo, false), v = sampleAt(G, V, la, lo, false); if (isFinite(u) && isFinite(v)) return [u, v]; } return null; };
+function drawOverlays() {
+  const c = map.getContainer(), W = c.clientWidth, H = c.clientHeight, dpr = devicePixelRatio || 1;
+  if (ov.width !== Math.round(W * dpr) || ov.height !== Math.round(H * dpr)) { ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr); }
+  const g = ov.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ov.width, ov.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!GL.ready || !CUR.P) { window.__ovInfo = { barbs: 0, hl: 0 }; return; }
+  let nb = 0, nh = 0; const zz = map.getZoom();
+  const B = OVL.barbs;
+  if (B) {   // regular grid in world pixels at a half-zoom step: barbs pan with the map, and keep the canvas map's on-screen spacing within 1.4x while zooming
+    const arrows = !!B.B.arrows, sz = arrows ? 1 : 0.66, spPt = B.gust ? 1162 / (18 * 1.35) * 0.72 : 1162 / (Math.round(18 * 1.35) - 1) * 0.72;
+    const Lp = B.B.length * sz * 3.21 * PXPT, lw = Math.max(0.7, B.B.lw * PXPT), zq = Math.floor(zz * 2) / 2, world = 512 * Math.pow(2, zz), step = spPt * PXPT * Math.pow(2, zz - zq);
+    const tl = map.unproject([0, 0]), m0 = mc(tl.lng, tl.lat), x0 = m0.x * world, y0 = m0.y * world;
+    const items = [];
+    for (let gy = Math.ceil(y0 / step) * step; gy < y0 + H + step; gy += step) for (let gx = Math.ceil(x0 / step) * step; gx < x0 + W + step; gx += step) {
+      const X = gx - x0, Y = gy - y0; if (X < 4 || Y < 4 || X > W - 4 || Y > H - 4) continue;
+      const ll = map.unproject([X, Y]), q = uvAt(B.src, ll.lat, ll.lng); if (!q) continue; items.push([X, Y, q[0], q[1], Math.hypot(q[0], q[1])]); }
+    g.save(); g.lineJoin = "round"; g.lineCap = "round";
+    if (B.gust) { const halo = Math.max(1.1, lw * 0.9); g.strokeStyle = g.fillStyle = "rgba(255,255,255,0.85)"; g.lineWidth = lw + halo;
+      for (const [X, Y, u, v, sp] of items) barbGlyph(g, X, Y, u, v, sp, Lp); }
+    g.strokeStyle = g.fillStyle = B.B.color || "#16181d"; g.lineWidth = B.gust ? lw : B.B.lw * PXPT; g.lineJoin = "miter"; g.lineCap = "butt";
+    for (const [X, Y, u, v, sp] of items) { if (arrows) { if (sp >= (B.B.min || 0)) arrowGlyph(g, X, Y, u / sp, v / sp, B.B.fixed ? Lp * 0.9 : Lp * (0.55 + 0.75 * Math.min(1, sp / (B.B.ref || sp)))); } else barbGlyph(g, X, Y, u, v, sp, Lp); }
+    g.restore(); nb = items.length;
+  }
+  if (OVL.hl && CUR.G) {   // viewer.js paintHL: H blue / L red, isobar-label font (700 10 pt Montserrat, 3.2 pt white halo), number under the letter; stronger centre wins an overlap
+    const pts = hlFor(zz), f = 10 * PXPT, boxes = [], mg = 16 * PXPT;
+    const ord = pts.map(q => { const p = map.project([q[0], q[1]]); return [p.x, p.y, q[2], q[3]]; }).filter(q => q[0] > mg && q[1] > mg && q[0] < W - mg && q[1] < H - mg)
+      .sort((a, b) => Math.abs(b[2] - 1013) - Math.abs(a[2] - 1013));
+    g.save(); g.font = `700 ${f}px Montserrat`; g.lineJoin = "round"; g.textAlign = "center";
+    for (const [X, Y, v, hi] of ord) {
+      const n = String(Math.round(v)), w = Math.max(g.measureText(n).width, g.measureText("H").width) + 4 * PXPT, bx = [X - w / 2, Y - 7.5 * PXPT, X + w / 2, Y + 18.5 * PXPT];
+      if (boxes.some(o => bx[0] < o[2] && bx[2] > o[0] && bx[1] < o[3] && bx[3] > o[1])) continue; boxes.push(bx);
+      const col = hi ? "#1747c9" : "#d7191c"; g.strokeStyle = "#ffffff"; g.lineWidth = 3.2 * PXPT; g.fillStyle = col;
+      g.textBaseline = "middle"; g.strokeText(hi ? "H" : "L", X, Y); g.fillText(hi ? "H" : "L", X, Y);
+      g.textBaseline = "top"; g.strokeText(n, X, Y + 6.5 * PXPT); g.fillText(n, X, Y + 6.5 * PXPT); nh++;
+    }
+    g.restore();
+  }
+  window.__ovInfo = { barbs: nb, hl: nh, pxpt: +PXPT.toFixed(3) };
+}
+map.on("render", drawOverlays);
 window.__zoomSet = z => apply(z);
 function header(z) {
   const md = CUR.md || API.model(z.run), c = z.run.split("/")[1] || "";
@@ -269,23 +451,27 @@ function header(z) {
   const cr = API.credit(z.pid, CUR.P || {}); $("cred").textContent = [...cr, "Map: OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors"].join("  ");
 }
 function tickTxt(v) { return Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v)) : String(+v.toFixed(2)); }
-function drawLegend(P, pid) {
-  const c = $("lc").getContext("2d"), C = (P.colors || []), L = P.levels || [], W = 600; $("lt").textContent = P.key || P.title || pid; c.clearRect(0, 0, W, 24);
-  C.forEach((col, k) => { c.fillStyle = col; c.fillRect(Math.floor(k / C.length * W), 0, Math.ceil(W / C.length) + 1, 24); });
-  const lb = $("lb"); lb.innerHTML = "";
-  const pos = t => { for (let k = 0; k < L.length - 1; k++) if (t >= L[k] && t <= L[k + 1]) return (k + (t - L[k]) / (L[k + 1] - L[k])) / C.length; return null; };
-  let T = Array.isArray(P.ticks) && P.ticks.length ? P.ticks : L.filter((_, k) => k % Math.max(1, Math.round(L.length / 8)) === 0);
-  if (P.fill === "prt") T = [];
-  const lw = $("lb").clientWidth || 300, fsz = parseFloat(getComputedStyle($("lb")).fontSize) || 11, gap = Math.max(0.06, fsz * 2.9 / lw);   // labels never touch (about 3 digits apart)
-  let last = -1; for (const t of T) { const x = pos(t); if (x == null || x - last < gap) continue; last = x; const s = document.createElement("span"); s.style.left = (x * 100) + "%"; s.textContent = tickTxt(t); lb.appendChild(s); }
+function drawLegend(P, pid) {   // 12-09: same color widths (P.kw) and tick numbers (P.ticks, keyTickText) as the regular map's key (drawViewerKey)
+  const c = $("lc").getContext("2d"), C = (P.colors || []), L = P.levels || [], W = 600, n = Math.max(1, L.length - 1); $("lt").textContent = P.key || P.title || pid; c.clearRect(0, 0, W, 24);
+  const KW = Array.isArray(P.kw) && P.kw.length === n ? P.kw : null, CW = [0]; for (let i = 0; i < n; i++) CW.push(CW[i] + (KW ? KW[i] : 1));
+  const X = v => { let i = 0; while (i < n - 1 && v > L[i + 1]) i++; const fr = Math.min(1, Math.max(0, (v - L[i]) / ((L[i + 1] - L[i]) || 1))); return (CW[i] + fr * (CW[i + 1] - CW[i])) / CW[n]; };
+  if (L.length > 1) for (let i = 0; i < C.length && i < n; i++) { c.fillStyle = C[i]; c.fillRect(Math.floor(X(L[i]) * W), 0, Math.ceil((X(L[i + 1]) - X(L[i])) * W) + 1, 24); }
+  else C.forEach((col, k) => { c.fillStyle = col; c.fillRect(Math.floor(k / C.length * W), 0, Math.ceil(W / C.length) + 1, 24); });
+  document.body.classList.toggle("kprt", P.fill === "prt");   // the 4 precip-type names need a wider key
+  const lb = $("lb"); lb.innerHTML = ""; if (L.length < 2) return;
+  const has = Array.isArray(P.ticks) && P.ticks.length, T = has ? P.ticks.filter(t => t >= L[0] - 1e-9 && t <= L[n] + 1e-9) : L.filter((_, k) => k % Math.max(1, Math.round(L.length / 8)) === 0);
+  const lw = $("lb").clientWidth || 300, fsz = parseFloat(getComputedStyle($("lb")).fontSize) || 11;
+  const sp = []; for (const t of T) { const e = document.createElement("span"); e.style.left = (X(t) * 100) + "%"; e.textContent = has ? API.tickText(t, P) : tickTxt(t); lb.appendChild(e); sp.push([X(t) * lw, e]); }
+  let lastR = -1e9; for (const [x, e] of sp) { const tw = e.offsetWidth || e.textContent.length * fsz * 0.6;   // real text widths; labels never touch (gap 0.3 em)
+    if (x - tw / 2 < lastR + fsz * 0.3) { e.remove(); continue; } lastR = x + tw / 2; }
 }
 addEventListener("keydown", e => { if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === " ") { e.preventDefault(); try { API.key(e.key); } catch (err) { /* page gone */ } } });
 // hover readout
 map.on("mousemove", e => {
   const tip = $("tip"); if (!CUR.P || !CUR.G) { tip.style.display = "none"; return; }
-  const { lng, lat } = e.lngLat; let v = sampleAt(CUR.G, CUR.F, lat, lng, GL.cat);
+  const { lng, lat } = e.lngLat; let v = GL.cat ? sampleCat(CUR.G, CUR.F, lat, lng, GL.cm0) : sampleAt(CUR.G, CUR.F, lat, lng, false);
   let srcG = CUR.G, srcD = CUR.D;
-  if (!(v === v) && CUR.G1) { v = sampleAt(CUR.G1, CUR.F1, lat, lng, GL.cat); srcG = CUR.G1; srcD = CUR.D1; }
+  if (!(v === v) && CUR.G1) { v = GL.cat ? sampleCat(CUR.G1, CUR.F1, lat, lng, GL.cm1) : sampleAt(CUR.G1, CUR.F1, lat, lng, false); srcG = CUR.G1; srcD = CUR.D1; }
   if (!(v === v)) { tip.style.display = "none"; return; }
   let s;
   if (GL.cat || CUR.pid === "ptype") {   // 12-09: precip type hover shows type and rate, same wording as the regular maps
@@ -308,7 +494,8 @@ map.on("mouseout", () => { $("tip").style.display = "none"; });
 // ---- Town labels (pilot layout, unchanged: zoom-stable sides, big cities only at continental zoom)
 const TWN = (await fetch("data/towns.json").then(r => r.json())).towns;
 try { await document.fonts.load("600 12px Montserrat"); await document.fonts.load("800 12px Montserrat"); } catch (e) {}
-const TFS = 12.5 * TXT, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
+const TFS = frame === "916" ? 21.8 : frame === "169" ? 16.6 : 12.5,   // 12-09: Studio frames = the regular Studio town size (paintStudioTowns: a 9.5 pt name = 21.8 px in 9:16, 16.6 px in 16:9)
+  TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
 tOv.style.setProperty("--tfs", TFS + "px"); tOv.style.setProperty("--th", TH + "px");
 const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 const mctx = document.createElement("canvas").getContext("2d");
@@ -453,8 +640,11 @@ map.on("load", () => {
   map.addLayer(layer, firstAbove);
   map.addLayer({ id: "shore", type: "line", source: "openmaptiles", "source-layer": "water", paint: { "line-color": "#1f2329", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.6, 10, 1.4], "line-opacity": 0.85 } }, firstAbove);
   map.moveLayer("shore", style.layers.find(L => /^(highway|tunnel|boundary)/.test(L.id)).id);
+  map.addSource("frz", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });   // 12-09 32 F dashed line
+  map.addLayer({ id: "frz-halo", type: "line", source: "frz", layout: { "line-join": "round", "line-cap": "butt" }, paint: { "line-color": "#ffffff", "line-width": 3 } });
+  map.addLayer({ id: "frz-line", type: "line", source: "frz", layout: { "line-join": "round", "line-cap": "butt" }, paint: { "line-color": "#0b1f4d", "line-width": 1.6 } });
   map.addSource("iso", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });   // 12-09 isobars / height lines
-  map.addLayer({ id: "iso-halo", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "rgba(255,255,255,0.55)", "line-width": 3 } });
+  map.addLayer({ id: "iso-halo", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#ffffff", "line-width": 3 } });
   map.addLayer({ id: "iso-line", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#15171c", "line-width": 1 } });
   map.addLayer({ id: "iso-lab", type: "symbol", source: "iso", layout: { "symbol-placement": "line", "symbol-spacing": 420 * TXT, "text-field": ["get", "lab"], "text-font": ["Noto Sans Bold"],
     "text-size": 11.5 * TXT, "text-keep-upright": true, "text-max-angle": 30, "text-padding": 6 }, paint: { "text-color": "#15171c", "text-halo-color": "#ffffff", "text-halo-width": 1.6 * TXT } });
@@ -466,7 +656,7 @@ map.on("load", () => {
 window.__zoomSnapshot = async () => {
   await new Promise(r => { map.once("render", r); map.triggerRepaint(); });
   const mc_ = map.getCanvas(), dpr = mc_.width / mc_.clientWidth, W = mc_.width, H = mc_.height, out = document.createElement("canvas"); out.width = W; out.height = H;
-  const g = out.getContext("2d"); g.drawImage(mc_, 0, 0); g.scale(dpr, dpr);
+  const g = out.getContext("2d"); g.drawImage(mc_, 0, 0); drawOverlays(); g.drawImage(ov, 0, 0, W, H); g.scale(dpr, dpr);
   const o = $("stage").getBoundingClientRect(), cs = e => getComputedStyle(e).font;
   for (const t of TLP) { if (!t.on || !t.el) continue; const d = t.el.querySelector(".dot").getBoundingClientRect(), l = t.lab.getBoundingClientRect();
     g.beginPath(); g.arc(d.left - o.left + d.width / 2, d.top - o.top + d.height / 2, 3, 0, 7); g.fillStyle = "#1b1d22"; g.fill(); g.lineWidth = 1.3; g.strokeStyle = "#fff"; g.stroke();

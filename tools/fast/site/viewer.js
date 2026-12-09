@@ -3690,7 +3690,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm4";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm5";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
@@ -3721,7 +3721,8 @@ function zoomSet(on) {
 function zoomState() {
   const R_ = S.runs[S.run], st = R_ && R_.steps && R_.steps[S.i]; if (!st) return null; const P = PRODS()[S.prod] || {};
   return { run: S.run, rk: rk(S.run), pid: S.prod, f: st.f, i: S.i, valid: st.valid, valid_line: st.valid_line, runline: R_.runline, mem: S.mem,
-    title: prodTitle(S.prod, P.title), vtitle: prodValid(S.prod, P.title, st.valid_line), playing: !!S.timer, dragging: !!S.dragging };
+    title: prodTitle(S.prod, P.title), vtitle: prodValid(S.prod, P.title, st.valid_line), playing: !!S.timer, dragging: !!S.dragging,
+    smooth: !!(S.smooth && SMOOTH_PIDS.test(S.prod)), barbs: !!S.barbs };   // 12-09: Smoothing / Barbs toggles redraw the zoomable map too
 }
 function zoomSync() { const z = zoomState(); if (!z) return; for (const f of zoomFrames()) { try { f.contentWindow.__zoomSet && f.contentWindow.__zoomSet(z); } catch (e) { /* not loaded yet: it pulls state on ready */ } } }
 window.__zoomAPI = {
@@ -3739,5 +3740,9 @@ window.__zoomAPI = {
       const s2 = S.runs[r2].steps.find(y => Date.parse(y.valid) === Date.parse(st0.valid)); if (!s2) continue;
       try { const D = await productFields(r2, pid, s2.f); return { run: r2, f: s2.f, D }; } catch (e) { /* that hour has no map */ } }
     return null; },
+  // 12-09: overlays drawn the same way as the canvas map (wind barbs on the gust maps, key tick text, precip type sampling mode)
+  gustWind(run, pid, f) { if (!S.barbs || !gustBarbsOK(run, pid)) return null; return gustWind(run, pid, f).catch(() => null); },
+  tickText: (v, P) => keyTickText(v, P),
+  smooth: pid => !!(S.smooth && SMOOTH_PIDS.test(pid)), ptraw: () => !!Q.get("ptraw"),
   key(e) { if (e === "ArrowRight") go(1); else if (e === "ArrowLeft") go(-1); else if (e === " ") $("play").click(); },
 };
