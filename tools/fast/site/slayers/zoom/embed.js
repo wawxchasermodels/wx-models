@@ -264,6 +264,8 @@ function header(z) {
   $("mdl").textContent = md.site || md.m.toUpperCase();
   $("runl").textContent = `${c.slice(8, 10)}Z run` + (/member/i.test(md.name + (md.site || "")) || /^(aensm|epsm)$/.test(md.m) ? ` · member ${z.mem}` : "") + (CUR.G1 ? " · RRFS NA beyond" : "");
   $("title").textContent = z.title; $("valid").textContent = `${z.vtitle}  ·  F+${z.f}`;
+  { const h = $("title"), room = innerWidth - (frame === "916" ? 60 : frame === "169" ? 120 : 140); h.style.fontSize = ""; h.style.whiteSpace = "nowrap";   // 12-09: one line, like the other Studio frames' titles
+    const w = h.scrollWidth, fs = parseFloat(getComputedStyle(h).fontSize); if (w > room && fs) h.style.fontSize = Math.max(fs * 0.55, Math.floor(fs * room / w)) + "px"; }
   const cr = API.credit(z.pid, CUR.P || {}); $("cred").textContent = [...cr, "Map: OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors"].join("  ");
 }
 function tickTxt(v) { return Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v)) : String(+v.toFixed(2)); }
@@ -297,7 +299,9 @@ map.on("mousemove", e => {
     if (isFinite(m)) s += mb ? ` \u00b7 ${m.toFixed(CUR.pid === "aifswind" ? 1 : 0)} mb` : ` \u00b7 ${Math.round(m)} ${CUR.P.isobars.unit || "dam"}`;
   }
   tip.textContent = s;
-  tip.style.display = "block"; tip.style.left = e.point.x + "px"; tip.style.top = e.point.y + "px";
+  tip.style.display = "block"; tip.style.left = e.point.x + "px"; tip.style.top = e.point.y + "px"; tip.style.transform = "";
+  { const r = tip.getBoundingClientRect(), o = map.getContainer().getBoundingClientRect();   // 12-09: near the right edge the readout sits left of the pointer so it is never cut off
+    if (r.right > o.right - 4) tip.style.transform = "translate(calc(-100% - 14px), -50%)"; }
 });
 map.on("mouseout", () => { $("tip").style.display = "none"; });
 
