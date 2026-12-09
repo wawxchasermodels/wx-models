@@ -1394,7 +1394,7 @@ async function productFields(run, pid, f) {
     } else if (P.fill === "snowlvl") { const a = F.frz.v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = Math.max(0, a[k] - 1000); out.fill = o; }
     else if (P.fill === "prt" && F.prt && !Q.get("ptraw")) { const lone = !/^(hrrr|rrfs)/.test(run.split("/")[0]); out.fill = prtSmooth(F.prt.v, g.w, g.h, lone);   // 11-12 precip type smoothing (?ptraw=1: as encoded)
       if (SMOOTH_PIDS.test(pid) && S.smooth) out.fill = prtSmoothLight(prtSmooth(out.fill, g.w, g.h, lone), g.w, g.h); }   // 12-08 Smoothing on: a 2nd type pass + light rate-band smoothing
-    else if (P.fill === "refc" && F.refc && SMOOTH_PIDS.test(pid) && S.smooth) out.fill = refcSmooth(F.refc.v, g.w, g.h, /^(hrrr|rrfs)$/.test(run.split("/")[0]) ? 1.0 : 0.7, P.min_show ?? 5);
+    else if (P.fill === "refc" && F.refc && SMOOTH_PIDS.test(pid) && S.smooth) out.fill = refcSmooth(F.refc.v, g.w, g.h, /^(hrrr|rrfs)$/.test(run.split("/")[0]) ? 0.75 : 0.6, P.min_show ?? 5);
     else out.fill = F[P.fill] ? F[P.fill].v : g.v;
     if (P.lows && F.mslp) out.mslpRaw = F.mslp.v;   // ensemble-mean lows (L + central pressure)
     if (P.lows || P.spag) out.ens = await fetch(`${DATA}runs/${run}/single/ens_f${String(f).padStart(3, "0")}.json`).then(r => r.ok ? r.json() : null, () => null);
@@ -1696,7 +1696,7 @@ async function render(lite) {
   if (!V) return;
   const ctx = sizeMap(cv, V, lite), [LW, LH] = V.fig, rs = cv._rs; ctx.fillStyle = S.man.style.BG; ctx.fillRect(0, 0, LW, LH);
   // 1. color fill: value -> bin color, exactly the site's bins (contourf + BoundaryNorm)
-  const smp0 = P.fill === "prt" ? (/^(ifs|ifs9)$/.test(run.split("/")[0]) || (S.smooth && SMOOTH_PIDS.test(pid) && /^(hrrr|rrfs)/.test(run.split("/")[0]) && !Q.get("ptraw")) ? sampleType : /^(hrrr|rrfs)/.test(run.split("/")[0]) && !Q.get("ptraw") ? sampleTypeNN : sampleNN) : (P.mask_edge || pid === "ssta" || pid === "ssha") && P.min_show !== undefined ? (st_, F_, k_) => sampleMask(st_, F_, k_, P.min_show) : sample;
+  const smp0 = P.fill === "prt" ? (/^(ifs|ifs9)$/.test(run.split("/")[0]) || (S.smooth && SMOOTH_PIDS.test(pid) && /^(hrrr|rrfs|gfs)/.test(run.split("/")[0]) && !Q.get("ptraw")) ? sampleType : /^(hrrr|rrfs)/.test(run.split("/")[0]) && !Q.get("ptraw") ? sampleTypeNN : sampleNN) : (P.mask_edge || pid === "ssta" || pid === "ssha") && P.min_show !== undefined ? (st_, F_, k_) => sampleMask(st_, F_, k_, P.min_show) : sample;
   let GF = null; try { GF = await gfP; } catch (e) { GF = null; }
   if (GF && (GF.st.W !== st.W || GF.st.H !== st.H)) GF = null;
   S.gapfill = !!GF;
