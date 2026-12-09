@@ -205,7 +205,7 @@ function drawLegend(P, pid) {
   const pos = t => { for (let k = 0; k < L.length - 1; k++) if (t >= L[k] && t <= L[k + 1]) return (k + (t - L[k]) / (L[k + 1] - L[k])) / C.length; return null; };
   let T = Array.isArray(P.ticks) && P.ticks.length ? P.ticks : L.filter((_, k) => k % Math.max(1, Math.round(L.length / 8)) === 0);
   if (P.fill === "prt") T = [];
-  const lw = $("lb").clientWidth || 300, gap = Math.max(0.06, 30 / lw);
+  const lw = $("lb").clientWidth || 300, fsz = parseFloat(getComputedStyle($("lb")).fontSize) || 11, gap = Math.max(0.06, fsz * 2.9 / lw);   // labels never touch (about 3 digits apart)
   let last = -1; for (const t of T) { const x = pos(t); if (x == null || x - last < gap) continue; last = x; const s = document.createElement("span"); s.style.left = (x * 100) + "%"; s.textContent = tickTxt(t); lb.appendChild(s); }
 }
 addEventListener("keydown", e => { if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === " ") { e.preventDefault(); try { API.key(e.key); } catch (err) { /* page gone */ } } });
