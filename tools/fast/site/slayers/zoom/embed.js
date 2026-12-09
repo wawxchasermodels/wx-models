@@ -61,9 +61,18 @@ for (const L of style.layers) {
   if (L.type === "symbol" && /shield/.test(L.id)) L.layout = Object.assign(L.layout || {}, { visibility: "none" });   // 12-09 11:16 AM (Benjamin): shields = the WA forecast / alert maps' official shields (below)
   if (/^boundary_/.test(L.id)) L.paint = Object.assign(L.paint || {}, { "line-color": "#2a2e35", "line-opacity": 0.7 });
 }
+// 12-09 PM (Benjamin): US state and Canadian province lines (OpenFreeMap boundary, admin_level 4) at every zoom: thin, clean, a bit lighter than the country border, with a faint white edge so they read over the weather colours.
+{ const i2 = style.layers.findIndex(L => L.id === "boundary_2");
+  for (const L of style.layers) if (L.id === "boundary_3" && Array.isArray(L.filter)) L.filter = JSON.parse(JSON.stringify(L.filter).replace('[">=",["get","admin_level"],3]', '[">=",["get","admin_level"],5]'));   // the dashed zoom-8 line keeps counties only
+  const SF = ["all", ["==", ["get", "admin_level"], 4], ["!=", ["get", "maritime"], 1], ["!=", ["get", "disputed"], 1], ["!", ["has", "claimed_by"]]];
+  const mk = (id, paint) => ({ id, type: "line", source: "openmaptiles", "source-layer": "boundary", minzoom: 0, filter: SF, layout: { "line-cap": "round", "line-join": "round" }, paint });
+  if (i2 >= 0) style.layers.splice(i2, 0, mk("state_edge", { "line-color": "rgba(255,255,255,0.45)", "line-width": ["interpolate", ["linear"], ["zoom"], 2, 1.6, 6, 2.1, 12, 3.2] }),
+    mk("state_line", { "line-color": "rgba(42,46,53,0.72)", "line-width": ["interpolate", ["linear"], ["zoom"], 2, 0.6, 6, 0.9, 12, 1.6] })); }
 // 12-09 11:16 AM (Benjamin): roads stop at the US border and use the WA forecast / alert maps' road style. The basemap's own road lines (they run on into
 // Canada and are not in that style) are not drawn; the highways added below come from the alert maps' road set, clipped to US land (mapgen rule 10-22-26).
 for (const L of style.layers) if (L.type === "line" && L["source-layer"] === "transportation" && /^(highway_|tunnel_motorway)/.test(L.id)) L.layout = Object.assign(L.layout || {}, { visibility: "none" });
+// 12-09 PM (Benjamin): the land is one steady colour: the basemap's park / national forest / landcover / landuse / building / aeroway fills are not drawn (water, roads, borders and labels stay)
+for (const L of style.layers) if ((L.type === "fill" || L.type === "fill-extrusion") && L["source-layer"] !== "water") L.layout = Object.assign(L.layout || {}, { visibility: "none" });
 const TXT = frame ? (frame === "916" ? 1.65 : 1.5) : 1;
 const scaleSize = (v, k) => typeof v === "number" ? v * k : Array.isArray(v) && (v[0] === "interpolate" || v[0] === "step") && Array.isArray(v[2]) && v[2][0] === "zoom"
   ? v.map((x, i) => (i >= 3 && typeof x === "number" && ((v[0] === "interpolate" && (i - 3) % 2 === 1) || (v[0] === "step" && (i - 3) % 2 === 0))) ? x * k : x)
@@ -81,6 +90,10 @@ let cam = null; try { cam = JSON.parse(localStorage.getItem(CAMK) || "null"); } 
 const map = new maplibregl.Map({ container: "map", style, minZoom: NA_MINZ, maxZoom: 12.5, attributionControl: false, fadeDuration: 180, renderWorldCopies: false, dragRotate: false, pitchWithRotate: false,
   canvasContextAttributes: { preserveDrawingBuffer: true }, // Save image reads the map canvas
   ...(cam && isFinite(cam.z) ? { center: cam.c, zoom: cam.z } : { bounds: frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3], fitBoundsOptions: { padding: 10 } }) });
+const FULLB = frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3];
+// the zoom at which the whole state fits this frame (the opening view): beyond it (zoomed out) only major cities, no shields / passes / peaks / road lines
+const ZFULL = (() => { try { return map.cameraForBounds(FULLB, { padding: 10 }).zoom; } catch (e) { return map.getZoom(); } })();
+window.__zfull = ZFULL;
 map.touchZoomRotate.disableRotation();
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 map.on("moveend", () => { try { const c = map.getCenter(); localStorage.setItem(CAMK, JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom() })); } catch (e) { /* private mode */ } });
@@ -501,30 +514,46 @@ const TWN = (await fetch("data/towns.json").then(r => r.json())).towns;
 // 12-09 11:15 AM (Benjamin): mountain passes (the regular WA maps' 12 italic plum passes) and major peaks (the alert maps' WA_PEAKS), placed AFTER
 // the towns in the same zoom-stable layout, so town placement is unchanged and these follow the same no-flicker rules.
 const POIS = (await fetch("data/places.json").then(r => r.json())).places;
+POIS.forEach(q => { if (q.kind === "pass" && !/\bpass$/i.test(q.n)) q.n += " Pass"; });   // 12-09 PM (Benjamin): pass names end in "Pass" (Snoqualmie Pass, Stevens Pass ...), never doubled
 POIS.forEach(q => TWN.push(Object.assign({ poi: q.kind }, q)));
+// 12-09 2 PM (Benjamin): more place names as you zoom in: smaller towns / suburbs (GeoNames, Washington) and Seattle-area neighbourhoods, in zoom tiers (fz). Laid out AFTER every town / pass / peak,
+// so the base towns and their placement are exactly as before; same zoom-stable no-flicker rule. data/places_more.json by tools/fast/build_zoom_places.py (never Stimson Crossing / Shaker Church).
+const MORE = await fetch("data/places_more.json").then(r => r.json()).then(j => j.places, () => []);
+MORE.forEach(q => TWN.push(q.kind === "mj" ? Object.assign({ side: "r" }, q) : Object.assign({ sm: 1 }, q)));   // "mj" = big cities for the continental view (a town like the others)
+// 12-09 PM (Benjamin): zoomed out wider than the state, only major cities (and no passes / peaks); the smaller towns come in as he zooms in to the state and beyond
+const MAJOR = t => !t.poi && !t.sm && (t.fz === 0 && (/^(Seattle|Portland|Spokane|Boise|Calgary|Salt Lake City|Yakima|Tri-Cities)$/.test(t.n) || (t.n === "Vancouver" && t.pop > 1e6) || t.kind === "mj"));
+for (const t of TWN) { if (t.poi === "pass" || t.poi === "peak") t.fz = ZFULL - 0.1; else if (!t.poi && !t.sm && !MAJOR(t)) t.fz = Math.max(t.fz || 0, ZFULL - 0.1); }
 const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 try { await document.fonts.load("600 12px Montserrat"); await document.fonts.load("800 12px Montserrat"); } catch (e) {}
 const TFS = 12.5 * TXT, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
 tOv.style.setProperty("--tfs", TFS + "px"); tOv.style.setProperty("--th", TH + "px");
 const mctx = document.createElement("canvas").getContext("2d");
+// 12-09 1:40 PM (Benjamin): passes / peaks = the regular maps' plum triangle (marker 4.6 pt, white edge 0.9 pt, in the same pt scale as the town name 9.5 pt = TFS)
+// drawn ON TOP of the name's outline; beaches / state parks = a smaller, names-only style shown from zoom 8.4. All of them go through the town layout (no-flicker).
+const PK = { pass: { k: 0.842, wt: 600, num: true, tri: true }, peak: { k: 0.842, wt: 700, num: false, tri: true }, beach: { k: 0.78, wt: 600, num: false, tri: false }, park: { k: 0.78, wt: 600, num: false, tri: false } };
+const UPT = PXPT;   // one regular-map point in px at this frame's scale (9:16 2.295, 16:9 1.751, main = stage height / 1050 * 100 / 72)
+tOv.style.setProperty("--upt", UPT + "px");
+const SMK = 0.88;   // the extra tiers' labels are a bit smaller than a town name
+for (const t of TL) { t.o = t.sm ? 5 : 6; t.hb = t.sm ? 3.6 : 4.5; const pk = t.poi && PK[t.poi]; if (pk) { if (pk.tri) { const tri = 4.6 * UPT; t.o = Math.round((tri / 2 + 0.45 * UPT + 3) * 10) / 10; t.hb = tri / 2 + 0.9; } else { t.o = 6; t.hb = 3.6; } } }
 const tw = (txt, wt) => { mctx.font = `${wt} ${TFS}px Montserrat, system-ui, sans-serif`; return mctx.measureText(txt).width; };
-const ANCH = { r: w => [6, -TH / 2], l: w => [-6 - w, -TH / 2], a: w => [-w / 2, -5 - TH], b: w => [-w / 2, 5], ar: w => [4, -3 - TH], al: w => [-4 - w, -3 - TH], br: w => [4, 3], bl: w => [-4 - w, 3] };
+const ANCH = { r: (w, o = 6) => [o, -TH / 2], l: (w, o = 6) => [-o - w, -TH / 2], a: (w, o = 6) => [-w / 2, -(o - 1) - TH], b: (w, o = 6) => [-w / 2, o - 1], ar: (w, o = 6) => [o - 2, -3 - TH], al: (w, o = 6) => [-(o - 2) - w, -3 - TH], br: (w, o = 6) => [o - 2, 3], bl: (w, o = 6) => [-(o - 2) - w, 3] };
 const ORDER = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
 function layoutTowns() {
   const nw = tw("888", 800) * 0.85 + 4;
-  for (const t of TL) { t.w = Math.ceil(tw(t.n, 600) + 4 + nw); t.code = null; t.minZ = Infinity; }
+  for (const t of TL) { const pk = t.poi && PK[t.poi]; t.w = pk ? Math.ceil(tw(t.n, pk.wt) * pk.k + 4 + (pk.num ? nw * pk.k : 0)) : t.sm ? Math.ceil((tw(t.n, 600) + 4 + nw) * SMK) : Math.ceil(tw(t.n, 600) + 4 + nw); t.code = null; t.minZ = Infinity; }
   const SC = z => 512 * Math.pow(2, z), PAD = 2.5, steps = [0, 0.5, 1];
-  const boxAt = (t, code, sc) => { const [dx, dy] = ANCH[code](t.w); const x = t.m.x * sc, y = t.m.y * sc; return [x + dx - PAD, y + dy - PAD, x + dx + t.w + PAD, y + dy + TH + PAD]; };
-  const dotAt = (t, sc) => { const x = t.m.x * sc, y = t.m.y * sc; return [x - 4.5, y - 4.5, x + 4.5, y + 4.5]; };
+  const boxAt = (t, code, sc) => { const [dx, dy] = ANCH[code](t.w, t.o); const x = t.m.x * sc, y = t.m.y * sc; return [x + dx - PAD, y + dy - PAD, x + dx + t.w + PAD, y + dy + TH + PAD]; };
+  const dotAt = (t, sc) => { const x = t.m.x * sc, y = t.m.y * sc, d = t.hb; return [x - d, y - d, x + d, y + d]; };
   const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   let placed = [], forced = false; const zForce = map.getZoom();
-  for (let z = 4.6; z <= 12.51; z += 0.1) {   // unchanged from the town-number version: same placement at the Pacific NW views
+  const TL1 = TL.filter(t => !t.sm && !t.poi), TLP_ = TL.filter(t => t.poi), TL2 = TL.filter(t => t.sm), forcedBy = new Map();   // 3 passes: towns (as before the passes / peaks existed), then passes / peaks / beaches / parks, then the extra tiers
+  for (const cur of [TL1, TLP_, TL2]) for (let z = 4.6; z <= 12.51; z += 0.1) {   // unchanged from the town-number version: same placement at the Pacific NW views
     // spatial hash of everything placed so far, at this zoom and at two higher ones (a label must stay clear while zooming in)
     const H = steps.map(k => { const sc = SC(z + k), g = new Map(), add = (b, o) => { for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const key = gx * 100003 + gy; (g.get(key) || g.set(key, []).get(key)).push(b); } };
       for (const t of placed) { add(boxAt(t, t.code, sc)); add(dotAt(t, sc)); } return { sc, g, add }; });
     const near = (h, b) => { for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const l = h.g.get(gx * 100003 + gy); if (l) for (const o of l) if (hit(b, o)) return true; } return false; };
-    const forceNow = !forced && z >= zForce - 0.09; if (forceNow) forced = true;
-    for (const t of TL) {
+    const zF = cur === TLP_ ? ZFULL : zForce, forceNow = cur !== TL2 && !forcedBy.get(cur) && z >= zF - 0.09 - 1e-6; if (forceNow) forcedBy.set(cur, true);
+    for (const t of cur) {
       if (t.code || t.fz > z + 1e-6) continue;
       const pref = t.side && ORDER.includes(t.side) ? t.side : "r", order = [pref, ...ORDER.filter(c => c !== pref)];
       for (const c of order) {
@@ -533,7 +562,7 @@ function layoutTowns() {
           t.code = c; t.minZ = z; placed.push(t); for (const h of H) { h.add(boxAt(t, c, h.sc)); h.add(dotAt(t, h.sc)); } break;
         }
       }
-      if (!t.code && forceNow && t.req) {   // a reference town never waits for more zoom: at the opening view it takes the side that touches the fewest neighbours
+      if (!t.code && forceNow && (t.req || t.poi === "pass" || t.poi === "peak")) {   // a reference town never waits for more zoom: at the opening view it takes the side that touches the fewest neighbours
         let best = null;
         for (const c of order) { const h = H[0], b = boxAt(t, c, h.sc); let n = 0; const seen = new Set(); for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const l = h.g.get(gx * 100003 + gy); if (l) for (const o of l) if (!seen.has(o) && hit(b, o)) { seen.add(o); n++; } } if (!best || n < best.n) best = { c, n }; }
         t.code = best.c; t.minZ = Math.min(z, zForce); t.forced = true; placed.push(t); for (const h of H) { h.add(boxAt(t, t.code, h.sc)); h.add(dotAt(t, h.sc)); }
@@ -549,7 +578,7 @@ function layoutTowns() {
   // basemap's country / state names live). A city that has no clear side is dropped for that zoom (it is never moved off its dot).
   // Lesser towns wait for zoom 4 or more. Decided once from zoom only, so nothing blinks while panning.
   const ZLO = Math.min(1.5, NA_MINZ), ZMAJ = 4.0, GAP = 7;
-  const MAJL = ["Seattle", "Portland", "Vancouver", "Spokane", "Boise", "Calgary", "Salt Lake City", "Victoria", "Tacoma", "Eugene", "Kelowna", "Yakima", "Medford", "Bend", "Missoula", "Kamloops", "Bellingham", "Tri-Cities", "Kennewick", "Olympia", "Salem"];
+  const MAJL = ["Seattle", "Portland", "Vancouver", "Spokane", "Boise", "Calgary", "Salt Lake City", "San Francisco", "Los Angeles", "San Diego", "Sacramento", "Las Vegas", "Phoenix", "Denver", "Albuquerque", "Edmonton", "Winnipeg", "Victoria", "Tacoma", "Eugene", "Kelowna", "Yakima", "Medford", "Bend", "Missoula", "Kamloops", "Bellingham", "Tri-Cities", "Kennewick", "Olympia", "Salem"];
   const MAJ = new Set(MAJL), rk = t => { const i = MAJL.indexOf(t.n); return i < 0 ? 999 : i; };
   const order_ = placed.slice().sort((x, y) => rk(x) - rk(y));   // stable: listed cities first in list order, then the usual priority
   const grow = (b, g) => [b[0] - g, b[1] - g, b[2] + g, b[3] + g];
@@ -634,7 +663,7 @@ function studioColorbar(c, P, x, y, w, h, size) {
   // ticks: skip any whose label would touch the previous drawn one (precip keys bunch 0.01-0.5 into a few bins)
   // 11-01 8:55 AM (Benjamin t1992u "add a couple more numbers to the scale, maybe every 5 feet"): the max wave bars (5 ft numbers 40-85, one per bin)
   // allow a 0.3 em gap between numbers instead of 0.6 em, so 45 / 55 / 65 / 75 show; every other bar unchanged
-  const tgap = /^Max wave/.test(P.key || "") ? 0.3 : 0.6;
+  const tgap = P._kg != null ? P._kg : /^Max wave/.test(P.key || "") ? 0.3 : 0.6;
   let lastR = -1e9; (P.ticks || []).filter((t) => t >= lo && t <= hi).forEach((t) => { const tx = X(t), s_ = API.tickText(t, P), tw = c.measureText(s_).width;
     if (tx - tw / 2 < lastR + size * tgap) {
       // 11-01 8:30 AM (Benjamin: "Yes fix the tick label"): the top tick (e.g. 85 on max wave height) sits on the bar's right end and got
@@ -663,12 +692,19 @@ const KEYC = document.createElement("canvas"); KEYC.id = "skey"; KEYC.style.cssT
 tOv.after(KEYC);
 const KEYOV = document.createElement("canvas"), KEYHALO = document.createElement("canvas");
 const FRK = frame === "916" ? { k: "v", W: 1080, H: 1920, pad: 64, bot: 330 } : frame === "169" ? { k: "h", W: 1920, H: 1080, pad: 56, bot: 150 } : { k: "h", W: 1920, H: 1080, pad: 56, bot: 150 };
+let rm = null, KEYEXC = [];   // roads / shields map (created at load) and the key's rectangles (iframe px) it is clipped around
+const rmEl = document.createElement("div"); rmEl.id = "rmap"; rmEl.style.cssText = "position:absolute;inset:0;pointer-events:none"; map.getCanvasContainer().appendChild(rmEl);
+function setRoadMask() {
+  const W = innerWidth, H = innerHeight, rs = KEYEXC.filter(r => r && r[2] > r[0] && r[3] > r[1]);
+  if (!rs.length) { rmEl.style.clipPath = ""; return; }
+  rmEl.style.clipPath = "polygon(evenodd, 0 0, " + W + "px 0, " + W + "px " + H + "px, 0 " + H + "px, 0 0" + rs.map(r => `, ${r[0]}px ${r[1]}px, ${r[0]}px ${r[3]}px, ${r[2]}px ${r[3]}px, ${r[2]}px ${r[1]}px, ${r[0]}px ${r[1]}px, 0 0`).join("") + ")";
+}
 let KEYBOX = null;   // [l, t, r, b] of everything the key draws, iframe px (towns slide clear of it)
 function keyScale() { const W = KEYC.clientWidth || innerWidth, H = KEYC.clientHeight || innerHeight; return frame ? 1 : Math.max(0.5, Math.min(W / 1920, H / 1000) * 1.0); }
 function keyCreditLines() {
   const z = CUR.z || {}; let dl = [];
   try { dl = [].concat(...API.credit(CUR.pid, CUR.P || {}).map(l => l.replace("  Basemap: Natural Earth.", "").split("  "))).filter(Boolean); } catch (e) { dl = []; }
-  dl.push("Map: OpenFreeMap, \u00a9 OpenMapTiles, \u00a9 OpenStreetMap contributors");
+  dl = dl.filter(l => !/public domain/i.test(l) && !/^Places:/i.test(l));   // 12-09 PM (Benjamin): public-domain credits are never shown; the GeoNames credit moves into the small corner line
   const src = `${(z.runline || "").split(" run ")[0]}${z.vlabel ? "  \u00b7  " + z.vlabel : ""}`;
   return { src, dl };
 }
@@ -690,7 +726,10 @@ function drawStudioKey() {
   // sharp core shadow, as studio.js sharpShadow
   c.shadowColor = "rgba(0,0,0,0.92)"; c.shadowBlur = 1.5; c.shadowOffsetX = k === "v" ? 3 : 2.5; c.shadowOffsetY = k === "v" ? 3 : 2.5;
   c.textBaseline = "alphabetic";
-  studioColorbar(c, P, f.pad, cbY, cbW, barH, cbS);
+  // 12-09 PM (Benjamin's reference key): temperature-style scales show -40, -20, -10, 0, 10 ... 100, 120 in every Zoomable frame (no -30 / 110; the 0.3 em gap keeps -20 -10 side by side)
+  const ZT = [-40, -20, -10, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 120], tk = P.ticks || [];
+  const PK_ = tk.includes(-40) && tk.includes(120) && tk.includes(0) ? Object.assign({}, P, { ticks: tk.filter(t => ZT.includes(t)), _kg: 0.3 }) : P;
+  studioColorbar(c, PK_, f.pad, cbY, cbW, barH, cbS);
   c.font = `600 ${k === "v" ? 22 : 19}px Montserrat`; c.fillStyle = "rgba(236,239,244,0.95)"; c.textAlign = "left";
   let fsMod = k === "v" ? 22 : 19;
   if (k === "h") { const room = f.W - 2 * f.pad - cbW - 40; while (fsMod > 14 && c.measureText(src).width > room) { fsMod -= 1; c.font = `600 ${fsMod}px Montserrat`; } }
@@ -702,6 +741,9 @@ function drawStudioKey() {
   const dlh = dfs + 7;
   if (k === "v") dl.forEach((l, i) => { const y = f.H - 70 + dlh * (i + 1) - Math.max(0, dl.length - 2) * dlh; c.fillText(l, f.pad, y); });
   else { c.textAlign = "right"; dl.forEach((l, i) => { const y = f.H - 24 - 30 - (dl.length - 1 - i) * dlh; c.fillText(l, f.W - f.pad, y); }); c.textAlign = "left"; }
+  // the basemap's licence credit: small and faint in the bottom-right corner of the frame (not in the key's credit lines)
+  { const af = k === "v" ? 12 : 11; c.font = `500 ${af}px Montserrat`; c.fillStyle = "rgba(236,239,244,0.5)"; c.textAlign = "right"; c.shadowColor = "rgba(0,0,0,0.7)"; c.shadowBlur = 1.5; c.shadowOffsetX = 0.5; c.shadowOffsetY = 0.5;
+    const at = "Places: GeoNames (geonames.org), CC BY 4.0  \u00b7  \u00a9 OpenFreeMap  \u00a9 OpenMapTiles  Data from OpenStreetMap"; c.fillText(at, f.W - 14, f.H - 7); c.textAlign = "left"; }
   // soft halo under the sharp layer, as studio.js ovPut
   const hc = KEYHALO.getContext("2d"); hc.setTransform(1, 0, 0, 1, 0, 0); hc.globalCompositeOperation = "source-over"; hc.clearRect(0, 0, KEYHALO.width, KEYHALO.height);
   hc.shadowColor = "rgba(0,0,0,0.55)"; hc.shadowBlur = (k === "v" ? 4 : 3) * dpr * s; hc.shadowOffsetY = (k === "v" ? 0.5 : 0.4) * dpr * s;
@@ -710,7 +752,8 @@ function drawStudioKey() {
   const tickBot = cbY + barH + cbS * 1.35 + cbS * 0.3, top = cbY - cbS * 0.55 - cbS * 0.8;
   if (k === "v") KEYBOX = [0, top * s, W, H];
   else KEYBOX = [0, Math.min(top, cbY) * s, (f.pad + cbW + 20) * s, H];
-  window.__keyInfo = { k, s: +s.toFixed(3), cbY: +(cbY * s).toFixed(1), cbW: +(cbW * s).toFixed(1), barH: barH * s, cbS: cbS * s, ticks: (P.ticks || []).slice() };
+  KEYEXC = k === "v" ? [KEYBOX] : [KEYBOX, [(f.W - f.pad - dMax) * s, (f.H - 54 - Math.max(0, dl.length - 1) * dlh - dfs - 6) * s, W, H]]; setRoadMask();
+  window.__keyInfo = { box: KEYBOX && KEYBOX.slice(), k, s: +s.toFixed(3), cbY: +(cbY * s).toFixed(1), cbW: +(cbW * s).toFixed(1), barH: barH * s, cbS: cbS * s, ticks: (P.ticks || []).slice() };
 }
 
 const TLP = TL.filter(t => t.code);
@@ -718,8 +761,13 @@ function mkTown(t) {
   const e = document.createElement("div"); e.className = "tw";
   const lab = document.createElement("div"); lab.className = "lab"; lab.style.height = TH + "px";
   lab.innerHTML = `<span class="nm"></span><b class="nv"></b>`; lab.firstChild.textContent = t.n;
-  const dot = document.createElement("i"); dot.className = "dot"; if (t.poi) { e.classList.add("poi", "poi-" + t.poi); dot.className = "dot tri"; }
-  e.append(dot, lab); tOv.appendChild(e); t.el = e; t.lab = lab; t.nv = lab.lastChild; t.on = false; t.txt = null; return e;
+  let dot = document.createElement("i"); dot.className = "dot"; if (t.sm) e.classList.add("sm");
+  if (t.poi) { e.classList.add("poi", "poi-" + t.poi);
+    if (PK[t.poi].tri) { const NS = "http://www.w3.org/2000/svg"; dot = document.createElementNS(NS, "svg"); dot.setAttribute("class", "mk tri"); dot.setAttribute("viewBox", "0 0 5.5 5.5");
+      dot.innerHTML = '<polygon points="2.75,0.45 5.05,5.05 0.45,5.05" fill="#3b2a5c" stroke="#fff" stroke-width="0.9" stroke-linejoin="miter" stroke-miterlimit="10"/>'; }
+    else dot.className = "mk sp"; }
+  if (t.poi) e.append(lab, dot); else e.append(dot, lab);   // POI markers come after the name, so the triangle paints over the name's white outline
+  tOv.appendChild(e); t.el = e; t.lab = lab; t.nv = lab.lastChild; t.on = false; t.txt = null; return e;
 }
 // numbers: the product's value at the town's airport pin (sa / so), bilinear like the canvas map; formatted by the page (fmtVal)
 function setTownNumbers() {
@@ -728,7 +776,7 @@ function setTownNumbers() {
     if (!hide && CUR.G) { let v = sampleAt(CUR.G, CUR.F, t.sa ?? t.lat, t.so ?? t.lon, GL.cat);
       if (!(v === v) && CUR.G1) v = sampleAt(CUR.G1, CUR.F1, t.sa ?? t.lat, t.so ?? t.lon, GL.cat);
       if (!(v === v) || (WAVE.test(CUR.pid) && v < 0)) hide = true; else if (mode === "numbers" && !GL.cat) txt = CUR.pid === "refc" && v < 5 ? "\u2013" : API.fmt(P, v); }
-    if (t.poi === "peak") { txt = ""; hide = false; }   // peaks: name only, as on the alert maps
+    if (t.poi) { hide = false; if (t.poi !== "pass") txt = ""; }   // 12-09 PM: passes / peaks / beaches / parks never drop out for lack of a model value (name only without one; peaks, beaches, parks have no number)
     t.hide = hide; t.val = txt; if (t.el && t.txt !== txt) { t.nv.textContent = txt; t.txt = txt; } }
   map.triggerRepaint();
 }
@@ -746,9 +794,9 @@ function placeTowns() {
       if (KEYBOX && p.x >= KEYBOX[0] && p.x <= KEYBOX[2] && p.y >= KEYBOX[1] + 4 && p.y <= KEYBOX[3]) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the on-map key is not drawn (the Studio frames stop towns above the key)
       if (p.x >= 0 && p.x <= tzW && p.y >= 0 && p.y <= tzH) {
         if (!t.el) { mkTown(t); t.nv.textContent = t.val || ""; t.txt = t.val; }
-        const code = codeOf(t, z); if (t.curCode !== code) { t.curCode = code; const [ax, ay] = ANCH[code](t.w), lf = code === "l" || code === "al" || code === "bl", ct = code === "a" || code === "b";
+        const code = codeOf(t, z); if (t.curCode !== code) { t.curCode = code; const [ax, ay] = ANCH[code](t.w, t.o), lf = code === "l" || code === "al" || code === "bl", ct = code === "a" || code === "b";
           t.lab.style.top = ay + "px"; t.lab.style.left = lf ? "" : (ct ? "0px" : ax + "px"); t.lab.style.right = lf ? (-(ax + t.w)) + "px" : ""; t.lab.style.setProperty("--cx", ct ? "-50%" : "0%"); }
-        const [dx, dy] = ANCH[code](t.w); let sx = 0, sy = 0;   // keep the whole label inside the frame: shift it (name and number together) instead of clipping it
+        const [dx, dy] = ANCH[code](t.w, t.o); let sx = 0, sy = 0;   // keep the whole label inside the frame: shift it (name and number together) instead of clipping it
         const x0 = p.x + dx, x1 = x0 + t.w, y0 = p.y + dy, y1 = y0 + TH;
         if (x0 < PADE) sx = PADE - x0; else if (x1 > tzW - PADE) sx = tzW - PADE - x1;
         if (y0 < PADE) sy = PADE - y0; else if (y1 > tzH - PADE) sy = tzH - PADE - y1;
@@ -791,6 +839,9 @@ function placeTowns() {
 }
 map.on("render", placeTowns);
 window.__townsMissing = () => TL.filter(t => t.req && !t.on && map.getBounds().contains([t.lon, t.lat])).map(t => t.n + (t.code ? " (minZ " + t.minZ.toFixed(1) + ")" : " (never placed)"));
+window.__townInfo = n => TL.filter(t => t.n === n).map(t => ({ n: t.n, code: t.code, minZ: t.minZ, hide: t.hide, fz: t.fz, el: !!t.el, on: t.on, forced: t.forced }));   // test hook
+window.__moreState = () => TL.filter(t => t.sm).map(t => ({ n: t.n, on: !!t.on, minZ: t.code ? +t.minZ.toFixed(2) : null, fz: t.fz, lat: t.lat, lon: t.lon }));   // test hook
+window.__poiState = () => TL.filter(t => t.poi).map(t => ({ n: t.n, poi: t.poi, on: !!t.on, minZ: t.code ? +t.minZ.toFixed(2) : null, lat: t.lat, lon: t.lon, hide: !!t.hide }));   // test hook
 window.__towns = () => TLP.filter(t => t.on).map(t => ({ n: t.n, text: t.lab.textContent, ap: t.ap, x: t.el.getBoundingClientRect().x, y: t.el.getBoundingClientRect().y }));
 map.on("load", async () => {
   map.addLayer(layer, firstAbove);
@@ -811,30 +862,39 @@ map.on("load", async () => {
   {
     const RS = frame === "916" ? 1920 / 1600 : frame === "169" ? 1920 / 1600 : Math.max(0.6, Math.max(innerWidth, innerHeight) / 1600);
     const roads = await fetch("data/roads_us.json").then(r => r.json());
-    map.addSource("rds", { type: "geojson", data: roads, tolerance: 0.2 });
+    // 12-09 PM (Benjamin): highways and shields never draw over the key. They live on a second, transparent map synced to the main one, whose element is clipped
+    // around the key's rectangles (keyExclude), so nothing of them reaches the key or its credit lines. Styling / layers / shields are unchanged.
+    rm = new maplibregl.Map({ container: rmEl, style: { version: 8, sources: {}, layers: [] }, interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: false, minZoom: NA_MINZ, maxZoom: 12.5,
+      center: map.getCenter(), zoom: map.getZoom(), canvasContextAttributes: { preserveDrawingBuffer: true } });
+    await new Promise(r => rm.loaded() ? r() : rm.once("load", r));
+    const syncR = () => rm.jumpTo({ center: map.getCenter(), zoom: map.getZoom() });
+    map.on("move", syncR); map.on("resize", () => { rm.resize(); syncR(); }); rm.resize(); syncR(); setRoadMask();
+    rm.addSource("rds", { type: "geojson", data: roads, tolerance: 0.2 });
+    const RFADE = ["interpolate", ["linear"], ["zoom"], ZFULL - 0.7, 0, ZFULL - 0.25, 1];   // 12-09 PM (Benjamin): nothing drawn when zoomed out wider than the state (about 2x out: no road lines, no shields)
+    const SHK = 0.7;   // 12-09 PM (Benjamin): smaller shields
     const clsF = cls => ["==", ["get", "cls"], cls];
     const zf = cls => cls === "interstate" ? null : cls === "us" ? ["any", [">=", ["zoom"], 5.0], ["<=", ["get", "rank"], 6]] : [">=", ["zoom"], 6.2];
     for (const [cls, w] of [["state", 1.85], ["us", 2.45], ["interstate", 3.4]]) {
       const f = zf(cls), flt = f ? ["all", clsF(cls), f] : clsF(cls);
-      map.addLayer({ id: "rds-" + cls + "-casing", type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" },
-        paint: { "line-color": "rgba(18,20,26,0.92)", "line-width": (w + 2.4) * RS } });
-      map.addLayer({ id: "rds-" + cls, type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" },
-        paint: { "line-color": cls === "interstate" ? "rgb(196,200,210)" : "rgb(168,172,182)", "line-width": w * RS } });
+      rm.addLayer({ id: "rds-" + cls + "-casing", type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" },
+        minzoom: ZFULL - 0.7, paint: { "line-color": "rgba(18,20,26,0.92)", "line-width": (w + 2.4) * RS, "line-opacity": RFADE } });
+      rm.addLayer({ id: "rds-" + cls, type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" },
+        minzoom: ZFULL - 0.7, paint: { "line-color": cls === "interstate" ? "rgb(196,200,210)" : "rgb(168,172,182)", "line-width": w * RS, "line-opacity": RFADE } });
     }
     const SH = (await fetch("data/shields.json").then(r => r.json())).shields;
     const idx = await fetch("../../alert/shields_index.json").then(r => r.json());
     const feats = [];
     await Promise.all(SH.map(s => new Promise(res => {
       const img = new Image();
-      img.onload = () => { const inner = (s.cls === "state" ? 22 : 26) * RS, meta = idx.files[s.k] || { }; const sc = inner / ((idx.inner || {})[s.cls] || 96);
-        const id = "sh-" + s.k; try { if (!map.hasImage(id)) map.addImage(id, img, { pixelRatio: 1 / sc }); } catch (e) {}
+      img.onload = () => { const inner = (s.cls === "state" ? 22 : 26) * RS * SHK, meta = idx.files[s.k] || { }; const sc = inner / ((idx.inner || {})[s.cls] || 96);
+        const id = "sh-" + s.k; try { if (!rm.hasImage(id)) rm.addImage(id, img, { pixelRatio: 1 / sc }); } catch (e) {}
         feats.push({ type: "Feature", properties: { icon: id, cls: s.cls, k: s.k, n: parseInt(s.ref.replace(/\D/g, "")) || 0 }, geometry: { type: "Point", coordinates: [s.lon, s.lat] } }); res(); };
       img.onerror = () => res();
       img.src = "../../alert/" + s.k + ".png?v=20261110sh4";
     })));
-    map.addSource("shd", { type: "geojson", data: { type: "FeatureCollection", features: feats } });
+    rm.addSource("shd", { type: "geojson", data: { type: "FeatureCollection", features: feats } });
     // fixed positions, one per route; visibility by class from zoom only (never toggles while panning): interstate always, US from 5.0, state from 6.2
-    map.addLayer({ id: "shd", type: "symbol", source: "shd", layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-ignore-placement": true,
+    rm.addLayer({ id: "shd", type: "symbol", source: "shd", minzoom: ZFULL - 0.5, paint: { "icon-opacity": RFADE }, layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-ignore-placement": true,
       "icon-padding": 0, "symbol-sort-key": ["match", ["get", "cls"], "interstate", 0, "us", 1, 2] },
       filter: ["any", ["==", ["get", "cls"], "interstate"], ["all", ["==", ["get", "cls"], "us"], [">=", ["zoom"], 5.0]], ["all", ["==", ["get", "cls"], "state"], [">=", ["zoom"], ["case", [">=", ["get", "n"], 100], 9, 7.6]]]] });
     window.__shieldInfo = () => ({ n: feats.length, RS, z: map.getZoom() });
@@ -847,13 +907,17 @@ map.on("load", async () => {
 window.__zoomSnapshot = async () => {
   await new Promise(r => { map.once("render", r); map.triggerRepaint(); });
   const mc_ = map.getCanvas(), dpr = mc_.width / mc_.clientWidth, W = mc_.width, H = mc_.height, out = document.createElement("canvas"); out.width = W; out.height = H;
-  const g = out.getContext("2d"); g.drawImage(mc_, 0, 0); drawOverlays(); g.drawImage(ov, 0, 0, W, H); g.scale(dpr, dpr);
+  const g = out.getContext("2d"); g.drawImage(mc_, 0, 0);
+  if (rm) { await new Promise(r => { rm.once("render", r); rm.triggerRepaint(); });   // highways / shields: clipped around the key like on screen
+    g.save(); g.beginPath(); g.rect(0, 0, W, H); for (const r of KEYEXC) if (r && r[2] > r[0] && r[3] > r[1]) g.rect(r[0] * dpr, r[1] * dpr, (r[2] - r[0]) * dpr, (r[3] - r[1]) * dpr); g.clip("evenodd"); g.drawImage(rm.getCanvas(), 0, 0, W, H); g.restore(); }
+  drawOverlays(); g.drawImage(ov, 0, 0, W, H); g.scale(dpr, dpr);
   const o = $("stage").getBoundingClientRect(), cs = e => getComputedStyle(e).font;
-  for (const t of TLP) { if (!t.on || !t.el) continue; const d = t.el.querySelector(".dot").getBoundingClientRect(), l = t.lab.getBoundingClientRect();
-    g.beginPath(); g.arc(d.left - o.left + d.width / 2, d.top - o.top + d.height / 2, 3, 0, 7); g.fillStyle = "#1b1d22"; g.fill(); g.lineWidth = 1.3; g.strokeStyle = "#fff"; g.stroke();
-    const nm = t.n, nv = t.txt || "", y = l.top - o.top + l.height / 2; let x = l.left - o.left; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3.2; g.strokeStyle = "#fff"; g.fillStyle = "#14161a";
-    g.font = `600 ${TFS}px Montserrat`; g.strokeText(nm, x, y); g.fillText(nm, x, y); x += g.measureText(nm).width + 4;
-    if (nv) { g.font = `800 ${TFS}px Montserrat`; g.strokeText(nv, x, y); g.fillText(nv, x, y); } }
+  for (const t of TLP) { if (!t.on || !t.el) continue; const d = t.el.querySelector(".dot, .mk").getBoundingClientRect(), l = t.lab.getBoundingClientRect(), cf = getComputedStyle(t.lab), fpx = parseFloat(cf.fontSize), cx = d.left - o.left + d.width / 2, cy = d.top - o.top + d.height / 2;
+    const nm = t.n, nv = t.txt || "", y = l.top - o.top + l.height / 2; let x = l.left - o.left; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3.2; g.strokeStyle = "#fff"; g.fillStyle = cf.color;
+    g.font = `${cf.fontStyle} ${cf.fontWeight} ${fpx}px Montserrat`; g.strokeText(nm, x, y); g.fillText(nm, x, y); x += g.measureText(nm).width + 4;
+    if (nv) { g.font = `${cf.fontStyle} 800 ${fpx}px Montserrat`; g.strokeText(nv, x, y); g.fillText(nv, x, y); }
+    if (t.poi && PK[t.poi].tri) { const u = UPT; g.beginPath(); g.moveTo(cx, cy - 2.3 * u); g.lineTo(cx + 2.3 * u, cy + 2.3 * u); g.lineTo(cx - 2.3 * u, cy + 2.3 * u); g.closePath(); g.lineJoin = "miter"; g.lineWidth = 0.9 * u; g.strokeStyle = "#fff"; g.fillStyle = "#3b2a5c"; g.fill(); g.stroke(); }
+    else { const r = t.poi || t.sm ? d.width / 2 : 3; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fillStyle = t.poi ? getComputedStyle(t.el.querySelector(".mk")).backgroundColor : "#1b1d22"; g.fill(); g.lineWidth = 1.3; g.strokeStyle = "#fff"; g.stroke(); } }
   const txt = (el, color) => { const r = el.getBoundingClientRect(); g.font = cs(el); g.fillStyle = color; g.textBaseline = "top"; g.shadowColor = "rgba(0,0,0,.7)"; g.shadowBlur = 6; g.fillText(el.textContent, r.left - o.left, r.top - o.top); g.shadowBlur = 0; };
   txt($("title"), "#fff"); txt($("valid"), "#f7a325");
   { const b = $("mdl"), r = b.getBoundingClientRect(); g.fillStyle = "#2f7df6"; g.beginPath(); g.roundRect(r.left - o.left, r.top - o.top, r.width, r.height, r.height / 2); g.fill(); g.font = cs(b); g.fillStyle = "#fff"; g.textBaseline = "middle"; g.textAlign = "center"; g.fillText(b.textContent, r.left - o.left + r.width / 2, r.top - o.top + r.height / 2); g.textAlign = "left"; txt($("runl"), "#fff"); }

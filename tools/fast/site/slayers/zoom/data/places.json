@@ -1,6 +1,6 @@
 {
 "v": 1,
-"src": "passes: regular WA map label layers slayers/static/labels_*.json (12 italic plum passes); peaks: mapgen render_alert_map.py WA_PEAKS (alert maps)",
+"src": "passes: regular WA map label layers slayers/static/labels_*.json (12 italic plum passes); peaks: mapgen render_alert_map.py WA_PEAKS (alert maps) | beaches/state parks: curated Dec 9 (coordinates checked against OpenStreetMap/Nominatim); Westport, Ocean Shores and Long Beach are already towns",
 "places": [
 {
 "n": "Snoqualmie",
@@ -109,6 +109,104 @@
 "lat": 47.80131,
 "lon": -123.71079,
 "kind": "peak"
+},
+{
+"n": "Ruby Beach",
+"lat": 47.716,
+"lon": -124.417,
+"kind": "beach",
+"fz": 8.4
+},
+{
+"n": "Kalaloch",
+"lat": 47.6053,
+"lon": -124.3745,
+"kind": "beach",
+"fz": 8.4
+},
+{
+"n": "Rialto Beach",
+"lat": 47.9289,
+"lon": -124.6411,
+"kind": "beach",
+"fz": 8.4
+},
+{
+"n": "Second Beach",
+"lat": 47.898,
+"lon": -124.64,
+"kind": "beach",
+"fz": 8.4
+},
+{
+"n": "Deception Pass",
+"lat": 48.409,
+"lon": -122.645,
+"kind": "park",
+"fz": 8.4
+},
+{
+"n": "Cape Disappointment",
+"lat": 46.288,
+"lon": -124.065,
+"kind": "park",
+"fz": 8.4
+},
+{
+"n": "Larrabee",
+"lat": 48.658,
+"lon": -122.49,
+"kind": "park",
+"fz": 8.4
+},
+{
+"n": "Moran",
+"lat": 48.66,
+"lon": -122.83,
+"kind": "park",
+"fz": 8.4
+},
+{
+"n": "Fort Worden",
+"lat": 48.1378,
+"lon": -122.771,
+"kind": "park",
+"fz": 8.4
+},
+{
+"n": "Fort Casey",
+"lat": 48.1594,
+"lon": -122.6789,
+"kind": "park",
+"fz": 8.4
+},
+{
+"n": "Bridle Trails",
+"lat": 47.6536,
+"lon": -122.1731,
+"kind": "park",
+"fz": 8.4
+},
+{
+"n": "Saltwater",
+"lat": 47.3739,
+"lon": -122.3261,
+"kind": "park",
+"fz": 8.4
+},
+{
+"n": "Twin Harbors",
+"lat": 46.8543,
+"lon": -124.1116,
+"kind": "park",
+"fz": 8.4
+},
+{
+"n": "Grayland Beach",
+"lat": 46.7814,
+"lon": -124.0925,
+"kind": "park",
+"fz": 8.4
 }
 ]
 }

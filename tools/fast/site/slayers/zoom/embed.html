@@ -45,11 +45,20 @@ body.f916 .legend{min-width:700px;padding:12px 16px 10px}body.f916 .legend .t{fo
 body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{display:none}
 /* 12-09 11:06 AM (Benjamin): the Zoomable key is the regular Studio on-map key (canvas #skey); the dark legend box and the old credit line are hidden */
 .legend,#cred{display:none!important}
-/* 12-09 11:15 AM (Benjamin): passes = regular WA maps' plum triangle + italic plum name (8 pt vs a 9.5 pt town name); peaks = alert maps' white triangle + name */
-#towns .tw.poi .tri{border-radius:0;background:#3b2a5c;clip-path:polygon(50% 0,100% 100%,0 100%);box-shadow:none;filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)}
+/* 12-09 PM (Benjamin): passes / peaks = the regular maps' plum triangle (4.6 pt marker, 0.9 pt white edge; --upt = px per regular-map point) drawn over the name's outline, italic plum pass names / bold peak names (8 pt vs a 9.5 pt town name);
+   beaches / state parks = smaller names-only style (teal dot / green square), shown from zoom 8.4 */
+#towns{--upt:1.27px}
+/* 12-09 2 PM (Benjamin): the extra zoom tiers (smaller towns, suburbs, neighbourhoods): a bit smaller than a town name */
+#towns .tw.sm .lab{font-size:calc(var(--tfs) * 0.88)}
+#towns .tw.sm .dot{left:-2.5px;top:-2.5px;width:5px;height:5px;box-shadow:0 0 0 1.1px #fff}
+#towns .tw.poi .mk{position:absolute;left:0;top:0;transform:translate(-50%,-50%);pointer-events:none}
+#towns .tw.poi .mk.tri{width:calc(var(--upt) * 5.5);height:calc(var(--upt) * 5.5);overflow:visible}
 #towns .tw.poi .lab{font-style:italic;font-size:calc(var(--tfs) * 0.842);color:#3b2a5c}
-#towns .tw.poi-peak .tri{background:#e2deee;filter:drop-shadow(0 0 1px #14161a) drop-shadow(0 0 1px #14161a)}
 #towns .tw.poi-peak .lab{font-style:normal;font-weight:700;color:#1d1a2b}
+#towns .tw.poi-beach .lab,#towns .tw.poi-park .lab{font-style:normal;font-weight:600;font-size:calc(var(--tfs) * 0.78);-webkit-text-stroke-width:2.8px}
+#towns .tw.poi-beach .lab{color:#0d5f70}#towns .tw.poi-park .lab{color:#2a5d2e}
+#towns .tw.poi .mk.sp{width:max(5px,calc(var(--tfs) * 0.3));height:max(5px,calc(var(--tfs) * 0.3));box-shadow:0 0 0 1.2px #fff}
+#towns .tw.poi-beach .mk.sp{border-radius:50%;background:#0d7f95}#towns .tw.poi-park .mk.sp{border-radius:1px;background:#2f7a35}
 </style></head>
 <body>
 <div id="stage"><div id="map"></div><div id="towns"></div>
@@ -58,5 +67,5 @@ body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{
   <div id="tip"></div><div id="msg"></div>
   <div class="cred" id="cred"></div>
 </div>
-<script type="module" src="embed.js?v=20261209zm7"></script>
+<script type="module" src="embed.js?v=20261209zm8"></script>
 </body></html>
