@@ -53,8 +53,12 @@ function smoothPref() {
   try { return localStorage.getItem("vw:smooth") !== "0"; } catch (e) { return true; }
 }
 const DATA = window.WX_DATA || "data/";   // "/d/" on the hosted fast page (Pages Function -> R2)
-const S = { smooth: smoothPref(), man: null, runs: {}, view: Q.get("view") || "wa", prod: Q.get("prod") || "t2m", run: null, i: 0,
-            wantView: Q.get("view") || "wa",   // 11-28 (t3432u / t3457u): last view the user picked; retried when the product or model changes
+// 12-09 (Benjamin t3779u/t3780u): Zoomable keeps this page's own top bar (Runs, tabs, Product, View, hour scrubber, buttons): the map area
+// shows the zoomable MapLibre map (slayers/zoom/embed.html) instead of the canvas; every model / product / hour comes from this page's state.
+// ?view=zoomable opens it; the page keeps a normal base view underneath (?zbase=, default the last view) so every other part works unchanged.
+const ZOOM0 = Q.get("view") === "zoomable";
+const S = { smooth: smoothPref(), man: null, runs: {}, view: (ZOOM0 ? Q.get("zbase") : Q.get("view")) || "wa", prod: Q.get("prod") || "t2m", run: null, i: 0, zoomable: ZOOM0,
+            wantView: (ZOOM0 ? Q.get("zbase") : Q.get("view")) || "wa",   // 11-28 (t3432u / t3457u): last view the user picked; retried when the product or model changes
             fields: new Map(), derived: new Map(), statics: {}, pix: {}, timings: [],
             barbs: barbsPref(), bwc: new Map(), bzq: null };
 window.__S = S;
@@ -703,11 +707,9 @@ async function boot() {
   $("prod").onchange = e => { S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; setLists(); draw(); };
   $("view").onchange = async e => {
     // 12-09: Zoomable is its own page (slayers/zoom). Choosing it in View opens that sector.
-    if (e.target.value === "zoomable") {
-      const studio = /(^|\/)studio(\.html)?\/?$/.test(location.pathname) || Q.get("studio");
-      location.href = studio ? "/slayers/zoom/studio.html" : "/slayers/zoom/";
-      return;
-    }
+    // 12-09 (t3779u): ... now inside this page, under the same top bar (zoomSet below).
+    if (e.target.value === "zoomable") { zoomSet(true); urlNow(); draw(); return; }
+    if (S.zoomable) zoomSet(false);
     S.view = e.target.value; S.wantView = S.view; resetZoom();
     try { if (await ensureRrfsGrid(S.view)) setLists(); } catch (err) { showErr(err); return; }
     draw(); };
@@ -720,6 +722,7 @@ async function boot() {
   $("play").onclick = () => { if (S.timer) { clearInterval(S.timer); S.timer = null; $("play").textContent = "Play"; }
                               else { S.timer = setInterval(() => go(1, true), 250); $("play").textContent = "Stop"; } };
   addEventListener("keydown", e => { if (e.key === "Escape") mgClose(); if (MG.open) return; if (e.key === "ArrowRight") go(1); if (e.key === "ArrowLeft") go(-1); });
+  if (S.zoomable) zoomSet(true);
   await draw(); loadNote(); setInterval(refreshPartial, 60e3);
   // ?mg= / ?obs= open the panel once (meteograms page "Pass Forecaster" tab links to ./?mg=pass) and are then dropped from the
   // address: they used to stay in it after Close, so every reload / iOS tab restore / shared link reopened Pass Forecaster
@@ -1233,7 +1236,8 @@ function setLists() {   // products this run carries (all their fields present),
       const o = document.createElement("option"); o.value = "zoomable"; o.textContent = "Zoomable";
       const anchor = [...vs.options].find(x => x.value === "pnwtw") || [...vs.options].find(x => x.value === "pnwt");
       if (anchor) anchor.after(o); else vs.appendChild(o);
-    } }
+    }
+    if (vs && S.zoomable) vs.value = "zoomable"; }
   $("step").max = R_.steps.length - 1; S.i = Math.min(S.i, R_.steps.length - 1);
   S.runMenu && S.runMenu();   // 11-03 (t2228u): Runs picker follows the open tab
 }
@@ -1614,10 +1618,11 @@ let urlAt = 0;
 function urlNow() {
   if (Q.get("clean") || !S.run) return; try { const u = new URL(location), q = u.searchParams;
     const st = (S.runs[S.run] || {}).steps, fNow = st && st[S.i] ? String(st[S.i].f) : null;
-    const same = q.get("prod") === S.prod && q.get("view") === S.view && q.get("run") === S.run;
+    const vq = S.zoomable ? "zoomable" : S.view; if (S.zoomable) q.set("zbase", S.view); else q.delete("zbase");
+    const same = q.get("prod") === S.prod && q.get("view") === vq && q.get("run") === S.run;
     const hourDue = same && fNow !== null && q.get("f") !== fNow && !S.dragging && Date.now() - urlAt >= 120;
     if (same && !hourDue) return;
-    q.set("prod", S.prod); q.set("view", S.view); q.set("run", S.run); q.delete("model"); if (fNow !== null) q.set("f", fNow);
+    q.set("prod", S.prod); q.set("view", vq); q.set("run", S.run); q.delete("model"); if (fNow !== null) q.set("f", fNow);
     urlAt = Date.now(); history.replaceState(null, "", u);
     if (!Q.get("embed") && !Q.get("id") && !Q.get("slim") && !Q.get("make")) localStorage.setItem(Q.get("studio") ? "studio:last" : "viewer:last", u.search); } catch (e) { /* replaceState limit / private mode */ } }
 function draw() {
@@ -1632,7 +1637,7 @@ async function pump() {
   // every drag frame on the full sharp path (light frames only on touch screens). Redraws stay coalesced: while one frame is
   // drawing, slider moves only update S.i and the next animation frame draws the newest hour (stale hours are skipped).
   const lite = !!S.dragging && !(FINE_PTR && Q.get("studio"));
-  try { await render(lite); } catch (e) { showErr(e); }
+  try { await render(lite); if (S.zoomable) zoomSync(); } catch (e) { showErr(e); if (S.zoomable) zoomSync(); }
   finally { S.busy = false; ws.forEach(r => r()); if (S.again || S.waiters.length) { S.again = false; if (!rafOn) { rafOn = true; requestAnimationFrame(pump); } } }
 }
 let drawSeq = 0, urlTimer = null;
@@ -1913,7 +1918,8 @@ async function render(lite) {
   // iOS Safari throws after 100 history.replaceState calls in 10 s: update the URL once things settle
   // Write the hour into the address when the frame finishes, not 400 ms later. A water-vapor frame blocks the main
   // thread in long chunks; a reload in that gap used to keep an older f (1920 obs water vapor: 36 on screen, 3 after reload).
-  if (!Q.get("clean")) { const u = new URL(location); u.searchParams.set("prod", pid); u.searchParams.set("view", vid);
+  if (!Q.get("clean")) { const u = new URL(location); u.searchParams.set("prod", pid); u.searchParams.set("view", S.zoomable ? "zoomable" : vid);
+    if (S.zoomable) u.searchParams.set("zbase", vid); else u.searchParams.delete("zbase");
     u.searchParams.set("f", f); u.searchParams.set("run", run); u.searchParams.delete("model");
     if (isMemRun(run)) u.searchParams.set("mem", S.mem); else u.searchParams.delete("mem");
     u.searchParams.delete("mg"); u.searchParams.delete("obs"); try { if (u.href !== location.href) history.replaceState(null, "", u); } catch (e) {}
@@ -2365,6 +2371,10 @@ function closeSaveView() { const o = $("saveview"); if (o) { URL.revokeObjectURL
 // The zoom (Z) is only read, never changed; afterwards the map is redrawn at the normal screen sharpness.
 let saving = false;
 async function saveImage() {
+  if (S.zoomable) {   // 12-09: Zoomable saves what its map shows (basemap, weather, town numbers, title and key)
+    const f = zoomFrames().find(x => x.style.display !== "none"), btn = $("save");
+    try { const c = f && f.contentWindow.__zoomSnapshot && await f.contentWindow.__zoomSnapshot(); if (c) saveCanvas(c, saveName().replace(/\.png$/, "_zoomable.png"), btn); } catch (e) { showErr(e); }
+    return; }
   const cv = $("map"); if (!cv.width || saving) return;
   if (Z.k <= 1.001) { saveCanvas(cv, saveName(), $("save")); return; }
   const btn = $("save"), V = VIEWS()[S.view], [LW, LH] = V.fig, touch = matchMedia("(pointer: coarse)").matches;
@@ -3650,3 +3660,61 @@ function obsOpen() {
   });
   obsLoad.then(() => Obs.show(), () => { $("obs-root").textContent = "Observations could not load."; obsLoad = null; });
 }
+
+// ---- 12-09 (Benjamin t3779u / t3780u / 4:44-4:45 AM): Zoomable under this page's own top bar.
+// The menus, tabs, Product, View, hour scrubber (‹ Play › and the slider), Save image, Share, Meteogram, Pass Forecaster, Observations and
+// Tides are this page's own. When View = Zoomable the map area holds slayers/zoom/embed.html (MapLibre basemap + the weather drawn on the GPU
+// from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
+// way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
+// Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm1";
+function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
+function zoomSet(on) {
+  S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
+  if (!document.getElementById("zoomcss")) { const st = document.createElement("style"); st.id = "zoomcss";
+    st.textContent = "iframe.zoomfr{position:absolute;border:0;background:#111316;z-index:1}body.zoomable #wrap>canvas#map{visibility:hidden}body.zoomable #zreset{display:none}" +
+      "body.zoomable #jumpnote,body.zoomable #misshour{z-index:6}html body.zoomable #wrap>iframe.zoomfr{left:0;top:0;width:100%;height:100%}iframe.zoomfr.st{position:fixed;transform-origin:0 0;z-index:4}";
+    document.head.appendChild(st); }
+  if (!S.zoomable) { zoomFrames().forEach(f => f.remove()); clearInterval(S.zoomPlace); S.zoomPlace = null; return; }
+  if (zoomFrames().length) return;
+  if (Q.get("studio")) {   // two frames, over the 9:16 and 16:9 canvases
+    for (const [id, fr] of [["fv", "916"], ["fh", "169"]]) { const f = document.createElement("iframe"); f.className = "zoomfr st"; f.dataset.host = id; f.dataset.frame = fr;
+      f.title = "Zoomable " + (fr === "916" ? "9:16" : "16:9"); f.src = ZOOM_SRC + "&frame=" + fr; f.width = fr === "916" ? 1080 : 1920; f.height = fr === "916" ? 1920 : 1080;
+      f.style.width = f.width + "px"; f.style.height = f.height + "px"; document.body.appendChild(f); }
+    const place = () => { const mode = (document.getElementById("smode") || {}).value || "map";
+      for (const f of zoomFrames()) { const cv = document.querySelector("#" + f.dataset.host + " canvas"), r = cv && cv.getBoundingClientRect();
+        const on = S.zoomable && mode === "map" && r && r.width > 10 && r.height > 10 && getComputedStyle(cv).visibility !== "hidden" && cv.offsetParent !== null;
+        f.style.display = on ? "" : "none"; if (!on) continue;
+        const s = r.width / +f.width, k = `${r.left},${r.top},${s}`; if (f._k === k) continue; f._k = k;
+        f.style.left = r.left + "px"; f.style.top = r.top + "px"; f.style.transform = `scale(${s})`; } };
+    // each frame's own Reset button puts that frame's zoomable map back on its opening view
+    for (const id of ["fv", "fh"]) { const host = document.getElementById(id); if (host && !host.dataset.zreset) { host.dataset.zreset = 1;
+      host.addEventListener("click", e => { const b = e.target.closest("button"); if (!S.zoomable || !b || !/^Reset$/i.test(b.textContent.trim())) return;
+        const f = zoomFrames().find(x => x.dataset.host === id); try { f && f.contentWindow.__zoomReset && f.contentWindow.__zoomReset(); } catch (err) { /* frame not ready */ } }); } }
+    S.zoomPlace = setInterval(place, 250); addEventListener("resize", place); addEventListener("scroll", place, true); place();
+  } else { const f = document.createElement("iframe"); f.className = "zoomfr"; f.title = "Zoomable map"; f.src = ZOOM_SRC; $("wrap").appendChild(f); }
+}
+// state for the embeds; they pull fields through window.__zoomAPI (same origin, no second download: productFields is cached)
+function zoomState() {
+  const R_ = S.runs[S.run], st = R_ && R_.steps && R_.steps[S.i]; if (!st) return null; const P = PRODS()[S.prod] || {};
+  return { run: S.run, rk: rk(S.run), pid: S.prod, f: st.f, i: S.i, valid: st.valid, valid_line: st.valid_line, runline: R_.runline, mem: S.mem,
+    title: prodTitle(S.prod, P.title), vtitle: prodValid(S.prod, P.title, st.valid_line), playing: !!S.timer, dragging: !!S.dragging };
+}
+function zoomSync() { const z = zoomState(); if (!z) return; for (const f of zoomFrames()) { try { f.contentWindow.__zoomSet && f.contentWindow.__zoomSet(z); } catch (e) { /* not loaded yet: it pulls state on ready */ } } }
+window.__zoomAPI = {
+  state: zoomState,
+  model(run) { const m = run.split("/")[0], M = S.man.models[m], R_ = S.runs[run]; return { m, name: M.name, site: M.site, res: M.res, grid: M.grid, crop: M.crop, gnx: R_ && R_.grid && R_.grid.nx, gny: R_ && R_.grid && R_.grid.ny }; },
+  prod(run, pid) { return allProds(S.man.models[run.split("/")[0]])[pid]; },
+  field: (run, pid, f) => productFields(run, pid, f),
+  fmt: (P, v) => fmtVal(P, v), units: pid => (typeof UNITS !== "undefined" && UNITS[pid]) || "", credit: (pid, P) => creditLines(pid, P, true),
+  // North America beyond a 3 km / 2.5 km box: the RRFS NA 13 km run at the same valid time (same cycle first; totals only from the same cycle)
+  async mate(run, pid, f) {
+    const [m, c] = run.split("/"); if (!/^(hrrr|rrfs|nbm)$/.test(m) || !S.man.models.rrfsna || !allProds(S.man.models.rrfsna)[pid]) return null;
+    const P = allProds(S.man.models.rrfsna)[pid], accum = gfsAccum(P), st0 = S.runs[run].steps.find(x => x.f === f); if (!st0) return null;
+    const L = [...(S.man.runs.rrfsna || [])].sort().reverse(), cands = L.includes(c) ? [c, ...(accum ? [] : L.filter(x => x !== c && x < c).slice(0, 2))] : (accum ? [] : L.filter(x => x < c).slice(0, 2));
+    for (const x of cands) { const r2 = "rrfsna/" + x; try { await loadRun(r2); } catch (e) { continue; }
+      const s2 = S.runs[r2].steps.find(y => Date.parse(y.valid) === Date.parse(st0.valid)); if (!s2) continue;
+      try { const D = await productFields(r2, pid, s2.f); return { run: r2, f: s2.f, D }; } catch (e) { /* that hour has no map */ } }
+    return null; },
+  key(e) { if (e === "ArrowRight") go(1); else if (e === "ArrowLeft") go(-1); else if (e === " ") $("play").click(); },
+};

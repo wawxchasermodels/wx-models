@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta name="robots" content="noindex,nofollow"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zoomable map</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet">
+<!-- 12-09 (Benjamin t3779u/t3780u): the zoomable map drawn INSIDE the site's own map page / Studio frames. No menus or hour controls of its own:
+     the page around it (index.html / studio.html top bar) picks model, run, product and hour. -->
+<style>
+:root{--panel:rgba(17,19,22,.82);--line:rgba(255,255,255,.10);--acc:#2f7df6;--org:#f7a325}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#111316;color:#eceff4;font-family:Montserrat,system-ui,sans-serif;overflow:hidden}
+#stage{position:absolute;inset:0;overflow:hidden}#map{position:absolute;inset:0}
+.scrim{position:absolute;left:0;top:0;width:620px;height:190px;pointer-events:none;background:radial-gradient(120% 100% at 0 0,rgba(10,12,15,.62),rgba(10,12,15,.30) 45%,rgba(10,12,15,0) 75%)}
+.hd{position:absolute;left:22px;top:18px;pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.7),0 2px 10px rgba(0,0,0,.45)}
+.hd .pill{display:inline-flex;gap:8px;align-items:center;font:700 13px Montserrat}
+.hd .pill b{background:var(--acc);color:#fff;border-radius:999px;padding:3px 10px;box-shadow:0 0 0 2px rgba(255,255,255,.85) inset}
+.hd .pill span{color:#fff;font-weight:600}
+.hd h1{margin:6px 0 0;font:800 34px/1.05 Montserrat;color:#fff;letter-spacing:.2px}
+.hd .valid{margin-top:4px;font:800 20px Montserrat;color:var(--org)}
+.legend{position:absolute;left:18px;bottom:18px;background:var(--panel);backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:12px;padding:8px 10px 6px;min-width:300px}
+.legend .t{font:700 12px Montserrat;color:#fff;margin-bottom:5px}
+.legend canvas{display:block;width:100%;height:12px;border-radius:3px}
+.legend .lb{position:relative;height:14px;font:600 10.5px Montserrat;color:#a7abb3}.legend .lb span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+#tip{position:absolute;pointer-events:none;background:#fff;color:#111316;font:800 14px Montserrat;padding:4px 9px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.35);transform:translate(14px,-50%);white-space:nowrap;display:none;z-index:5}
+#msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#1d2027f0;color:#ffd27a;border:1px solid #6b5a2e;border-radius:8px;padding:8px 14px;font:700 14px Montserrat;display:none;z-index:6;text-align:center}
+#towns{position:absolute;inset:0;overflow:hidden;pointer-events:none;--tfs:12.5px;--th:15px}
+#towns .tw{position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity .2s;transform:translate3d(-9999px,0,0)}
+#towns .tw.on{opacity:1}
+#towns .dot{position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;background:#1b1d22;box-shadow:0 0 0 1.3px #fff}
+#towns .lab{position:absolute;white-space:nowrap;font:600 var(--tfs)/var(--th) Montserrat,system-ui,sans-serif;color:#14161a;translate:calc(var(--cx,0%) + var(--dx,0px)) var(--dy,0px);-webkit-text-stroke:3.2px #fff;paint-order:stroke fill;letter-spacing:.1px}
+#towns .lab .nv{font-weight:800;margin-left:4px}#towns .lab .nv:empty{margin-left:0}
+.cred{position:absolute;right:10px;bottom:4px;font:500 10px Montserrat;color:rgba(255,255,255,.6);pointer-events:none;max-width:70%;text-align:right;text-shadow:0 1px 2px #000}
+.maplibregl-ctrl-bottom-right{bottom:16px}
+.maplibregl-ctrl-group{background:var(--panel)!important;border:1px solid var(--line);box-shadow:none!important;border-radius:10px!important}
+.maplibregl-ctrl-group button{width:34px;height:34px}.maplibregl-ctrl-group button span{filter:invert(1)}
+.maplibregl-ctrl-group button+button{border-top:1px solid var(--line)!important}
+body.f169 .hd h1,body.f916 .hd h1{font-size:52px}body.f169 .hd .valid,body.f916 .hd .valid{font-size:30px}body.f169 .hd .pill,body.f916 .hd .pill{font-size:18px}body.f169 .scrim,body.f916 .scrim{width:900px;height:260px}
+body.f169 .legend,body.f916 .legend{min-width:420px}body.f169 .legend .t,body.f916 .legend .t{font-size:16px}body.f169 .legend .lb,body.f916 .legend .lb{font-size:14px;height:18px}body.f169 .legend canvas,body.f916 .legend canvas{height:16px}
+body.f169 .cred,body.f916 .cred{font-size:14px}
+body.f916 .legend{left:50%;transform:translateX(-50%);bottom:20px}
+/* 9:16 is watched full-screen on a phone: title, time and key as large as the other Studio maps' 9:16 frame */
+body.f916 .hd{left:30px;top:26px}body.f916 .hd h1{font-size:76px}body.f916 .hd .valid{font-size:42px}body.f916 .hd .pill{font-size:26px}body.f916 .scrim{width:1080px;height:340px}
+body.f916 .legend{min-width:700px;padding:12px 16px 10px}body.f916 .legend .t{font-size:24px}body.f916 .legend canvas{height:24px}body.f916 .legend .lb{font-size:21px;height:26px}body.f916 .cred{font-size:17px}
+body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{display:none}
+</style></head>
+<body>
+<div id="stage"><div id="map"></div><div id="towns"></div>
+  <div class="scrim"></div><div class="hd"><div class="pill"><b id="mdl"></b><span id="runl"></span></div><h1 id="title"></h1><div class="valid" id="valid"></div></div>
+  <div class="legend" id="leg"><div class="t" id="lt"></div><canvas id="lc" width="600" height="24"></canvas><div class="lb" id="lb"></div></div>
+  <div id="tip"></div><div id="msg"></div>
+  <div class="cred" id="cred"></div>
+</div>
+<script type="module" src="embed.js?v=20261209zm1"></script>
+</body></html>

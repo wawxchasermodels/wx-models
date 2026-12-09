@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta name="robots" content="noindex,nofollow"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zoomable · Studio</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#111316;color:#eceff4;font-family:Montserrat,system-ui,sans-serif}
+body{display:flex;flex-direction:column}
+header{height:46px;display:flex;align-items:center;gap:18px;padding:0 16px;background:#15171c;border-bottom:1px solid rgba(255,255,255,.10);flex:none}
+header b{font-size:15px}
+header a{color:#eceff4;text-decoration:none;font-weight:700;font-size:13px}
+header a:hover{color:#fff}
+.frames{flex:1;display:flex;gap:14px;padding:12px;min-height:0;align-items:center;justify-content:center}
+.pane{position:relative;overflow:hidden;background:#0b0c0e;border:1px solid rgba(255,255,255,.08);flex:none}
+.pane span{position:absolute;left:8px;top:6px;z-index:2;font:700 12px Montserrat;color:#fff;text-shadow:0 1px 3px #000;pointer-events:none}
+iframe{border:0;position:absolute;left:0;top:0;transform-origin:top left;background:#111316}
+</style></head>
+<body>
+<header><b>Zoomable</b><a href="/studio">Studio</a><a href="/slayers/zoom/pilot.html">Map</a></header>
+<div class="frames" id="frames">
+  <div class="pane" id="pv"><span>9:16</span><iframe id="fv" title="Zoomable 9:16" src="./pilot.html?frame=916"></iframe></div>
+  <div class="pane" id="ph"><span>16:9</span><iframe id="fh" title="Zoomable 16:9" src="./pilot.html?frame=169"></iframe></div>
+</div>
+<script>
+function fit(pane, iframe, w, h) {
+  const s = Math.min(pane.clientWidth / w, pane.clientHeight / h);
+  iframe.style.width = w + "px";
+  iframe.style.height = h + "px";
+  iframe.style.transform = "scale(" + s + ")";
+}
+function fitAll() {
+  const box = document.getElementById("frames");
+  const gap = 14, padX = 24, padY = 24;
+  const W = box.clientWidth - padX, H = box.clientHeight - padY;
+  let h = H;
+  let wv = h * 9 / 16, wh = h * 16 / 9;
+  if (wv + wh + gap > W) {
+    h = (W - gap) / (9 / 16 + 16 / 9);
+    wv = h * 9 / 16;
+    wh = h * 16 / 9;
+  }
+  const pv = document.getElementById("pv"), ph = document.getElementById("ph");
+  pv.style.width = wv + "px"; pv.style.height = h + "px";
+  ph.style.width = wh + "px"; ph.style.height = h + "px";
+  fit(pv, document.getElementById("fv"), 1080, 1920);
+  fit(ph, document.getElementById("fh"), 1920, 1080);
+}
+addEventListener("resize", fitAll);
+fitAll();
+</script>
+</body></html>
