@@ -1,0 +1,114 @@
+{
+"v": 1,
+"src": "passes: regular WA map label layers slayers/static/labels_*.json (12 italic plum passes); peaks: mapgen render_alert_map.py WA_PEAKS (alert maps)",
+"places": [
+{
+"n": "Snoqualmie",
+"lat": 47.42455,
+"lon": -121.41343,
+"kind": "pass"
+},
+{
+"n": "Stevens",
+"lat": 47.745,
+"lon": -121.09333,
+"kind": "pass"
+},
+{
+"n": "White",
+"lat": 46.63833,
+"lon": -121.39,
+"kind": "pass"
+},
+{
+"n": "Chinook",
+"lat": 46.8717,
+"lon": -121.51548,
+"kind": "pass"
+},
+{
+"n": "Blewett",
+"lat": 47.3353,
+"lon": -120.58107,
+"kind": "pass"
+},
+{
+"n": "Sherman",
+"lat": 48.60667,
+"lon": -118.48,
+"kind": "pass"
+},
+{
+"n": "Satus",
+"lat": 45.98472,
+"lon": -120.65361,
+"kind": "pass"
+},
+{
+"n": "Wauconda",
+"lat": 48.72611,
+"lon": -118.95944,
+"kind": "pass"
+},
+{
+"n": "Disautel",
+"lat": 48.279643,
+"lon": -119.142958,
+"kind": "pass"
+},
+{
+"n": "Wash/Rainy",
+"lat": 48.5256,
+"lon": -120.6547,
+"kind": "pass"
+},
+{
+"n": "Loup Loup",
+"lat": 48.3947,
+"lon": -119.9047,
+"kind": "pass"
+},
+{
+"n": "Harts",
+"lat": 48.7209905,
+"lon": -120.669918,
+"kind": "pass"
+},
+{
+"n": "Mount Rainier",
+"lat": 46.85283,
+"lon": -121.76047,
+"kind": "peak"
+},
+{
+"n": "Mount Baker",
+"lat": 48.77684,
+"lon": -121.81446,
+"kind": "peak"
+},
+{
+"n": "Mount Adams",
+"lat": 46.20245,
+"lon": -121.49088,
+"kind": "peak"
+},
+{
+"n": "Mount St. Helens",
+"lat": 46.19121,
+"lon": -122.19558,
+"kind": "peak"
+},
+{
+"n": "Glacier Peak",
+"lat": 48.11257,
+"lon": -121.11393,
+"kind": "peak"
+},
+{
+"n": "Mount Olympus",
+"lat": 47.80131,
+"lon": -123.71079,
+"kind": "peak"
+}
+]
+}

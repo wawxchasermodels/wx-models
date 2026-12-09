@@ -3690,7 +3690,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm6";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm7";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
@@ -3722,7 +3722,8 @@ function zoomState() {
   const R_ = S.runs[S.run], st = R_ && R_.steps && R_.steps[S.i]; if (!st) return null; const P = PRODS()[S.prod] || {};
   return { run: S.run, rk: rk(S.run), pid: S.prod, f: st.f, i: S.i, valid: st.valid, valid_line: st.valid_line, runline: R_.runline, mem: S.mem,
     title: prodTitle(S.prod, P.title), vtitle: prodValid(S.prod, P.title, st.valid_line), playing: !!S.timer, dragging: !!S.dragging,
-    smooth: !!(S.smooth && SMOOTH_PIDS.test(S.prod)), barbs: !!S.barbs };   // 12-09: Smoothing / Barbs toggles redraw the zoomable map too
+    smooth: !!(S.smooth && SMOOTH_PIDS.test(S.prod)), barbs: !!S.barbs,   // 12-09: Smoothing / Barbs toggles redraw the zoomable map too
+    vlabel: (() => { try { return (VIEWS()[S.view] || {}).label || ""; } catch (e) { return ""; } })() };   // 12-09: the base view's label for the Zoomable key's source line
 }
 function zoomSync() { const z = zoomState(); if (!z) return; for (const f of zoomFrames()) { try { f.contentWindow.__zoomSet && f.contentWindow.__zoomSet(z); } catch (e) { /* not loaded yet: it pulls state on ready */ } } }
 window.__zoomAPI = {

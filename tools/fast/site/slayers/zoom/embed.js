@@ -58,8 +58,12 @@ for (const L of style.layers) {
   if (/^highway_(motorway|major)_(inner|subtle)$/.test(L.id) || /^highway_motorway_bridge_inner$/.test(L.id)) L.paint = Object.assign(L.paint || {}, { "line-color": "#ffffff", "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.45, 8, 0.75, 11, 0.9] });
   if (/_casing$/.test(L.id) && /^highway/.test(L.id)) L.paint = Object.assign(L.paint || {}, { "line-color": "rgba(40,44,52,0.45)" });
   if (L.id === "highway_minor") L.paint = Object.assign(L.paint || {}, { "line-color": "#ffffff", "line-opacity": ["interpolate", ["linear"], ["zoom"], 8, 0.35, 12, 0.7] });
+  if (L.type === "symbol" && /shield/.test(L.id)) L.layout = Object.assign(L.layout || {}, { visibility: "none" });   // 12-09 11:16 AM (Benjamin): shields = the WA forecast / alert maps' official shields (below)
   if (/^boundary_/.test(L.id)) L.paint = Object.assign(L.paint || {}, { "line-color": "#2a2e35", "line-opacity": 0.7 });
 }
+// 12-09 11:16 AM (Benjamin): roads stop at the US border and use the WA forecast / alert maps' road style. The basemap's own road lines (they run on into
+// Canada and are not in that style) are not drawn; the highways added below come from the alert maps' road set, clipped to US land (mapgen rule 10-22-26).
+for (const L of style.layers) if (L.type === "line" && L["source-layer"] === "transportation" && /^(highway_|tunnel_motorway)/.test(L.id)) L.layout = Object.assign(L.layout || {}, { visibility: "none" });
 const TXT = frame ? (frame === "916" ? 1.65 : 1.5) : 1;
 const scaleSize = (v, k) => typeof v === "number" ? v * k : Array.isArray(v) && (v[0] === "interpolate" || v[0] === "step") && Array.isArray(v[2]) && v[2][0] === "zoom"
   ? v.map((x, i) => (i >= 3 && typeof x === "number" && ((v[0] === "interpolate" && (i - 3) % 2 === 1) || (v[0] === "step" && (i - 3) % 2 === 0))) ? x * k : x)
@@ -215,6 +219,7 @@ async function apply(z) {
   const prodChanged = !CUR.P || CUR.P !== P;
   Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate });
   if (prodChanged) drawLegend(P, z.pid);
+  drawStudioKey();
   header(z); setTownNumbers(); map.triggerRepaint(); setTimeout(() => { if (my === applySeq) { drawIso(); drawFreeze(); prepOverlays(z, my); } }, 0);
   window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, grid: md.grid, w: G.w, h: G.h, mate: mate ? mate.run + " F+" + mate.f : null, ready: true };
 }
@@ -493,10 +498,14 @@ map.on("mouseout", () => { $("tip").style.display = "none"; });
 
 // ---- Town labels (pilot layout, unchanged: zoom-stable sides, big cities only at continental zoom)
 const TWN = (await fetch("data/towns.json").then(r => r.json())).towns;
+// 12-09 11:15 AM (Benjamin): mountain passes (the regular WA maps' 12 italic plum passes) and major peaks (the alert maps' WA_PEAKS), placed AFTER
+// the towns in the same zoom-stable layout, so town placement is unchanged and these follow the same no-flicker rules.
+const POIS = (await fetch("data/places.json").then(r => r.json())).places;
+POIS.forEach(q => TWN.push(Object.assign({ poi: q.kind }, q)));
+const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 try { await document.fonts.load("600 12px Montserrat"); await document.fonts.load("800 12px Montserrat"); } catch (e) {}
 const TFS = 12.5 * TXT, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
 tOv.style.setProperty("--tfs", TFS + "px"); tOv.style.setProperty("--th", TH + "px");
-const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 const mctx = document.createElement("canvas").getContext("2d");
 const tw = (txt, wt) => { mctx.font = `${wt} ${TFS}px Montserrat, system-ui, sans-serif`; return mctx.measureText(txt).width; };
 const ANCH = { r: w => [6, -TH / 2], l: w => [-6 - w, -TH / 2], a: w => [-w / 2, -5 - TH], b: w => [-w / 2, 5], ar: w => [4, -3 - TH], al: w => [-4 - w, -3 - TH], br: w => [4, 3], bl: w => [-4 - w, 3] };
@@ -561,12 +570,156 @@ function layoutTowns() {
   }
 }
 layoutTowns();
+
+// ---- 12-09 11:06 AM (Benjamin): the Zoomable key = the regular Studio frame's on-map key. Verbatim copy of studio.js colorbar().
+function studioColorbar(c, P, x, y, w, h, size) {
+  const L = P.levels, C = P.colors; if (!L || !C || L.length < 2) return false;
+  // t2848u: ensemble low-centers share the website's P.core swatch (navy/black "within 25 km" = 100% core). Same fractions as viewer.js keyBox / drawViewerKey.
+  let barW = w, coreX = 0, coreW = 0;
+  if (P.core && P.core.color) {
+    const full = 0.976 - 0.150, barF = 0.872 - 0.150, gapF = 0.888 - 0.872, swF = 0.088;
+    barW = w * barF / full; coreX = x + w * (barF + gapF) / full; coreW = w * swF / full;
+  }
+  const lo = L[0], hi = L[L.length - 1], n = L.length - 1;   // equal-width bins (like the site's keys), ticks placed inside their bin
+  // 11-01 9:16 AM (Benjamin t1996u "the numbers need to be fixed"): optional per-bin cell widths P.kw (max wave: 75-77.5 and 77.5-80 half a cell
+  // each, so 75-80 is one cell like the other 5 ft steps and 75 / 80 / 85 stay evenly spaced on their color edges)
+  const KW = Array.isArray(P.kw) && P.kw.length === n ? P.kw : null, CW = [0]; for (let i = 0; i < n; i++) CW.push(CW[i] + (KW ? KW[i] : 1));
+  const X = (v) => { let i = 0; while (i < n - 1 && v > L[i + 1]) i++; const fr = Math.min(1, Math.max(0, (v - L[i]) / ((L[i + 1] - L[i]) || 1)));
+    return x + (CW[i] + fr * (CW[i + 1] - CW[i])) / CW[n] * barW; };
+  const sh = [c.shadowColor, c.shadowBlur, c.shadowOffsetX, c.shadowOffsetY];
+  if (sh[1] || sh[2] || sh[3]) { c.fillStyle = "#000"; c.fillRect(x, y, barW, h); if (coreW) c.fillRect(coreX, y, coreW, h); c.shadowColor = "rgba(0,0,0,0)"; }
+  for (let i = 0; i < C.length && i < L.length - 1; i++) { c.fillStyle = C[i]; c.fillRect(Math.floor(X(L[i])), y, Math.ceil(X(L[i + 1]) - X(L[i])) + 1, h); }
+  c.strokeStyle = "rgba(255,255,255,0.55)"; c.lineWidth = 1.5; c.strokeRect(x, y, barW, h);
+  if (coreW) { c.fillStyle = P.core.color; c.fillRect(coreX, y, coreW, h); c.strokeRect(coreX, y, coreW, h); }
+  c.shadowColor = sh[0];
+  // t2913u: gust keys get small, outlined mph numbers at the actual scale breakpoints. "on" sits on the bar
+  // (readable on light and dark colors); "above" sits just over the bar. window.__studioGustKey can flip for comparison.
+  const gustKey = /gust/i.test(P.key || "") && /mph/i.test(P.key || "");
+  const gustPlace = gustKey ? (window.__studioGustKey || "on") : "";
+  const gustNums = () => {
+    const ns = Math.round(gustPlace === "on" ? Math.min(h * 0.68, size * 0.78) : size * 0.85);
+    c.font = `800 ${ns}px Montserrat`;
+    const items = (P.ticks || []).filter((t) => t >= lo - 1e-9 && t <= hi + 1e-9).map((t) => {
+      const s_ = API.tickText(t, P), tw = c.measureText(s_).width; let tx = X(t);
+      if (gustPlace === "on") tx = Math.min(x + barW - tw / 2 - 2, Math.max(x + tw / 2 + 2, tx));
+      return { t, s: s_, tw, tx };
+    });
+    const gap = ns * 0.32, kept = [];
+    const fits = (it, prevR) => it.tx - it.tw / 2 >= prevR + gap;
+    // Keep as many breakpoints as fit; always try to hold the ends (0 and 120, etc.)
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i], last = i === items.length - 1;
+      if (!kept.length) { kept.push(it); continue; }
+      if (last) {
+        while (kept.length > 1 && !fits(it, kept[kept.length - 1].tx + kept[kept.length - 1].tw / 2)) kept.pop();
+        if (fits(it, kept[kept.length - 1].tx + kept[kept.length - 1].tw / 2)) kept.push(it);
+        break;
+      }
+      if (fits(it, kept[kept.length - 1].tx + kept[kept.length - 1].tw / 2)) kept.push(it);
+    }
+    const ty = gustPlace === "on" ? y + h / 2 : y - ns * 0.22;
+    const base = gustPlace === "on" ? "middle" : "alphabetic";
+    const sh2 = [c.shadowColor, c.shadowBlur, c.shadowOffsetX, c.shadowOffsetY];
+    c.shadowColor = "rgba(0,0,0,0)"; c.textAlign = "center"; c.textBaseline = base; c.lineJoin = "round"; c.miterLimit = 2;
+    for (const it of kept) {
+      c.lineWidth = Math.max(3, ns * 0.22); c.strokeStyle = "rgba(8,10,14,0.92)"; c.strokeText(it.s, it.tx, ty);
+      c.fillStyle = "#fff"; c.fillText(it.s, it.tx, ty);
+    }
+    c.shadowColor = sh2[0]; c.shadowBlur = sh2[1]; c.shadowOffsetX = sh2[2]; c.shadowOffsetY = sh2[3];
+    c.textBaseline = "alphabetic";
+  };
+  if (gustPlace === "on" || gustPlace === "above") gustNums();
+  else {
+  c.font = `600 ${size}px Montserrat`; c.fillStyle = "#e9ecf1"; c.textAlign = "center";
+  // ticks: skip any whose label would touch the previous drawn one (precip keys bunch 0.01-0.5 into a few bins)
+  // 11-01 8:55 AM (Benjamin t1992u "add a couple more numbers to the scale, maybe every 5 feet"): the max wave bars (5 ft numbers 40-85, one per bin)
+  // allow a 0.3 em gap between numbers instead of 0.6 em, so 45 / 55 / 65 / 75 show; every other bar unchanged
+  const tgap = /^Max wave/.test(P.key || "") ? 0.3 : 0.6;
+  let lastR = -1e9; (P.ticks || []).filter((t) => t >= lo && t <= hi).forEach((t) => { const tx = X(t), s_ = API.tickText(t, P), tw = c.measureText(s_).width;
+    if (tx - tw / 2 < lastR + size * tgap) {
+      // 11-01 8:30 AM (Benjamin: "Yes fix the tick label"): the top tick (e.g. 85 on max wave height) sits on the bar's right end and got
+      // skipped next to 80; draw it left-aligned from the end (hanging just past the bar) when that clears the previous label
+      const lx = tx + size * 0.2; if (Math.abs(t - hi) > 1e-9 || lx < lastR + size * 0.3) return;
+      c.fillRect(tx - 2, y + h, 2, size * 0.35); c.textAlign = "left"; c.fillText(s_, lx, y + h + size * 1.35); c.textAlign = "center"; lastR = lx + tw; return;
+    }
+    lastR = tx + tw / 2; c.fillRect(tx - 1, y + h, 2, size * 0.35); c.fillText(s_, tx, y + h + size * 1.35); });
+  }
+  if (coreW) {
+    const lab = `within ${P.core.km || 25} km`;
+    let zs = size; c.font = `700 ${zs}px Montserrat`; c.textAlign = "center"; c.fillStyle = "#e9ecf1";
+    while (zs > 10 && c.measureText(lab).width > coreW - 4) { zs -= 0.5; c.font = `700 ${zs}px Montserrat`; }
+    c.fillText(lab, coreX + coreW / 2, y + h + size * 1.35);
+  }
+  c.textAlign = "left"; c.font = `700 ${size}px Montserrat`;
+  const keyY = gustPlace === "above" ? y - Math.round(size * 0.85) - size * 0.9 : y - size * 0.55;
+  c.fillText(P.key || "", x, keyY);
+  return true;
+}
+
+// ---- 12-09 11:06 AM (Benjamin): Zoomable keys = the regular Studio frame's on-map key (same renderer, studio.js colorbar verbatim above;
+// same layout numbers as studio.js drawStudioFrame): 9:16 full-width bar near the bottom above the credit + data-credit lines; 16:9 and the
+// main map: bar on the left 58 % (max 1100), credit bottom-right. The dark legend box is hidden.
+const KEYC = document.createElement("canvas"); KEYC.id = "skey"; KEYC.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+tOv.after(KEYC);
+const KEYOV = document.createElement("canvas"), KEYHALO = document.createElement("canvas");
+const FRK = frame === "916" ? { k: "v", W: 1080, H: 1920, pad: 64, bot: 330 } : frame === "169" ? { k: "h", W: 1920, H: 1080, pad: 56, bot: 150 } : { k: "h", W: 1920, H: 1080, pad: 56, bot: 150 };
+let KEYBOX = null;   // [l, t, r, b] of everything the key draws, iframe px (towns slide clear of it)
+function keyScale() { const W = KEYC.clientWidth || innerWidth, H = KEYC.clientHeight || innerHeight; return frame ? 1 : Math.max(0.5, Math.min(W / 1920, H / 1000) * 1.0); }
+function keyCreditLines() {
+  const z = CUR.z || {}; let dl = [];
+  try { dl = [].concat(...API.credit(CUR.pid, CUR.P || {}).map(l => l.replace("  Basemap: Natural Earth.", "").split("  "))).filter(Boolean); } catch (e) { dl = []; }
+  dl.push("Map: OpenFreeMap, \u00a9 OpenMapTiles, \u00a9 OpenStreetMap contributors");
+  const src = `${(z.runline || "").split(" run ")[0]}${z.vlabel ? "  \u00b7  " + z.vlabel : ""}`;
+  return { src, dl };
+}
+function drawStudioKey() {
+  const W = innerWidth, H = innerHeight, dpr = devicePixelRatio || 1;
+  if (KEYC.width !== Math.round(W * dpr) || KEYC.height !== Math.round(H * dpr)) { KEYC.width = Math.round(W * dpr); KEYC.height = Math.round(H * dpr); }
+  for (const o of [KEYOV, KEYHALO]) if (o.width !== KEYC.width || o.height !== KEYC.height) { o.width = KEYC.width; o.height = KEYC.height; }
+  const kc = KEYC.getContext("2d"); kc.setTransform(1, 0, 0, 1, 0, 0); kc.clearRect(0, 0, KEYC.width, KEYC.height);
+  const P = CUR.P; if (!P) { KEYBOX = null; return; }
+  const k = FRK.k, s = keyScale();
+  const f = { W: W / s, H: H / s, pad: FRK.pad, bot: FRK.bot };   // frame units: Studio frame px (main map: scaled to its size)
+  const c = KEYOV.getContext("2d"); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, KEYOV.width, KEYOV.height);
+  c.setTransform(dpr * s, 0, 0, dpr * s, 0, 0);
+  const { src, dl } = keyCreditLines();
+  const nDl = dl.length;
+  const crY = f.H - 70 - Math.max(0, nDl - 2) * ((k === "v" ? 15 : 14) + 7);
+  const cbW = k === "v" ? f.W - 2 * f.pad : Math.min(1100, f.W * 0.58), cbS = k === "v" ? 28 : 24, barH = k === "v" ? 34 : 26;
+  const cbY = k === "v" ? Math.round(crY - 22 - 14 - 34 - cbS * 1.35) : f.H - f.bot + 72;
+  // sharp core shadow, as studio.js sharpShadow
+  c.shadowColor = "rgba(0,0,0,0.92)"; c.shadowBlur = 1.5; c.shadowOffsetX = k === "v" ? 3 : 2.5; c.shadowOffsetY = k === "v" ? 3 : 2.5;
+  c.textBaseline = "alphabetic";
+  studioColorbar(c, P, f.pad, cbY, cbW, barH, cbS);
+  c.font = `600 ${k === "v" ? 22 : 19}px Montserrat`; c.fillStyle = "rgba(236,239,244,0.95)"; c.textAlign = "left";
+  let fsMod = k === "v" ? 22 : 19;
+  if (k === "h") { const room = f.W - 2 * f.pad - cbW - 40; while (fsMod > 14 && c.measureText(src).width > room) { fsMod -= 1; c.font = `600 ${fsMod}px Montserrat`; } }
+  if (k === "v") c.fillText(src, f.pad, crY);
+  else { c.textAlign = "right"; c.fillText(src, f.W - f.pad, f.H - 24); c.textAlign = "left"; }
+  let dfs = k === "v" ? 15 : 14; c.font = `600 ${dfs}px Montserrat`;
+  const dMax = k === "v" ? f.W - 2 * f.pad : f.W - 2 * f.pad - cbW - 40;
+  while (dfs > 11 && Math.max(0, ...dl.map(l => c.measureText(l).width)) > dMax) { dfs -= 1; c.font = `600 ${dfs}px Montserrat`; }
+  const dlh = dfs + 7;
+  if (k === "v") dl.forEach((l, i) => { const y = f.H - 70 + dlh * (i + 1) - Math.max(0, dl.length - 2) * dlh; c.fillText(l, f.pad, y); });
+  else { c.textAlign = "right"; dl.forEach((l, i) => { const y = f.H - 24 - 30 - (dl.length - 1 - i) * dlh; c.fillText(l, f.W - f.pad, y); }); c.textAlign = "left"; }
+  // soft halo under the sharp layer, as studio.js ovPut
+  const hc = KEYHALO.getContext("2d"); hc.setTransform(1, 0, 0, 1, 0, 0); hc.globalCompositeOperation = "source-over"; hc.clearRect(0, 0, KEYHALO.width, KEYHALO.height);
+  hc.shadowColor = "rgba(0,0,0,0.55)"; hc.shadowBlur = (k === "v" ? 4 : 3) * dpr * s; hc.shadowOffsetY = (k === "v" ? 0.5 : 0.4) * dpr * s;
+  hc.drawImage(KEYOV, 0, 0); hc.shadowColor = "rgba(0,0,0,0)"; hc.shadowBlur = 0; hc.shadowOffsetY = 0;
+  kc.drawImage(KEYHALO, 0, 0); kc.drawImage(KEYOV, 0, 0);
+  const tickBot = cbY + barH + cbS * 1.35 + cbS * 0.3, top = cbY - cbS * 0.55 - cbS * 0.8;
+  if (k === "v") KEYBOX = [0, top * s, W, H];
+  else KEYBOX = [0, Math.min(top, cbY) * s, (f.pad + cbW + 20) * s, H];
+  window.__keyInfo = { k, s: +s.toFixed(3), cbY: +(cbY * s).toFixed(1), cbW: +(cbW * s).toFixed(1), barH: barH * s, cbS: cbS * s, ticks: (P.ticks || []).slice() };
+}
+
 const TLP = TL.filter(t => t.code);
 function mkTown(t) {
   const e = document.createElement("div"); e.className = "tw";
   const lab = document.createElement("div"); lab.className = "lab"; lab.style.height = TH + "px";
   lab.innerHTML = `<span class="nm"></span><b class="nv"></b>`; lab.firstChild.textContent = t.n;
-  const dot = document.createElement("i"); dot.className = "dot"; e.append(dot, lab); tOv.appendChild(e); t.el = e; t.lab = lab; t.nv = lab.lastChild; t.on = false; t.txt = null; return e;
+  const dot = document.createElement("i"); dot.className = "dot"; if (t.poi) { e.classList.add("poi", "poi-" + t.poi); dot.className = "dot tri"; }
+  e.append(dot, lab); tOv.appendChild(e); t.el = e; t.lab = lab; t.nv = lab.lastChild; t.on = false; t.txt = null; return e;
 }
 // numbers: the product's value at the town's airport pin (sa / so), bilinear like the canvas map; formatted by the page (fmtVal)
 function setTownNumbers() {
@@ -575,19 +728,22 @@ function setTownNumbers() {
     if (!hide && CUR.G) { let v = sampleAt(CUR.G, CUR.F, t.sa ?? t.lat, t.so ?? t.lon, GL.cat);
       if (!(v === v) && CUR.G1) v = sampleAt(CUR.G1, CUR.F1, t.sa ?? t.lat, t.so ?? t.lon, GL.cat);
       if (!(v === v) || (WAVE.test(CUR.pid) && v < 0)) hide = true; else if (mode === "numbers" && !GL.cat) txt = CUR.pid === "refc" && v < 5 ? "\u2013" : API.fmt(P, v); }
+    if (t.poi === "peak") { txt = ""; hide = false; }   // peaks: name only, as on the alert maps
     t.hide = hide; t.val = txt; if (t.el && t.txt !== txt) { t.nv.textContent = txt; t.txt = txt; } }
   map.triggerRepaint();
 }
 let tzW = 0, tzH = 0, UIR = [];
-function readUI() { const o = map.getContainer().getBoundingClientRect(); UIR = [".hd", ".legend", ".maplibregl-ctrl-group"].map(q => document.querySelector(q)).filter(e => e && e.offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }); }
-setInterval(readUI, 1000); addEventListener("resize", readUI); setTimeout(readUI, 0);
+function readUI() { const o = map.getContainer().getBoundingClientRect(); UIR = [".hd", ".maplibregl-ctrl-group"].map(q => document.querySelector(q)).filter(e => e && e.offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }); }
+setInterval(readUI, 1000); addEventListener("resize", readUI); setTimeout(readUI, 0); addEventListener("resize", () => { try { drawStudioKey(); } catch (e) {} });
 function codeOf(t, z) { return (t.lowCode && z < 4.6 - 1e-6) ? t.lowCode : t.code; }
 function placeTowns() {
   const c = map.getContainer(); tzW = c.clientWidth; tzH = c.clientHeight; const z = map.getZoom(), PADE = 4, V = [], taken = [];
+  const UIR0 = UIR; if (KEYBOX) UIR = UIR.concat([{ l: KEYBOX[0], t: KEYBOX[1], r: KEYBOX[2], b: KEYBOX[3] }]);   // the on-map key: labels slide clear of it
   for (const t of TLP) {
     let show = false;
     if (!t.hide && z >= (t.lowZ ?? t.minZ) - 1e-6) {
       const p = map.project([t.lon, t.lat]);
+      if (KEYBOX && p.x >= KEYBOX[0] && p.x <= KEYBOX[2] && p.y >= KEYBOX[1] + 4 && p.y <= KEYBOX[3]) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the on-map key is not drawn (the Studio frames stop towns above the key)
       if (p.x >= 0 && p.x <= tzW && p.y >= 0 && p.y <= tzH) {
         if (!t.el) { mkTown(t); t.nv.textContent = t.val || ""; t.txt = t.val; }
         const code = codeOf(t, z); if (t.curCode !== code) { t.curCode = code; const [ax, ay] = ANCH[code](t.w), lf = code === "l" || code === "al" || code === "bl", ct = code === "a" || code === "b";
@@ -631,11 +787,12 @@ function placeTowns() {
     const t = v.t; t.el.style.transform = `translate3d(${v.p.x.toFixed(1)}px,${v.p.y.toFixed(1)}px,0)`;
     if (v.sx !== t.sx || v.sy !== t.sy) { t.lab.style.setProperty("--dx", v.sx + "px"); t.lab.style.setProperty("--dy", v.sy + "px"); t.sx = v.sx; t.sy = v.sy; }
   }
+  UIR = UIR0;
 }
 map.on("render", placeTowns);
 window.__townsMissing = () => TL.filter(t => t.req && !t.on && map.getBounds().contains([t.lon, t.lat])).map(t => t.n + (t.code ? " (minZ " + t.minZ.toFixed(1) + ")" : " (never placed)"));
 window.__towns = () => TLP.filter(t => t.on).map(t => ({ n: t.n, text: t.lab.textContent, ap: t.ap, x: t.el.getBoundingClientRect().x, y: t.el.getBoundingClientRect().y }));
-map.on("load", () => {
+map.on("load", async () => {
   map.addLayer(layer, firstAbove);
   map.addLayer({ id: "shore", type: "line", source: "openmaptiles", "source-layer": "water", paint: { "line-color": "#1f2329", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.6, 10, 1.4], "line-opacity": 0.85 } }, firstAbove);
   map.moveLayer("shore", style.layers.find(L => /^(highway|tunnel|boundary)/.test(L.id)).id);
@@ -647,6 +804,41 @@ map.on("load", () => {
   map.addLayer({ id: "iso-line", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#15171c", "line-width": 1 } });
   map.addLayer({ id: "iso-lab", type: "symbol", source: "iso", layout: { "symbol-placement": "line", "symbol-spacing": 420 * TXT, "text-field": ["get", "lab"], "text-font": ["Noto Sans Bold"],
     "text-size": 11.5 * TXT, "text-keep-upright": true, "text-max-angle": 30, "text-padding": 6 }, paint: { "text-color": "#15171c", "text-halo-color": "#ffffff", "text-halo-width": 1.6 * TXT } });
+  // ---- 12-09 11:16 AM (Benjamin): highways / interstates and their shields in the WA forecast / alert maps' style.
+  // Roads: alert/roads_wa.json (Natural Earth 1:10m) clipped to US land (mapgen foreign_land rule 10-22-26), so nothing is drawn in Canada.
+  // Style: dark casing rgba(18,20,26,.92) + light core, interstate rgb(196,200,210) 3.4, US 2.45, state 1.85 (alert.js paintFrameRoads).
+  // Shields: the official MUTCD PNGs alert/<k>.png, inner height (state 22 : 26) * max(frame)/1600 (alert.js shieldBox), one fixed spot per route.
+  {
+    const RS = frame === "916" ? 1920 / 1600 : frame === "169" ? 1920 / 1600 : Math.max(0.6, Math.max(innerWidth, innerHeight) / 1600);
+    const roads = await fetch("data/roads_us.json").then(r => r.json());
+    map.addSource("rds", { type: "geojson", data: roads, tolerance: 0.2 });
+    const clsF = cls => ["==", ["get", "cls"], cls];
+    const zf = cls => cls === "interstate" ? null : cls === "us" ? ["any", [">=", ["zoom"], 5.0], ["<=", ["get", "rank"], 6]] : [">=", ["zoom"], 6.2];
+    for (const [cls, w] of [["state", 1.85], ["us", 2.45], ["interstate", 3.4]]) {
+      const f = zf(cls), flt = f ? ["all", clsF(cls), f] : clsF(cls);
+      map.addLayer({ id: "rds-" + cls + "-casing", type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "rgba(18,20,26,0.92)", "line-width": (w + 2.4) * RS } });
+      map.addLayer({ id: "rds-" + cls, type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": cls === "interstate" ? "rgb(196,200,210)" : "rgb(168,172,182)", "line-width": w * RS } });
+    }
+    const SH = (await fetch("data/shields.json").then(r => r.json())).shields;
+    const idx = await fetch("../../alert/shields_index.json").then(r => r.json());
+    const feats = [];
+    await Promise.all(SH.map(s => new Promise(res => {
+      const img = new Image();
+      img.onload = () => { const inner = (s.cls === "state" ? 22 : 26) * RS, meta = idx.files[s.k] || { }; const sc = inner / ((idx.inner || {})[s.cls] || 96);
+        const id = "sh-" + s.k; try { if (!map.hasImage(id)) map.addImage(id, img, { pixelRatio: 1 / sc }); } catch (e) {}
+        feats.push({ type: "Feature", properties: { icon: id, cls: s.cls, k: s.k, n: parseInt(s.ref.replace(/\D/g, "")) || 0 }, geometry: { type: "Point", coordinates: [s.lon, s.lat] } }); res(); };
+      img.onerror = () => res();
+      img.src = "../../alert/" + s.k + ".png?v=20261110sh4";
+    })));
+    map.addSource("shd", { type: "geojson", data: { type: "FeatureCollection", features: feats } });
+    // fixed positions, one per route; visibility by class from zoom only (never toggles while panning): interstate always, US from 5.0, state from 6.2
+    map.addLayer({ id: "shd", type: "symbol", source: "shd", layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-ignore-placement": true,
+      "icon-padding": 0, "symbol-sort-key": ["match", ["get", "cls"], "interstate", 0, "us", 1, 2] },
+      filter: ["any", ["==", ["get", "cls"], "interstate"], ["all", ["==", ["get", "cls"], "us"], [">=", ["zoom"], 5.0]], ["all", ["==", ["get", "cls"], "state"], [">=", ["zoom"], ["case", [">=", ["get", "n"], 100], 9, 7.6]]]] });
+    window.__shieldInfo = () => ({ n: feats.length, RS, z: map.getZoom() });
+  }
   mapLoaded = true; const go = () => { const z = pend || API.state(); pend = null; CUR.key = ""; apply(z); };
   if (layer.gl) go(); else layer._pending = go;
   window.__zoomReady = true;
@@ -665,9 +857,6 @@ window.__zoomSnapshot = async () => {
   const txt = (el, color) => { const r = el.getBoundingClientRect(); g.font = cs(el); g.fillStyle = color; g.textBaseline = "top"; g.shadowColor = "rgba(0,0,0,.7)"; g.shadowBlur = 6; g.fillText(el.textContent, r.left - o.left, r.top - o.top); g.shadowBlur = 0; };
   txt($("title"), "#fff"); txt($("valid"), "#f7a325");
   { const b = $("mdl"), r = b.getBoundingClientRect(); g.fillStyle = "#2f7df6"; g.beginPath(); g.roundRect(r.left - o.left, r.top - o.top, r.width, r.height, r.height / 2); g.fill(); g.font = cs(b); g.fillStyle = "#fff"; g.textBaseline = "middle"; g.textAlign = "center"; g.fillText(b.textContent, r.left - o.left + r.width / 2, r.top - o.top + r.height / 2); g.textAlign = "left"; txt($("runl"), "#fff"); }
-  { const lg = $("leg"), r = lg.getBoundingClientRect(); g.fillStyle = "rgba(17,19,22,.82)"; g.beginPath(); g.roundRect(r.left - o.left, r.top - o.top, r.width, r.height, 12); g.fill();
-    txt($("lt"), "#fff"); const c = $("lc"), cr = c.getBoundingClientRect(); g.drawImage(c, cr.left - o.left, cr.top - o.top, cr.width, cr.height);
-    for (const s of $("lb").children) { const sr = s.getBoundingClientRect(); g.font = cs(s); g.fillStyle = "#a7abb3"; g.textBaseline = "top"; g.fillText(s.textContent, sr.left - o.left, sr.top - o.top); } }
-  { const c = $("cred"), r = c.getBoundingClientRect(); g.font = cs(c); g.fillStyle = "rgba(255,255,255,.75)"; g.textBaseline = "top"; g.textAlign = "right"; g.fillText(c.textContent, r.right - o.left, r.top - o.top); }
+  g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(KEYC, 0, 0, W, H);   // the Studio-style on-map key + credits
   return out;
 };

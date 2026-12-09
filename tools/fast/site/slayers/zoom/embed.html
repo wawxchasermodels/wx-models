@@ -6,6 +6,8 @@
 <!-- 12-09 (Benjamin t3779u/t3780u): the zoomable map drawn INSIDE the site's own map page / Studio frames. No menus or hour controls of its own:
      the page around it (index.html / studio.html top bar) picks model, run, product and hour. -->
 <style>
+/* 12-09: the site's own Montserrat file (same as index / studio) so the key's tick-gap measuring matches the regular Studio key exactly; declared after the web-font link so it wins */
+@font-face{font-family:Montserrat;src:url(../../fonts/Montserrat-sub.woff2) format("woff2"),url(../../fonts/Montserrat.ttf) format("truetype");font-weight:100 900}
 :root{--panel:rgba(17,19,22,.82);--line:rgba(255,255,255,.10);--acc:#2f7df6;--org:#f7a325}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:#111316;color:#eceff4;font-family:Montserrat,system-ui,sans-serif;overflow:hidden}
 #stage{position:absolute;inset:0;overflow:hidden}#map{position:absolute;inset:0}
@@ -41,6 +43,13 @@ body.f916 .legend{left:50%;transform:translateX(-50%);bottom:20px}
 body.f916 .hd{left:30px;top:26px}body.f916 .hd h1{font-size:76px}body.f916 .hd .valid{font-size:42px}body.f916 .hd .pill{font-size:26px}body.f916 .scrim{width:1080px;height:340px}
 body.f916 .legend{min-width:700px;padding:12px 16px 10px}body.f916 .legend .t{font-size:24px}body.f916 .legend canvas{height:24px}body.f916 .legend .lb{font-size:21px;height:26px}body.f916 .cred{font-size:17px}
 body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{display:none}
+/* 12-09 11:06 AM (Benjamin): the Zoomable key is the regular Studio on-map key (canvas #skey); the dark legend box and the old credit line are hidden */
+.legend,#cred{display:none!important}
+/* 12-09 11:15 AM (Benjamin): passes = regular WA maps' plum triangle + italic plum name (8 pt vs a 9.5 pt town name); peaks = alert maps' white triangle + name */
+#towns .tw.poi .tri{border-radius:0;background:#3b2a5c;clip-path:polygon(50% 0,100% 100%,0 100%);box-shadow:none;filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)}
+#towns .tw.poi .lab{font-style:italic;font-size:calc(var(--tfs) * 0.842);color:#3b2a5c}
+#towns .tw.poi-peak .tri{background:#e2deee;filter:drop-shadow(0 0 1px #14161a) drop-shadow(0 0 1px #14161a)}
+#towns .tw.poi-peak .lab{font-style:normal;font-weight:700;color:#1d1a2b}
 </style></head>
 <body>
 <div id="stage"><div id="map"></div><div id="towns"></div>
@@ -49,5 +58,5 @@ body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{
   <div id="tip"></div><div id="msg"></div>
   <div class="cred" id="cred"></div>
 </div>
-<script type="module" src="embed.js?v=20261209zm6"></script>
+<script type="module" src="embed.js?v=20261209zm7"></script>
 </body></html>
