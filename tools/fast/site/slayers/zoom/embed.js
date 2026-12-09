@@ -494,8 +494,7 @@ map.on("mouseout", () => { $("tip").style.display = "none"; });
 // ---- Town labels (pilot layout, unchanged: zoom-stable sides, big cities only at continental zoom)
 const TWN = (await fetch("data/towns.json").then(r => r.json())).towns;
 try { await document.fonts.load("600 12px Montserrat"); await document.fonts.load("800 12px Montserrat"); } catch (e) {}
-const TFS = frame === "916" ? 21.8 : frame === "169" ? 16.6 : 12.5,   // 12-09: Studio frames = the regular Studio town size (paintStudioTowns: a 9.5 pt name = 21.8 px in 9:16, 16.6 px in 16:9)
-  TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
+const TFS = 12.5 * TXT, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
 tOv.style.setProperty("--tfs", TFS + "px"); tOv.style.setProperty("--th", TH + "px");
 const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 const mctx = document.createElement("canvas").getContext("2d");
