@@ -679,7 +679,7 @@ async function boot() {
       const got = await loadListed(cands), R_ = got.data;
       if (!R_ || !R_.steps || !R_.steps.length) throw new Error(next + ": run has no hours");
       S.run = got.run; setLists();
-      if (alignRrfsViewToRun()) setLists();
+      if (await reconcileRrfsSelectedView()) setLists();
       const st = S.runs[S.run].steps; let b = 0; st.forEach((x, k) => { if (Math.abs(Date.parse(x.valid) - vt) < Math.abs(Date.parse(st[b].valid) - vt)) b = k; });
       S.i = b; $("step").value = b; memUI(); draw(); loadNote();
       if (got.run !== next) showErr(new Error(next + " is listed but its data is missing. Showing " + got.run + "."));
@@ -950,6 +950,19 @@ async function ensureRrfsGrid(vid) {
     if ($("step")) $("step").value = b;
   }
   return true;
+}
+async function reconcileRrfsSelectedView() {
+  // 12-09: a Runs menu change (and anything else that rebuilds the menus) can leave a view
+  // that belongs to the other RRFS grid, because setLists restores the last picked view from
+  // the merged menu. Keep that view and load the grid that belongs to it before drawing.
+  // If the mate run cannot be loaded, fall back to a native camera so the other grid's
+  // lookup is never drawn on this grid.
+  const m = (S.run || "").split("/")[0];
+  if (!rrfsMate(m) || !S.view) return false;
+  if ((VIEWS() || {})[S.view]) return false;
+  if (await ensureRrfsGrid(S.view)) return true;
+  if (alignRrfsViewToRun()) { S.wantView = S.view; return true; }
+  return false;
 }
 function alignRrfsViewToRun() {
   // Honor an explicit run pick: if the current view is not on that grid, fall
@@ -1675,6 +1688,12 @@ async function otherRunWith(run, pid) {   // nearest run of the same model (newe
 let lastI = null, lastKey = "";
 async function render(lite) {
   const seq = ++drawSeq, t0 = performance.now();
+  // 12-09: never paint a view whose lookup table belongs to the other RRFS grid.
+  if (await reconcileRrfsSelectedView()) {
+    if (seq !== drawSeq) return;
+    setLists();
+    if ((VIEWS() || {})[S.view] || !rrfsMate((S.run || "").split("/")[0])) return render(lite);
+  }
   const dir = lastKey === S.run && lastI !== null && S.i < lastI ? -1 : 1; lastI = S.i; lastKey = S.run;
   if ((VIEWS()[S.view] || {}).waveOnly && !WAVE_PIDS.test(S.prod)) setLists();   // wave-only view (West Coast) + another product
   const run = S.run, vid = S.view, pid = S.prod, Rrun = S.runs[run];
