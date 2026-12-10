@@ -376,7 +376,7 @@ const ObsImg = (() => {
   // and wide (west of 140W) at that same timestamp, both loaded and decoded. Water vapor also waits on the full-disk
   // (and West US, under a PNW frame) sector that is drawn under it.
   function needLayers(id, t) {
-    if (SRC[id].kind === "gibs") return [["detail", t], ["wide", t]];
+    if (SRC[id].kind === "gibs" || SRC[id].kind === "rad") return [["detail", t], ["wide", t]];   // 12-10: radar too: Studio frames each have their own camera (one can need "wide" while the other needs "detail"); a frame whose tile was never loaded froze on one still image
     if (SRC[id].kind === "star") { const tile = listTile(id); return [[tile, t], ...unders(tile, t, id)]; }   // a null under time = never ready
     return [[listTile(id), t]];
   }
