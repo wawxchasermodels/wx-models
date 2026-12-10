@@ -1649,9 +1649,15 @@ function draw() {
   urlNow();
   return new Promise(res => { S.waiters.push(res); if (!rafOn) { rafOn = true; requestAnimationFrame(pump); } });
 }
+function zSide() {   // fast Zoomable hour switch beside a running settle redraw (same rules as the fast path in pump)
+  const zk = [S.run, S.prod, S.view, !!S.smooth, !!S.barbs, S.mem].join("|");
+  if (!S.zoomable || window.__vjNoJump || zk !== S.zKey || !zoomFrames().length) return;
+  const st_ = (S.runs[S.run] || {}).steps, f_ = st_ && st_[S.i] && st_[S.i].f; if (f_ === undefined) return;
+  productFields(S.run, S.prod, f_).then(() => { zoomSync(); preload(S.run, S.prod, S.i); }, () => {});
+}
 async function pump() {
   rafOn = false;
-  if (S.busy) { S.again = true; return; }
+  if (S.busy) { S.again = true; if (S.zSettling) zSide(); return; }   // a step while the settled full redraw runs still switches the zoomable map now
   S.busy = true; const ws = S.waiters; S.waiters = [];
   // 11-02 (Benjamin t2098u, Mac: drag "still doesn't look as good" as the arrow keys): Studio with a mouse / trackpad draws
   // every drag frame on the full sharp path (light frames only on touch screens). Redraws stay coalesced: while one frame is
@@ -1670,7 +1676,8 @@ async function pump() {
     }
     if (!fast) {
       if (S.zoomable) zoomSync();   // the zoomable map starts loading this hour / product now, in parallel with the hidden canvas map
-      S.zFull = false; await render(lite); S.zKey = zk;
+      S.zSettling = S.zFull && zk === S.zKey;
+      S.zFull = false; try { await render(lite); } finally { S.zSettling = false; } S.zKey = zk;
       if (S.zoomable) await zoomSync();
     }
   } catch (e) { showErr(e); if (S.zoomable) zoomSync(); }
@@ -3710,7 +3717,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261210zm9";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261210zm10";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);

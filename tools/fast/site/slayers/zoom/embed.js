@@ -11,6 +11,7 @@ const API = await new Promise(ok => { const t = () => { try { const a = parent !
 // 12-10 (Benjamin: roads / towns / model data "refuse to load sometimes in Studio"): every data fetch retries with backoff and a timeout, so one slow or dropped
 // request can never leave a frame empty. (A request that hangs used to stall the whole module; the map's load event could also fire before its listener existed.)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const RDV = "?v=20261210r2";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
 async function fj(url, o = {}) {
   const tries = o.tries || 7, tmo = o.timeout || 15000; let last;
   for (let i = 0; i < tries; i++) {
@@ -217,7 +218,9 @@ const layer = { id: "wx", type: "custom", renderingMode: "2d",
   } };
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const toTex = F => { const o = new Float32Array(F.length); for (let k = 0; k < F.length; k++) { const v = F[k]; o[k] = v === v && isFinite(v) ? v : NODATA; } return o; };
-const texCache = new WeakMap();   // decoded field -> its NaN-free copy (fields are cached by the page, so play / scrub reuse them)
+const SHR = (() => { try { const P_ = window.parent; if (P_ && P_ !== window && P_.__zoomAPI) return P_.__zoomShared || (P_.__zoomShared = { m: new Map(), tex: new WeakMap() }); } catch (e) { /* not same-origin */ } return { m: new Map(), tex: new WeakMap() }; })();
+function shared(k, fn) { const M = SHR.m; if (M.has(k)) { const v = M.get(k); M.delete(k); M.set(k, v); return v; } const v = fn(); M.set(k, v); while (M.size > 90) M.delete(M.keys().next().value); return v; }
+const texCache = SHR.tex;   // decoded field -> its NaN-free copy (fields are cached by the page, so play / scrub reuse them; Studio frames share it)
 const texOf = F => texCache.get(F) || (texCache.set(F, toTex(F)), texCache.get(F));
 
 // ---- state from the page: run / product / hour
@@ -241,11 +244,13 @@ async function buildBundle(z, key, urgent) {
   const G1 = mate ? gridOf(API.model(mate.run), mate.D.w, mate.D.h) : null;
   const b = { key, z: Object.assign({}, z), md, P, D, G, mate, G1, D1: mate && mate.D, pid: z.pid };
   const y = urgent ? () => 0 : idle;
-  await y(); b.tex0 = toTex(D.fill); b.tex1 = mate ? toTex(mate.D.fill) : null;
-  await y(); b.iso = isoFC(b);
-  await y(); b.frz = frzFC(b);
+  const sk = key + "|" + (mate ? mate.run + "@" + mate.f : "");   // Studio frames share this work (same page, same fields): each hour is contoured once
+  await y(); b.tex0 = texOf(D.fill); b.tex1 = mate ? texOf(mate.D.fill) : null;
+  await y(); b.iso = shared("iso|" + sk, () => isoFC(b));
+  await y(); b.frz = shared("frz|" + sk, () => frzFC(b));
   b.ovl = await ovlFor(b);
-  b.hlSets = new Map(); if (b.ovl.hl) { await y(); const par = hlSet(map.getZoom()); b.hlSets.set(par.join(","), hlCompute(b, par)); }   // H / L for the zoom you are at; other zoom steps are worked out when you cross them
+  b.hlSets = new Map(); if (b.ovl.hl) { await y(); const par = hlSet(map.getZoom()); b.hlSets.set(par.join(","), shared("hl|" + par.join(",") + "|" + sk, () => hlCompute(b, par))); }
+  b.sk = sk;   // H / L for the zoom you are at; other zoom steps are worked out when you cross them
   return b;
 }
 const SRCKEY = { iso: "", frz: "" };
@@ -271,7 +276,7 @@ async function apply(z) {
   if (!b) {
     if (err && err.message === "nogrid") { showMsg(md.name + ": this grid is not supported here yet"); return; }
     showMsg(String(err && err.message).startsWith("nodata:") ? `No ${z.title} map at F+${z.f}` : "This map could not load");
-    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, D: null, D1: null, P, md, pid: z.pid }); header(z); setTownNumbers(); drawIso(); drawFreeze(); OVL.barbs = null; OVL.hl = null; map.triggerRepaint();
+    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, D: null, D1: null, P, md, pid: z.pid, sk: "" }); header(z); setTownNumbers(); drawIso(); drawFreeze(); OVL.barbs = null; OVL.hl = null; map.triggerRepaint();
     window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, nodata: true, ready: true }; return; }
   if (!mapLoaded) { pend = z; return; }
   // lines first, then everything else in the same task
@@ -287,7 +292,7 @@ async function apply(z) {
     mins: P.min_show != null ? P.min_show : -1e29, op: /refc|ptype|prt/.test(z.pid + (P.fill || "")) ? 0.92 : 0.86, ramp: md.m === "nbm" ? 24 : 20, ready: true });
   if (!P.over && !P.colors) GL.over = [0, 0, 0, 0];
   const prodChanged = !CUR.P || CUR.P !== P;
-  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate });
+  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate, sk: b.sk });
   OVL.barbs = b.ovl.barbs; OVL.hl = b.ovl.hl; OVL.hlSets = b.hlSets;
   isoKey = b.iso ? key : ""; frzKey = b.frz ? key : "";
   if (prodChanged) { try { isoStyle(); frzStyle(); } catch (e) { /* layers not there yet */ } }
@@ -394,11 +399,11 @@ function isoFC(c) {
   if (c.G1 && c.D1 && c.D1.iso) one(c.G1, c.D1.iso, mateSkip(c.G1, c.G));
   return { fc: { type: "FeatureCollection", features: feats }, feats, I, ms: Math.round(performance.now() - t0), D, G: c.G, G1: c.G1, D1: c.D1 };
 }
-function setSrc(id, fc) {   // setData, resolved once the worker has the new lines and their tiles are ready (or 700 ms)
+function setSrc(id, fc) {   // setData, resolved once the worker has the new lines and their tiles are ready (or 3 s on a very busy page)
   const src = map.getSource(id); if (!src) return Promise.resolve();
   return new Promise(res => { let t = null; const fin = () => { map.off("sourcedata", on); clearTimeout(t); res(); };
     const on = e => { if (e.sourceId === id && (e.sourceDataType === "content" || e.tile) && map.isSourceLoaded(id)) fin(); };
-    map.on("sourcedata", on); t = setTimeout(fin, 700); src.setData(fc); });
+    map.on("sourcedata", on); t = setTimeout(fin, 3000); src.setData(fc); });
 }
 function drawFreeze() { frzKey = ""; return setLines("frz", null); }   // no hour on screen: no 32 F line
 function drawIso() { isoKey = ""; return setLines("iso", null); }   // no hour on screen: no isobars
@@ -471,7 +476,7 @@ function hlCompute(c, par) {
 }
 function hlFor(z) {
   const par = hlSet(z), k = par.join(","); let c = OVL.hlSets.get(k); if (c) return c;
-  c = hlCompute(CUR, par); OVL.hlSets.set(k, c); return c;
+  c = CUR.sk ? shared("hl|" + k + "|" + CUR.sk, () => hlCompute(CUR, par)) : hlCompute(CUR, par); OVL.hlSets.set(k, c); return c;
 }
 function barbGlyph(g, X, Y, wx, wy, sp, L) {   // viewer.js barb(): flags 50 / barbs 10 / half 5 (5 kt rounding), open circle = calm
   const m = 5 * Math.round(sp / 5), nf = Math.floor(m / 50), nb = Math.floor((m % 50) / 10), half = (m % 10) >= 5;
@@ -598,9 +603,9 @@ POIS.forEach(q => TWN.push(Object.assign({ poi: q.kind }, q)));
 // so the base towns and their placement are exactly as before; same zoom-stable no-flicker rule. data/places_more.json by tools/fast/build_zoom_places.py (never Stimson Crossing / Shaker Church).
 const MORE = await fj("data/places_more.json").then(j => j.places, () => []);
 MORE.forEach(q => TWN.push(q.kind === "mj" ? Object.assign({ side: "r" }, q) : Object.assign({ sm: 1 }, q)));
-// 12-10 (Benjamin: "city names ... everywhere meaning all of the states"): US towns of 10,000+ outside the Pacific NW set (GeoNames, data/places_us.json, tools/fast/build_zoom_us.py): big cities (150k+) at normal size
+// 12-10 (Benjamin: "city names ... everywhere meaning all of the states"): US towns of 10,000+ outside the Pacific NW set (GeoNames, data/places_us.json, tools/fast/zoom_us_build/places_us_build.py): big cities (150k+) at normal size
 // from zoom 4.6 / 5.2, the rest in the smaller extra tier from 5.8 / 6.3 / 6.9 / 7.5; 1M+ cities are continental-view cities. Laid out AFTER everything else, so the Pacific NW placement is unchanged.
-const USP = await fj("data/places_us.json").then(j => j.places, () => []);
+const USP = await fj("data/places_us.json" + RDV).then(j => j.places, () => []);
 USP.forEach(q => { if (q.fz) q.fz += AREAADJ; });
 USP.forEach(q => TWN.push(q.kind === "mj" ? Object.assign({ side: "r", us: 1 }, q) : q.fz <= 5.4 ? Object.assign({ us: 1 }, q) : Object.assign({ sm: 1, us: 1 }, q)));   // "mj" = big cities for the continental view (a town like the others)
 // 12-09 PM (Benjamin): zoomed out wider than the state, only major cities (and no passes / peaks); the smaller towns come in as he zooms in to the state and beyond
@@ -954,7 +959,7 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
     const RS = frame === "916" ? 1920 / 1600 : frame === "169" ? 1920 / 1600 : Math.max(0.6, Math.max(innerWidth, innerHeight) / 1600);
     const ZADJ = Math.log2(1920 / Math.max(360, innerWidth)), zv = z => z - ZADJ;   // frame-normalised zoom thresholds
     window.__roadZ = { ZADJ, I: zv(3.6), T: zv(5.0), US: zv(6.0), ST: zv(6.7) };
-    const [over, TI, SI] = await Promise.all([fj("data/us/roads_over.json"), fj("data/us/index.json"), fj("shields/shields_index.json")]);
+    const [over, TI, SI] = await Promise.all([fj("data/us/roads_over.json" + RDV), fj("data/us/index.json" + RDV), fj("shields/shields_index.json" + RDV)]);
     if (rm) { try { rm.remove(); } catch (e) { /* never created */ } rm = null; rmEl.innerHTML = ""; }
     rm = new maplibregl.Map({ container: rmEl, style: { version: 8, sources: {}, layers: [] }, interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: false, minZoom: NA_MINZ, maxZoom: 12.5,
       center: map.getCenter(), zoom: map.getZoom(), canvasContextAttributes: { preserveDrawingBuffer: true } });
@@ -985,7 +990,7 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
       const tryLoad = () => { img.onload = () => { const inner = (meta.cls === "state" ? 22 : 26) * RS * SHK, sc = inner / ((SI.inner || {})[meta.cls] || 96);
           try { if (!rm.hasImage(id)) rm.addImage(id, img, { pixelRatio: 1 / sc }); } catch (err) { /* map gone */ } };
         img.onerror = () => { if (++n < 5) setTimeout(tryLoad, 400 * 2 ** n); };
-        img.src = "shields/" + k + ".png?v=20261210sh1"; };
+        img.src = "shields/" + k + ".png?v=20261210sh2"; };
       tryLoad(); });
     // tiles: the ones around the view (+ one ring), kept in memory (at most 30), rebuilt into the sources when one arrives
     const T = new Map(), want = new Set(), busy = new Set(); let dirty = false, seq = 0;
@@ -996,7 +1001,7 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
       try { rm.getSource("rds").setData({ type: "FeatureCollection", features: rf }); rm.getSource("shd").setData({ type: "FeatureCollection", features: sf }); } catch (e) { /* map gone */ }
       window.__roadInfo = { tiles: T.size, lines: rf.length, shields: sf.length }; };
     const loadTile = async key => { if (T.has(key) || busy.has(key)) return; busy.add(key);
-      try { const t = await fj(`data/us/t_${key}.json`, { tries: 8 }); T.set(key, t); t.at = ++seq; dirty = true; setTimeout(() => dirty && rebuild(), 30); }
+      try { const t = await fj(`data/us/t_${key}.json` + RDV, { tries: 8 }); T.set(key, t); t.at = ++seq; dirty = true; setTimeout(() => dirty && rebuild(), 30); }
       catch (e) { setTimeout(ensure, 4000); } finally { busy.delete(key); } };
     const ensure = () => { const z = map.getZoom(); if (z < zv(4.8)) return; const b = map.getBounds(), dx = (b.getEast() - b.getWest()) * 0.25, dy = (b.getNorth() - b.getSouth()) * 0.25;
       const x0 = Math.floor((b.getWest() - dx - TI.lon0) / TI.tw), x1 = Math.floor((b.getEast() + dx - TI.lon0) / TI.tw), y0 = Math.floor((b.getSouth() - dy - TI.lat0) / TI.th), y1 = Math.floor((b.getNorth() + dy - TI.lat0) / TI.th);

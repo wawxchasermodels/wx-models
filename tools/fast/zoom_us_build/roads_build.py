@@ -17,6 +17,7 @@ def parse(rt, name):
         m = re.match(r"^(?:[NSEW]{1,2} )?(?:State|St|SR|Hwy)\s*(?:Hwy|Rte|Route|Highway|Rd|Road)?\s*(\d{1,3})(?: ?[NSEW]{1,2}| ?[A-Za-z])?$", n)
         return ("state", "S-" + m.group(1)) if m else None
     return None
+S1200_ST = {"NV", "NM", "VT", "WY", "ID", "DE", "ND", "NE", "LA", "ME"}   # states whose S1100 layer has under 10 state-route pieces
 by = collections.defaultdict(list)   # (cls, key) -> [(st, geom)]
 cnt = collections.Counter()
 for fp in sorted(glob.glob(T + "/*.zip")):
@@ -26,7 +27,7 @@ for fp in sorted(glob.glob(T + "/*.zip")):
     rd = shapefile.Reader(shp=io.BytesIO(z.read(nm(".shp"))), shx=io.BytesIO(z.read(nm(".shx"))), dbf=io.BytesIO(z.read(nm(".dbf"))), encoding="latin1")
     for sr in rd.iterShapeRecords():
         r = sr.record; mt = r["MTFCC"]; rt = r["RTTYP"]
-        if rt == "S" and mt != "S1100": continue
+        if rt == "S" and mt != "S1100" and not (mt == "S1200" and st in S1200_ST): continue   # NV, WY ... list most of their state routes as S1200
         p = parse(rt, r["FULLNAME"])
         if not p or len(sr.shape.points) < 2: continue
         g = shape(sr.shape.__geo_interface__)
