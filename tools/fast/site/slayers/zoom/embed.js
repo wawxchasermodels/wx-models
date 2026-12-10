@@ -594,6 +594,18 @@ map.on("mouseout", () => { $("tip").style.display = "none"; });
 
 // ---- Town labels (pilot layout, unchanged: zoom-stable sides, big cities only at continental zoom)
 const TWN = (await fj("data/towns.json")).towns;
+// 12-10 (Benjamin: Vancouver, Kennewick, Richland, Pasco, Bremerton, Centralia must show at the WA view): the Tri-Cities label is replaced by its three towns (each on its own side of the
+// dot so they do not overlap), Bremerton and Centralia (Chehalis moves below it) are reference towns, and any town of 100,000+ is a main town (it also shows at the regional view when it has room, biggest first).
+for (const t of TWN) {
+  if (t.n === "Kennewick") Object.assign(t, { req: true, fz: 0, side: "b" });
+  else if (t.n === "Pasco") Object.assign(t, { req: true, fz: 0, side: "r" });
+  else if (t.n === "Richland") Object.assign(t, { req: true, fz: 0, side: "l" });
+  else if (t.n === "Bremerton") Object.assign(t, { req: true, fz: 0, side: "l" });
+  else if (t.n === "Centralia") Object.assign(t, { req: true, fz: 0, side: "a" });
+  else if (t.n === "Chehalis") t.side = "b";
+  else if (t.pop >= 100000 && t.fz > 0 && t.fz <= 6.6) { t.fz = 0; t.main = true; }
+}
+TWN.splice(TWN.findIndex(t => t.n === "Tri-Cities"), 1);
 // 12-09 11:15 AM (Benjamin): mountain passes (the regular WA maps' 12 italic plum passes) and major peaks (the alert maps' WA_PEAKS), placed AFTER
 // the towns in the same zoom-stable layout, so town placement is unchanged and these follow the same no-flicker rules.
 const POIS = (await fj("data/places.json")).places;
@@ -609,7 +621,7 @@ const USP = await fj("data/places_us.json" + RDV).then(j => j.places, () => []);
 USP.forEach(q => { if (q.fz) q.fz += AREAADJ; });
 USP.forEach(q => TWN.push(q.kind === "mj" ? Object.assign({ side: "r", us: 1 }, q) : q.fz <= 5.4 ? Object.assign({ us: 1 }, q) : Object.assign({ sm: 1, us: 1 }, q)));   // "mj" = big cities for the continental view (a town like the others)
 // 12-09 PM (Benjamin): zoomed out wider than the state, only major cities (and no passes / peaks); the smaller towns come in as he zooms in to the state and beyond
-const MAJOR = t => !t.poi && !t.sm && (t.fz === 0 && (/^(Seattle|Portland|Spokane|Boise|Calgary|Salt Lake City|Yakima|Tri-Cities)$/.test(t.n) || (t.n === "Vancouver" && t.pop > 1e6) || t.kind === "mj"));
+const MAJOR = t => !t.poi && !t.sm && (t.fz === 0 && (/^(Seattle|Portland|Spokane|Boise|Calgary|Salt Lake City|Yakima|Tri-Cities)$/.test(t.n) || t.main || t.n === "Kennewick" || t.n === "Bremerton" || (t.n === "Vancouver" && t.pop > 1e6) || t.kind === "mj"));
 for (const t of TWN) { if (t.poi === "pass" || t.poi === "peak") t.fz = ZTOWN; else if (!t.poi && !t.sm && !t.us && !MAJOR(t)) t.fz = Math.max(t.fz || 0, ZTOWN); }
 const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 try { await Promise.race([Promise.all([document.fonts.load("600 12px Montserrat"), document.fonts.load("800 12px Montserrat")]), sleep(2500)]); } catch (e) {}   // 12-10: never wait on the font network forever
