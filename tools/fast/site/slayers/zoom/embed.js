@@ -699,6 +699,10 @@ function layoutTowns() {
   }
 }
 layoutTowns();
+// 12-10 (Benjamin: Pasco at the WA view on main and both Studio frames, Richland and Centralia on Studio vertical): the reference-town forcing is tied to the zoom when the
+// layout runs, which can be more zoomed in than the WA view, and the ZTOWN floor can push a reference town's first sweep step past that one forcing step. These three reference towns
+// (never the extra-tier duplicates) therefore show from the state-sized switch ZTOWN, the same zoom the other WA towns come in at, so they stay off the regional view.
+for (const t of TL) if (!t.sm && t.req && (t.n === "Pasco" || t.n === "Richland" || t.n === "Centralia")) { if (!t.code) t.code = t.side || "r"; t.minZ = Math.min(t.minZ, ZTOWN); t.lowZ = Math.min(t.lowZ ?? t.minZ, ZTOWN); }
 
 // ---- 12-09 11:06 AM (Benjamin): the Zoomable key = the regular Studio frame's on-map key. Verbatim copy of studio.js colorbar().
 function studioColorbar(c, P, x, y, w, h, size) {
