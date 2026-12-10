@@ -96,7 +96,7 @@ if (TXT !== 1) for (const L of style.layers) if (L.type === "symbol" && L.layout
 const firstAbove = style.layers.find(L => L.type !== "fill" && L.type !== "background").id;
 // 12-10 (Benjamin 4:55 AM: at a state-sized view of Washington show the same towns as the other Washington maps; only main towns once the view is regional, half of Oregon + part of BC or wider):
 // the switch is by ground AREA on screen (frame size normalised, so the main map and every Studio frame behave the same): towns come in once the view is about 7 x 18 degrees or smaller (16:9 zoom 6.3).
-const AREAADJ = -0.5 * Math.log2(Math.max(0.1, (innerWidth * innerHeight) / (1920 * 1080))), ZTOWN = 6.3 + AREAADJ;
+const AREAADJ = -0.5 * Math.log2(Math.max(0.1, (innerWidth * innerHeight / (TXT * TXT)) / (1920 * 1080 / 2.25))), ZTOWN = 6.3 + AREAADJ;   // labels that fit the frame: area in label-size units, 1920x1080 at 1.5x = 0
 window.__ztown = ZTOWN;
 const NA_BOX = [[-168, 14], [-52, 72]];
 const NA_MINZ = (() => { const st = $("stage"), w = st.clientWidth || innerWidth, h = st.clientHeight || innerHeight;
