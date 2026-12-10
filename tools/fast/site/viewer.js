@@ -1311,7 +1311,9 @@ const pixCache = new Map();
 function getPixels(url) {   // one fetch + decode per image, shared by every field packed in it
   if (pixCache.has(url)) return pixCache.get(url);
   const p = (async () => {
-    const t0 = performance.now(); const r = await fetch(url); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    const t0 = performance.now(); let r = null, fe = null;
+    for (let i = 0; i < 4; i++) { try { r = await fetch(url, i ? { cache: "reload" } : undefined); if (r.ok || r.status === 404) break; fe = new Error(`${url}: HTTP ${r.status}`); } catch (e) { fe = e; r = null; } await new Promise(res => setTimeout(res, 300 * 2 ** i)); }   // 12-10: retry with backoff (404 = no such hour, no retry)
+    if (!r) throw fe; if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
     const blob = await r.blob(), t1 = performance.now();
     const bm = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
     const oc = new OffscreenCanvas(bm.width, bm.height), cx = oc.getContext("2d", { willReadFrequently: true });
@@ -1454,6 +1456,7 @@ async function productFields(run, pid, f) {
       if (I.sea_only) for (let k = 0; k < a.length; k++) if (!(src[k] > 0)) out.iso[k] = NaN; }   // 11-03 swell period lines: none over land / no swell
     return out;
   })();
+  p.catch(() => { if (S.derived.get(key) === p) S.derived.delete(key); });   // 12-10: a failed load (network blip) is never kept; the next ask tries again (it used to stay 'could not load' until a reload)
   S.derived.set(key, p); return p;
 }
 
@@ -1654,7 +1657,23 @@ async function pump() {
   // every drag frame on the full sharp path (light frames only on touch screens). Redraws stay coalesced: while one frame is
   // drawing, slider moves only update S.i and the next animation frame draws the newest hour (stale hours are skipped).
   const lite = !!S.dragging && !(FINE_PTR && Q.get("studio"));
-  try { await render(lite); if (S.zoomable) zoomSync(); } catch (e) { showErr(e); if (S.zoomable) zoomSync(); }
+  // 12-10 (Benjamin: "isobars lag behind the precip type when I scrub, holding the arrow isn't smooth"): in Zoomable an hour step only needs the zoomable map, so it switches right away
+  // (all layers together, see slayers/zoom/embed.js) and the hidden canvas map underneath (top bar, address, hooks) is redrawn once the scrubbing settles. A product / run / view change,
+  // the first draw, an hour with no map (jump to the nearest one) and Studio recording still take the full path.
+  try {
+    let fast = false;
+    const zk = [S.run, S.prod, S.view, !!S.smooth, !!S.barbs, S.mem].join("|");
+    if (S.zoomable && !window.__vjNoJump && !S.zFull && zk === S.zKey && zoomFrames().length) {
+      const st_ = (S.runs[S.run] || {}).steps, f_ = st_ && st_[S.i] && st_[S.i].f;
+      if (f_ !== undefined) { try { await productFields(S.run, S.prod, f_); fast = true; } catch (e) { fast = false; } }
+      if (fast) { preload(S.run, S.prod, S.i); await zoomSync(); clearTimeout(S.zTimer); S.zTimer = setTimeout(() => { S.zFull = true; draw(); }, 280); }
+    }
+    if (!fast) {
+      if (S.zoomable) zoomSync();   // the zoomable map starts loading this hour / product now, in parallel with the hidden canvas map
+      S.zFull = false; await render(lite); S.zKey = zk;
+      if (S.zoomable) await zoomSync();
+    }
+  } catch (e) { showErr(e); if (S.zoomable) zoomSync(); }
   finally { S.busy = false; ws.forEach(r => r()); if (S.again || S.waiters.length) { S.again = false; if (!rafOn) { rafOn = true; requestAnimationFrame(pump); } } }
 }
 let drawSeq = 0, urlTimer = null;
@@ -1993,7 +2012,8 @@ const cv_ = () => $("map");
 
 function preload(run, pid, i) {   // next 6 steps first, then the rest of the run, 3 at a time
   const steps = S.runs[run].steps, order = [];
-  for (let d = 1; d < steps.length; d++) order.push((i + d) % steps.length);
+  { const seen = new Set([i]), add = j => { j = (j % steps.length + steps.length) % steps.length; if (!seen.has(j)) { seen.add(j); order.push(j); } };   // 12-10: both directions first (scrubbing back is as quick as forward)
+    for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); } for (let d = 13; d < steps.length; d++) add(i + d); for (let d = 13; d < steps.length; d++) add(i - d); }
   if (S.pre) S.pre.cancel = true; const job = S.pre = { cancel: false };
   let k = 0; const next = () => { if (job.cancel || k >= order.length) return; const f = steps[order[k++]].f; productFields(run, pid, f).then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null)).then(next, next); };
   for (let c = 0; c < 3; c++) next();
@@ -3690,7 +3710,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261209zm8";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261210zm9";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
@@ -3725,7 +3745,11 @@ function zoomState() {
     smooth: !!(S.smooth && SMOOTH_PIDS.test(S.prod)), barbs: !!S.barbs,   // 12-09: Smoothing / Barbs toggles redraw the zoomable map too
     vlabel: (() => { try { return (VIEWS()[S.view] || {}).label || ""; } catch (e) { return ""; } })() };   // 12-09: the base view's label for the Zoomable key's source line
 }
-function zoomSync() { const z = zoomState(); if (!z) return; for (const f of zoomFrames()) { try { f.contentWindow.__zoomSet && f.contentWindow.__zoomSet(z); } catch (e) { /* not loaded yet: it pulls state on ready */ } } }
+function zoomSync() {   // returns a promise that resolves when every frame has switched to this hour (all layers together)
+  const z = zoomState(); if (!z) return Promise.resolve(); const ps = [];
+  for (const f of zoomFrames()) { try { const r = f.contentWindow.__zoomSet && f.contentWindow.__zoomSet(z); if (r && r.then) ps.push(r.then(() => 0, () => 0)); } catch (e) { /* not loaded yet: it pulls state on ready */ } }
+  return Promise.all(ps);
+}
 window.__zoomAPI = {
   state: zoomState,
   model(run) { const m = run.split("/")[0], M = S.man.models[m], R_ = S.runs[run]; return { m, name: M.name, site: M.site, res: M.res, grid: M.grid, crop: M.crop, gnx: R_ && R_.grid && R_.grid.nx, gny: R_ && R_.grid && R_.grid.ny }; },
@@ -3745,5 +3769,6 @@ window.__zoomAPI = {
   gustWind(run, pid, f) { if (!S.barbs || !gustBarbsOK(run, pid)) return null; return gustWind(run, pid, f).catch(() => null); },
   tickText: (v, P) => keyTickText(v, P),
   smooth: pid => !!(S.smooth && SMOOTH_PIDS.test(pid)), ptraw: () => !!Q.get("ptraw"),
+  steps: run => { const R_ = S.runs[run]; return R_ && R_.steps ? R_.steps.map(x => x.f) : []; },
   key(e) { if (e === "ArrowRight") go(1); else if (e === "ArrowLeft") go(-1); else if (e === " ") $("play").click(); },
 };
