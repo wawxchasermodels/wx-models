@@ -217,8 +217,9 @@ const layer = { id: "wx", type: "custom", renderingMode: "2d",
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf); const al = gl.getAttribLocation(p, "a"); gl.enableVertexAttribArray(al); gl.vertexAttribPointer(al, 2, gl.FLOAT, false, 0, 0);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     // 12-11 AM: draw the same weather on the world copy west of the dateline (the shader turns mercator x < 0 into lon < -180, which the grids read as lon + 360)
-    { const wb = map.getBounds(); if (wb.getWest() < -180) { gl.uniform4f(U("u_box"), ...this.boxW); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
-      if (wb.getEast() > 180) { gl.uniform4f(U("u_box"), ...this.boxE); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); } }
+    // every world copy the view touches (the view can span more than one turn after panning around the globe several times)
+    { const wb = map.getBounds(), k0 = Math.floor((wb.getWest() + 180) / 360), k1 = Math.floor((wb.getEast() + 180 - 1e-9) / 360);
+      for (let k = k0; k <= k1; k++) { if (k === 0) continue; gl.uniform4f(U("u_box"), this.box[0] + k, this.box[1], this.box[2] + k, this.box[3]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); } }
   } };
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const toTex = F => { const o = new Float32Array(F.length); for (let k = 0; k < F.length; k++) { const v = F[k]; o[k] = v === v && isFinite(v) ? v : NODATA; } return o; };
