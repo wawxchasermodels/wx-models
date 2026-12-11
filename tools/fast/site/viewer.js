@@ -1381,6 +1381,30 @@ function blur(a, w, h, sigma) {               // separable gaussian (scipy gauss
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let i = -r; i <= r; i++) v += k[i + r] * t[refl(y + i, h) * w + x]; o[y * w + x] = v; }
   return o;
 }
+// 12-10 PM (Benjamin: on the precip type maps the cursor readout gives the hourly rate for the type under it, "Snow 0.8 in/hr"): per-hour rates from the model's own fields, computed in the
+// background after the map draws (the readout shows the old rate band until they land) and kept on the map's field object as D.prx = { rain, sleet, fzra, snow, dt, src }, all in/hr over this hour's step.
+// Rain / sleet: liquid rate = apcp now minus apcp one step back, over the step length (accumulations are 8-bit coded, so a very light hour reads 0.00-0.03 in/hr off). Snow: the model's own snowfall
+// (asnow, accumulated) when the run has it, else its Kuchera increment (kinc), else liquid x 10. Freezing rain: the model's own increment (fzinc, liquid) when the run has it, else liquid.
+async function ptRates(run, f, out) {
+  try {
+    const R = S.runs[run], has = new Set(R.fields), steps = R.steps, i = steps.findIndex(x => x.f === f); if (i < 0 || !has.has("apcp")) return;
+    const f0 = i > 0 ? steps[i - 1].f : 0, dt = Math.max(1, f - f0), get = async (n, ff) => ff <= 0 ? null : getField(run, n, ff).then(r => r.v, () => null);
+    const acc = async n => { if (!has.has(n)) return null; const [a, b] = await Promise.all([get(n, f), get(n, f0)]); if (!a) return null;
+      const o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = Math.max(0, a[k] - (b ? b[k] : 0)) / dt; return o; };
+    const inc = async n => { if (!has.has(n)) return null; const a = await get(n, f); if (!a) return null; const o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = Math.max(0, a[k]) / dt; return o; };
+    const [liq, as_, ki_, fzi] = await Promise.all([acc("apcp"), acc("asnow"), has.has("asnow") ? null : inc("kinc"), inc("fzinc")]); if (!liq) return;
+    let snow = as_, src = "asnow"; if (!snow) { snow = ki_; src = "kinc"; }
+    if (!snow) { snow = new Float32Array(liq.length); for (let k = 0; k < snow.length; k++) snow[k] = liq[k] * 10; src = "10:1"; }
+    const fz = fzi || liq;
+    out.prx = { rain: liq, sleet: liq, fzra: fz, snow, dt, src };
+    if (window.__lastRO && S.cur && S.cur.D === out && $("tip") && !$("tip").hidden) try { readout(window.__lastRO); } catch (e) { /* tip gone */ }
+    try { for (const fr of document.querySelectorAll("iframe.zoomfr")) fr.contentWindow.__prxRefresh && fr.contentWindow.__prxRefresh(); } catch (e) { /* frame not ready */ }
+  } catch (e) { /* the old rate band stays */ }
+}
+const fmtRate = v => v < 0.005 ? "< 0.01" : v < 1 ? String(+v.toFixed(2)) : v.toFixed(1);
+window.__ptRateText = (D, code, sampler) => {   // "Snow 0.8 in/hr" for a precip-type value under the cursor, or null until the rates have loaded
+  const c = Math.round(code), ty = c >> 4, a = D && D.prx && D.prx[["rain", "snow", "sleet", "fzra"][ty]]; if (!a || c < 1 || !(c & 15)) return null;
+  const v = sampler(a); return v === v ? `${["Rain", "Snow", "Sleet", "Freezing rain"][ty]} ${fmtRate(v)} in/hr` : null; };
 async function productFields(run, pid, f) {
   const P = allProds(S.man.models[run.split("/")[0]])[pid], key = `${rk(run)}/${pid}/${f}` + (SMOOTH_PIDS.test(pid) && S.smooth ? "/sm" : "");
   if (S.derived.has(key)) return S.derived.get(key);
@@ -1454,6 +1478,7 @@ async function productFields(run, pid, f) {
     if (P.isobars && F[P.isobars.field || "mslp"]) { const I = P.isobars, src = F[I.field || "mslp"].v, sc = I.scale || 1, a = new Float32Array(src.length);
       for (let k = 0; k < a.length; k++) a[k] = src[k] * sc; out.iso = blur(a, g.w, g.h, I.sigma);
       if (I.sea_only) for (let k = 0; k < a.length; k++) if (!(src[k] > 0)) out.iso[k] = NaN; }   // 11-03 swell period lines: none over land / no swell
+    if (pid === "ptype" && F.prt) ptRates(run, f, out);
     return out;
   })();
   p.catch(() => { if (S.derived.get(key) === p) S.derived.delete(key); });   // 12-10: a failed load (network blip) is never kept; the next ask tries again (it used to stay 'could not load' until a reload)
@@ -1957,6 +1982,7 @@ async function render(lite) {
   window.__viewerChrome = { peak: window.__viewerPeak || null, credits: window.__viewerCredits || [], LW, LH, pid, view: vid };
   S.cur = { st, D, vals, P, pid, V, run, f, maxv, memberLows: (P.lows && S.lowPanel && S.lowPanel.members) || [] };
   S.last = { data_ms: t1 - t0, fill_ms: t2 - t1, overlay_ms: t3 - t2, total_ms: t3 - t0 };
+  if (pid === "ptype" && window.__lastRO && $("tip") && !$("tip").hidden) try { readout(window.__lastRO); } catch (e) { /* tip gone */ }   // 12-10 PM: the type / rate readout follows an hour change while the pointer rests on the map
   $("stat").textContent = `F+${f}  data ${S.last.data_ms.toFixed(0)} ms · fill ${S.last.fill_ms.toFixed(0)} ms · lines/labels ${S.last.overlay_ms.toFixed(0)} ms`;
   missHourNote(f, false);
   window.__drawn = `${pid}/${vid}/${f}` + (lite ? "~" : ""); window.__rs = rs;
@@ -2288,7 +2314,7 @@ const UNITS = { ssta: "\u00b0F", ssha: " in", eswp: " s", eswh: " ft", ivt: " kg
                 refc: " dBZ", qpf: " in", snow: " in", frz: " ft", snowlvl: " ft" };
 // value under the cursor / tap (item 1) and swipe to step (item 6)
 function readout(ev) {
-  const C = S.cur, tip = $("tip"); if (!C || !tip) return;
+  window.__lastRO = ev; const C = S.cur, tip = $("tip"); if (!C || !tip) return;
   const cv = $("map"), r = cv.getBoundingClientRect(), LW = cv._lw || cv.width, LH = cv._lh || cv.height, X = (ev.clientX - r.left) * LW / r.width, Y = (ev.clientY - r.top) * LH / r.height;
   const x = Math.round(X - C.st.x0), y = Math.round(Y - C.st.y0);
   if (x < 0 || y < 0 || x >= C.st.W || y >= C.st.H) { tip.hidden = true; return; }
@@ -2298,7 +2324,8 @@ function readout(ev) {
   if (C.pid === "eswp" && v < 2.5) s = "no distinct swell";   // 12-01 (t3514u): experimental ECMWF swell period, 0 = none found
   if (C.pid === "ssha") s += ` (${v * 2.54 >= 0 ? "+" : ""}${(v * 2.54).toFixed(1)} cm)`;   // 11-26 (t3413u): sea height anomaly in inches, cm beside it
   if (C.pid === "ptype") { const c = Math.round(v), t = ["Rain", "Snow", "Sleet / mix", "Freezing rain"][c >> 4], b = c & 15;
-    s = c < 1 || !t || !b ? "No precip" : `${t} \u00b7 ${["", "< 0.01", "0.01-0.02", "0.02-0.05", "0.05-0.1", "0.1-0.2", "0.2-0.4", "0.4+", "0.4+"][b] || ""} in/h`; }
+    s = c < 1 || !t || !b ? "No precip" : `${t} \u00b7 ${["", "< 0.01", "0.01-0.02", "0.02-0.05", "0.05-0.1", "0.1-0.2", "0.2-0.4", "0.4+", "0.4+"][b] || ""} in/h`;    // 12-10 PM: the hourly rate of the type under the cursor (model fields, see ptRates) replaces the rate band once loaded
+    { const rt = window.__ptRateText(C.D, v, a => sample(C.st, a, k)); if (rt) s = rt; } }
   if (C.D.iso && C.P.isobars && C.pid !== "eswp") { const m = sample(C.st, C.D.iso, k), mb = !C.P.isobars.field || C.P.isobars.field === "mslp";
     if (isFinite(m)) s += mb ? ` \u00b7 ${m.toFixed(C.pid === "aifswind" ? 1 : 0)} mb` : ` \u00b7 ${Math.round(m)} ${C.P.isobars.unit || "dam"}`; }
   tip.textContent = s; tip.hidden = false;
@@ -3717,7 +3744,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261210zm12";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261210zm13";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);

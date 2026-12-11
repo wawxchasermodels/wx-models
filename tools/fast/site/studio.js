@@ -2624,7 +2624,8 @@ if (!CLEAN && $s("mp4p")) {
   addEventListener("keydown", (e) => { if (e.key !== "Escape") return;
     if (PIN.mode) { PIN.mode = null; $s("pinhint").hidden = true; $s("mp4p").hidden = false; mpInfo(); render("v"); render("h"); }
     else if (REC.on) REC.cancel = true;
-    else if (!$s("mp4p").hidden) { $s("mp4p").hidden = true; PIN.show = false; document.body.classList.remove("mprange"); render("v"); render("h"); } });
+    else if (!$s("mp4p").hidden) { $s("mp4p").hidden = true; PIN.show = false; document.body.classList.remove("mprange"); render("v"); render("h"); }
+    else if (!CLEAN && window.__studioExit && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target && e.target.tagName) || "")) window.__studioExit(); });   // 12-10 PM: Esc with nothing open leaves Studio
   // test hook: a pin's on-screen (client) position in frame k
   const pinXY = (k, n) => { const p = getPins()[n]; if (!p || !last) return null; const f = F[k], r = crop(k, getFr(k)), b = f.cv.getBoundingClientRect();
     return { x: b.left + (f.W / 2 + (p.x - r.cx) * r.kk) * b.width / f.W, y: b.top + (f.H / 2 + (p.y - r.cy) * r.kk) * b.height / f.H }; };
@@ -2892,7 +2893,12 @@ if (!CLEAN) {
 }
 if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the meteograms page's pickers in a small iframe
   const bar = document.getElementById("bar"), sw = document.createElement("label"); sw.id = "smodel";
-  sw.innerHTML = `Studio <select id="smode"><option value="map">Map</option><option value="mg">Meteogram</option><option value="obs">Observations</option><option value="pass">Pass Forecaster</option><option value="wafc">WA Forecast Maps</option><option value="tide">Tides</option><option value="alert">Active Alerts</option><option value="cmp">Compare</option><option value="web">Web</option></select>`; bar.insertBefore(sw, bar.firstChild);
+  sw.innerHTML = `Studio <select id="smode"><option value="map">Map</option><option value="mg">Meteogram</option><option value="obs">Observations</option><option value="pass">Pass Forecaster</option><option value="wafc">WA Forecast Maps</option><option value="tide">Tides</option><option value="alert">Active Alerts</option><option value="cmp">Compare</option><option value="web">Web</option></select> <a id="sexit" href="index.html" role="button" title="Exit Studio and go back to the map (Esc)">\u2715 Exit Studio</a>`; bar.insertBefore(sw, bar.firstChild);
+  // 12-10 PM (Benjamin: a visible way to back out of Studio): the button / Esc go back to the normal map on the same model, run, product, sector and hour (the address already carries them)
+  window.__studioExit = () => { const q = new URLSearchParams(location.search); for (const k of ["studio", "clean", "mg", "obs", "out"]) q.delete(k);
+    try { if (S.run && S.runs[S.run]) { const st = S.runs[S.run].steps[S.i]; q.set("run", S.run); q.delete("model"); if (S.prod) q.set("prod", S.prod); q.set("view", S.zoomable ? "zoomable" : S.view); if (S.zoomable) q.set("zbase", S.view); if (st) q.set("f", String(st.f)); } } catch (e) { /* keep the address as it is */ }
+    location.href = "index.html" + (q.toString() ? "?" + q : ""); };
+  document.getElementById("sexit").addEventListener("click", (e) => { e.preventDefault(); window.__studioExit(); });
   const pnl = document.createElement("div"); pnl.id = "mgp"; bar.after(pnl);
   const sel = document.getElementById("smode"); sel.value = MG.on ? MG.kind : "map"; saveMode(sel.value);
   let fr_ = null, poll = 0;

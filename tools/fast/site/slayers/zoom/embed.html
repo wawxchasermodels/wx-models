@@ -49,7 +49,7 @@ body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{
    beaches / state parks = smaller names-only style (teal dot / green square), shown from zoom 8.4 */
 #towns{--upt:1.27px}
 /* 12-09 2 PM (Benjamin): the extra zoom tiers (smaller towns, suburbs, neighbourhoods): a bit smaller than a town name */
-#towns .tw.sm .lab{font-size:calc(var(--tfs) * 0.88)}
+#towns .tw.sm .lab{font-size:calc(var(--tfs) * var(--sk, 0.88))}
 #towns .tw.sm .dot{left:-2.5px;top:-2.5px;width:5px;height:5px;box-shadow:0 0 0 1.1px #fff}
 #towns .tw.poi .mk{position:absolute;left:0;top:0;transform:translate(-50%,-50%);pointer-events:none}
 #towns .tw.poi .mk.tri{width:calc(var(--upt) * 5.5);height:calc(var(--upt) * 5.5);overflow:visible}
@@ -67,5 +67,5 @@ body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{
   <div id="tip"></div><div id="msg"></div>
   <div class="cred" id="cred"></div>
 </div>
-<script type="module" src="embed.js?v=20261210zm12"></script>
+<script type="module" src="embed.js?v=20261210zm13"></script>
 </body></html>

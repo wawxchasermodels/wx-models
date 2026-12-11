@@ -38,11 +38,12 @@ for l in open(sys.argv[1], encoding="utf-8"):
         if n == "Broadway" or n == "Westlake" and la < 47.5: continue
         fz = 10.6 if n in FAMOUS else 11.4
     else:
-        if pop < 300: continue
-        fz = 8.6 if pop >= 8000 else 9.4 if pop >= 3000 else 10.0 if pop >= 1000 else 10.8
+        if pop < 50: continue   # 12-10 PM (Benjamin: really small communities like Verlot must show when zoomed in): populations 50-299 added as the deepest tiers
+        fz = 8.6 if pop >= 8000 else 9.4 if pop >= 3000 else 10.0 if pop >= 1000 else 10.8 if pop >= 300 else 11.5 if pop >= 100 else 12.1
     key = (k, round(la, 1), round(lo, 1))
     if key in out and out[key]["pop"] >= pop: continue
     out[key] = {"n": n, "lat": round(la, 5), "lon": round(lo, 5), "pop": pop, "fz": fz, "kind": "nb" if code == "PPLX" else "sm"}
+    if code != "PPLX" and pop < 300: out[key]["k"] = 0.78 if pop >= 100 else 0.7   # label size factor (towns 1.0, the extra tiers 0.88, 100-299 people 0.78, under 100 0.7): smaller place, never bigger label
 # big cities for the zoomed-out (continental) view: the same label as a town, fz 0 (GeoNames populations); the page lists them with the other major cities
 MAJ_CITIES = [("San Francisco", 37.77493, -122.41942, 827526), ("Los Angeles", 34.05223, -118.24368, 3820914), ("San Diego", 32.71571, -117.16472, 1404452), ("Sacramento", 38.58157, -121.4944, 513624),
     ("Las Vegas", 36.17497, -115.13722, 641903), ("Phoenix", 33.44838, -112.07404, 1650070), ("Denver", 39.73915, -104.9847, 729019), ("Albuquerque", 35.08449, -106.65114, 564559),

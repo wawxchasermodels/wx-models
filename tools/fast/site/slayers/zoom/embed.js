@@ -11,7 +11,7 @@ const API = await new Promise(ok => { const t = () => { try { const a = parent !
 // 12-10 (Benjamin: roads / towns / model data "refuse to load sometimes in Studio"): every data fetch retries with backoff and a timeout, so one slow or dropped
 // request can never leave a frame empty. (A request that hangs used to stall the whole module; the map's load event could also fire before its listener existed.)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const RDV = "?v=20261210r2";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
+const RDV = "?v=20261210r3";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
 async function fj(url, o = {}) {
   const tries = o.tries || 7, tmo = o.timeout || 15000; let last;
   for (let i = 0; i < tries; i++) {
@@ -292,7 +292,7 @@ async function apply(z) {
     mins: P.min_show != null ? P.min_show : -1e29, op: /refc|ptype|prt/.test(z.pid + (P.fill || "")) ? 0.92 : 0.86, ramp: md.m === "nbm" ? 24 : 20, ready: true });
   if (!P.over && !P.colors) GL.over = [0, 0, 0, 0];
   const prodChanged = !CUR.P || CUR.P !== P;
-  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate, sk: b.sk });
+  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate, sk: b.sk }); setTimeout(() => window.__prxRefresh && window.__prxRefresh(), 60);
   OVL.barbs = b.ovl.barbs; OVL.hl = b.ovl.hl; OVL.hlSets = b.hlSets;
   isoKey = b.iso ? key : ""; frzKey = b.frz ? key : "";
   if (prodChanged) { try { isoStyle(); frzStyle(); } catch (e) { /* layers not there yet */ } }
@@ -558,10 +558,12 @@ function drawLegend(P, pid) {   // 12-09: same color widths (P.kw) and tick numb
   let lastR = -1e9; for (const [x, e] of sp) { const tw = e.offsetWidth || e.textContent.length * fsz * 0.6;   // real text widths; labels never touch (gap 0.3 em)
     if (x - tw / 2 < lastR + fsz * 0.3) { e.remove(); continue; } lastR = x + tw / 2; }
 }
-addEventListener("keydown", e => { if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === " ") { e.preventDefault(); try { API.key(e.key); } catch (err) { /* page gone */ } } });
+addEventListener("keydown", e => { if (e.key === "Escape") { try { if (parent !== window && parent.__studioExit) parent.dispatchEvent(new parent.KeyboardEvent("keydown", { key: "Escape" })); } catch (err) { /* not in Studio */ } return; }   // 12-10 PM: Esc inside a Zoomable Studio frame goes to the Studio page (cancel a pin / panel, else leave Studio)
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === " ") { e.preventDefault(); try { API.key(e.key); } catch (err) { /* page gone */ } } });
 // hover readout
+window.__prxRefresh = () => { const e = window.__lastMM; if (e && $("tip").style.display === "block") map.fire("mousemove", e); };   // the readout follows an hour change / the late-arriving hourly rates
 map.on("mousemove", e => {
-  const tip = $("tip"); if (!CUR.P || !CUR.G) { tip.style.display = "none"; return; }
+  window.__lastMM = e; const tip = $("tip"); if (!CUR.P || !CUR.G) { tip.style.display = "none"; return; }
   const { lng, lat } = e.lngLat; let v = GL.cat ? sampleCat(CUR.G, CUR.F, lat, lng, GL.cm0) : sampleAt(CUR.G, CUR.F, lat, lng, false);
   let srcG = CUR.G, srcD = CUR.D;
   if (!(v === v) && CUR.G1) { v = GL.cat ? sampleCat(CUR.G1, CUR.F1, lat, lng, GL.cm1) : sampleAt(CUR.G1, CUR.F1, lat, lng, false); srcG = CUR.G1; srcD = CUR.D1; }
@@ -570,6 +572,7 @@ map.on("mousemove", e => {
   if (GL.cat || CUR.pid === "ptype") {   // 12-09: precip type hover shows type and rate, same wording as the regular maps
     const c = Math.round(v), t = ["Rain", "Snow", "Sleet / mix", "Freezing rain"][c >> 4], b = c & 15;
     s = c < 1 || !t || !b ? "No precip" : `${t} \u00b7 ${["", "< 0.01", "0.01-0.02", "0.02-0.05", "0.05-0.1", "0.1-0.2", "0.2-0.4", "0.4+", "0.4+"][b] || ""} in/h`;
+    { const rt = parent.__ptRateText && parent.__ptRateText(srcD, v, arr => sampleAt(srcG, arr, lat, lng, false)); if (rt) s = rt; }   // 12-10 PM: hourly rate of the type under the pointer ("Snow 0.8 in/hr"), model fields (viewer.js ptRates)
   } else {
     s = (CUR.P.min_show != null && v < CUR.P.min_show) ? (CUR.pid === "refc" ? "No echo" : API.fmt(CUR.P, Math.max(0, v)) + API.units(CUR.pid)) : API.fmt(CUR.P, v) + API.units(CUR.pid);
   }
@@ -613,7 +616,7 @@ POIS.forEach(q => { if (q.kind === "pass" && !/\bpass$/i.test(q.n)) q.n += " Pas
 POIS.forEach(q => TWN.push(Object.assign({ poi: q.kind }, q)));
 // 12-09 2 PM (Benjamin): more place names as you zoom in: smaller towns / suburbs (GeoNames, Washington) and Seattle-area neighbourhoods, in zoom tiers (fz). Laid out AFTER every town / pass / peak,
 // so the base towns and their placement are exactly as before; same zoom-stable no-flicker rule. data/places_more.json by tools/fast/build_zoom_places.py (never Stimson Crossing / Shaker Church).
-const MORE = await fj("data/places_more.json").then(j => j.places, () => []);
+const MORE = await fj("data/places_more.json" + RDV).then(j => j.places, () => []);
 MORE.forEach(q => TWN.push(q.kind === "mj" ? Object.assign({ side: "r" }, q) : Object.assign({ sm: 1 }, q)));
 // 12-10 (Benjamin: "city names ... everywhere meaning all of the states"): US towns of 10,000+ outside the Pacific NW set (GeoNames, data/places_us.json, tools/fast/zoom_us_build/places_us_build.py): big cities (150k+) at normal size
 // from zoom 4.6 / 5.2, the rest in the smaller extra tier from 5.8 / 6.3 / 6.9 / 7.5; 1M+ cities are continental-view cities. Laid out AFTER everything else, so the Pacific NW placement is unchanged.
@@ -640,7 +643,7 @@ const ANCH = { r: (w, o = 6) => [o, -TH / 2], l: (w, o = 6) => [-o - w, -TH / 2]
 const ORDER = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
 function layoutTowns() {
   const nw = tw("888", 800) * 0.85 + 4;
-  for (const t of TL) { const pk = t.poi && PK[t.poi]; t.w = pk ? Math.ceil(tw(t.n, pk.wt) * pk.k + 4 + (pk.num ? nw * pk.k : 0)) : t.sm ? Math.ceil((tw(t.n, 600) + 4 + nw) * SMK) : Math.ceil(tw(t.n, 600) + 4 + nw); t.code = null; t.minZ = Infinity; }
+  for (const t of TL) { const pk = t.poi && PK[t.poi]; t.w = pk ? Math.ceil(tw(t.n, pk.wt) * pk.k + 4 + (pk.num ? nw * pk.k : 0)) : t.sm ? Math.ceil((tw(t.n, 600) + 4 + nw) * (t.k || SMK)) : Math.ceil(tw(t.n, 600) + 4 + nw); t.code = null; t.minZ = Infinity; }
   const SC = z => 512 * Math.pow(2, z), PAD = 2.5, steps = [0, 0.5, 1];
   const boxAt = (t, code, sc) => { const [dx, dy] = ANCH[code](t.w, t.o); const x = t.m.x * sc, y = t.m.y * sc; return [x + dx - PAD, y + dy - PAD, x + dx + t.w + PAD, y + dy + TH + PAD]; };
   const dotAt = (t, sc) => { const x = t.m.x * sc, y = t.m.y * sc, d = t.hb; return [x - d, y - d, x + d, y + d]; };
@@ -865,7 +868,7 @@ function mkTown(t) {
   const e = document.createElement("div"); e.className = "tw";
   const lab = document.createElement("div"); lab.className = "lab"; lab.style.height = TH + "px";
   lab.innerHTML = `<span class="nm"></span><b class="nv"></b>`; lab.firstChild.textContent = t.n;
-  let dot = document.createElement("i"); dot.className = "dot"; if (t.sm) e.classList.add("sm");
+  let dot = document.createElement("i"); dot.className = "dot"; if (t.sm) { e.classList.add("sm"); if (t.k) e.style.setProperty("--sk", t.k); }
   if (t.poi) { e.classList.add("poi", "poi-" + t.poi);
     if (PK[t.poi].tri) { const NS = "http://www.w3.org/2000/svg"; dot = document.createElementNS(NS, "svg"); dot.setAttribute("class", "mk tri"); dot.setAttribute("viewBox", "0 0 5.5 5.5");
       dot.innerHTML = '<polygon points="2.75,0.45 5.05,5.05 0.45,5.05" fill="#3b2a5c" stroke="#fff" stroke-width="0.9" stroke-linejoin="miter" stroke-miterlimit="10"/>'; }
@@ -1025,6 +1028,31 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
       for (const k of want) { if (T.has(k)) T.get(k).at = ++seq; else loadTile(k); }
       if (T.size > 30) { const old = [...T].filter(([k]) => !want.has(k)).sort((a, b) => a[1].at - b[1].at).slice(0, T.size - 30); for (const [k] of old) T.delete(k); dirty = true; setTimeout(() => dirty && rebuild(), 30); } };
     window.__roadEnsure = ensure; map.on("moveend", ensure); map.on("zoomend", ensure); ensure();
+    // ---- 12-10 PM (Benjamin: "a lot of roads aren't loading when I zoom in"): the numbered layer above only has Interstates / US / state routes, so county roads, the Mountain Loop Highway,
+    // forest roads and streets had nothing to draw at any zoom. Washington now also has secondary roads (S1200, 1 degree tiles, from zoom 8) and local / rural roads + 4WD trails (S1400 / S1500,
+    // 0.125 degree tiles, from zoom 10.5): data/us/wa (tools/fast/zoom_us_build/wa_roads_build.py, Census TIGER 2024). Same frame-normalised zoom thresholds as the numbered roads.
+    (async () => { try { const WI = await fj("data/us/wa/index.json" + RDV, { tries: 6 }), Q = WI.q || 1e5, MT = new Map(), mwant = new Set(), mbusy = new Set(); let mseq = 0, mdirty = false;
+      rm.addSource("rdm", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });
+      const MW = (w, z0, z1, w1) => ["interpolate", ["linear"], ["zoom"], z0, w * RS, z1, w1 * RS], first = "rds-state-casing";
+      const L2 = [["loc", "l", zv(10.4), 0.5, 1.15, 138, 0.5], ["sec", "s", zv(8.0), 0.8, 1.5, 152, 1.0]];
+      for (const [id, c, zlo, w0, w1, g, cw] of L2) {
+        rm.addLayer({ id: "rdm-" + id + "-casing", type: "line", source: "rdm", filter: ["==", ["get", "c"], c], layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": "rgba(18,20,26,0.6)", "line-width": MW(w0 + cw, zlo, zv(12.5), w1 + cw) } }, first);
+        rm.addLayer({ id: "rdm-" + id, type: "line", source: "rdm", filter: ["==", ["get", "c"], c], layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": `rgb(${g},${g + 4},${g + 14})`, "line-width": MW(w0, zlo, zv(12.5), w1) } }, first); }
+      const mrebuild = () => { mdirty = false; const fs = [];
+        for (const [, t] of MT) { const [ox, oy] = t.o; for (const d of t.d) { const co = []; let x = d[0], y = d[1]; co.push([ox + x / Q, oy + y / Q]); for (let i = 2; i < d.length; i += 2) { x += d[i]; y += d[i + 1]; co.push([ox + x / Q, oy + y / Q]); }
+            fs.push({ type: "Feature", properties: { c: t.c }, geometry: { type: "LineString", coordinates: co } }); } }
+        try { rm.getSource("rdm").setData({ type: "FeatureCollection", features: fs }); } catch (e) { /* map gone */ } window.__roadInfoWA = { tiles: MT.size, lines: fs.length }; };
+      const mload = async (c, k) => { const key = c + "_" + k; if (MT.has(key) || mbusy.has(key)) return; mbusy.add(key);
+        try { const d = await fj(`data/us/wa/${key}.json` + RDV, { tries: 8 }), n = WI[c].n, [ix, iy] = k.split("_").map(Number); MT.set(key, { c, d, o: [ix / n - 180, iy / n], at: ++mseq }); mdirty = true; setTimeout(() => mdirty && mrebuild(), 40); }
+        catch (e) { setTimeout(mensure, 4000); } finally { mbusy.delete(key); } };
+      const mensure = () => { const z = map.getZoom(), b = map.getBounds(), dx = (b.getEast() - b.getWest()) * 0.2, dy = (b.getNorth() - b.getSouth()) * 0.2; mwant.clear();
+        for (const [c, zlo] of [["s", zv(7.9)], ["l", zv(10.3)]]) { if (z < zlo) continue; const n = WI[c].n, T_ = WI[c].tiles;
+          const x0 = Math.floor((b.getWest() - dx + 180) * n), x1 = Math.floor((b.getEast() + dx + 180) * n), y0 = Math.floor((b.getSouth() - dy) * n), y1 = Math.floor((b.getNorth() + dy) * n);
+          if ((x1 - x0 + 1) * (y1 - y0 + 1) > 400) continue;
+          for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + "_" + y; if (T_[k]) { mwant.add(c + "_" + k); if (MT.has(c + "_" + k)) MT.get(c + "_" + k).at = ++mseq; else mload(c, k); } } }
+        const cap = [...MT].filter(([k]) => !mwant.has(k)); if (MT.size > 60 && cap.length) { cap.sort((a, b2) => a[1].at - b2[1].at); for (const [k] of cap.slice(0, Math.min(cap.length, MT.size - 60))) MT.delete(k); mdirty = true; setTimeout(() => mdirty && mrebuild(), 40); } };
+      window.__roadEnsureWA = mensure; map.on("moveend", mensure); map.on("zoomend", mensure); mensure();
+    } catch (e) { window.__loadErr = "wa roads: " + (e && e.message); } })();
     window.__shieldInfo = () => ({ n: (window.__roadInfo || {}).shields || 0, RS, z: map.getZoom() });
     window.__roadsOK = true;
   };
