@@ -1021,10 +1021,13 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
     // tiles: the ones around the view (+ one ring), kept in memory (at most 30), rebuilt into the sources when one arrives
     const T = new Map(), want = new Set(), busy = new Set(); let dirty = false, seq = 0;
     const CLS = { i: "interstate", u: "us", s: "state" }, ORD = { interstate: 0, us: 1, state: 2 };
+    let SHALL = []; const SHSEP = 1.3;
     const rebuild = () => { dirty = false; const rf = [], sf = [];
       for (const [, t] of T) { for (const r of t.r) rf.push({ type: "Feature", properties: { cls: CLS[r.c], ref: r.f, rank: r.k }, geometry: { type: "LineString", coordinates: r.p } });
         for (const q of t.s) { const k = q[1], m = (SI.files || {})[k]; if (m) sf.push({ type: "Feature", properties: { icon: "sh-" + k, cls: CLS[q[0]], o: ORD[CLS[q[0]]], rt: q[0] + ":" + k }, geometry: { type: "Point", coordinates: [q[2], q[3]] } }); } }
       SHALL = sf; placeShields();
+      try { rm.getSource("rds").setData({ type: "FeatureCollection", features: rf }); } catch (e) { /* map gone */ }
+      window.__roadInfo = { tiles: T.size, lines: rf.length, shields: sf.length, placed: window.__shieldPlaced }; };
     // 12-11 AM (Benjamin: "the road signs don't need to be repeated so often, just one highway label within a view is fine"): per route, keep the shield points at least
     // SHSEP screen px apart (about 1.3 frame widths, so a route shows about once per view), preferring points inside the view and nearest its centre; recomputed when the map settles.
     const placeShields = () => { if (!rm || !rm.getSource("shd")) return; const W = rmEl.clientWidth || innerWidth, H = rmEl.clientHeight || innerHeight, sep = SHSEP * Math.hypot(W, H);
@@ -1035,9 +1038,6 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
         const kept = []; for (const c of cand) { if (kept.every(k => Math.hypot(k.p.x - c.p.x, k.p.y - c.p.y) >= sep)) kept.push(c); }
         for (const c of kept) out.push(c.f); }
       try { rm.getSource("shd").setData({ type: "FeatureCollection", features: out }); } catch (e) { /* map gone */ } window.__shieldPlaced = out.length; };
-      try { rm.getSource("rds").setData({ type: "FeatureCollection", features: rf }); } catch (e) { /* map gone */ }
-      window.__roadInfo = { tiles: T.size, lines: rf.length, shields: sf.length, placed: window.__shieldPlaced }; };
-    let SHALL = []; const SHSEP = 1.3;
     const loadTile = async key => { if (T.has(key) || busy.has(key)) return; busy.add(key);
       try { const t = await fj(`data/us/t_${key}.json` + RDV, { tries: 8 }); T.set(key, t); t.at = ++seq; dirty = true; setTimeout(() => dirty && rebuild(), 30); }
       catch (e) { setTimeout(ensure, 4000); } finally { busy.delete(key); } };
