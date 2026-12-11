@@ -11,7 +11,7 @@ const API = await new Promise(ok => { const t = () => { try { const a = parent !
 // 12-10 (Benjamin: roads / towns / model data "refuse to load sometimes in Studio"): every data fetch retries with backoff and a timeout, so one slow or dropped
 // request can never leave a frame empty. (A request that hangs used to stall the whole module; the map's load event could also fire before its listener existed.)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const RDV = "?v=20261210r3";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
+const RDV = "?v=20261211r4";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
 async function fj(url, o = {}) {
   const tries = o.tries || 7, tmo = o.timeout || 15000; let last;
   for (let i = 0; i < tries; i++) {
@@ -36,7 +36,7 @@ function gridOf(md, w, h) {
     const K = RE * F / Dm, rho0 = K / Math.pow(Math.tan(Math.PI / 4 + p1 / 2), n), L0 = lov * D2R;
     const fwd = (la, lo) => { const r = K / Math.pow(Math.tan(Math.PI / 4 + la * D2R / 2), n), t = n * (lo * D2R - L0); return [r * Math.sin(t), rho0 - r * Math.cos(t)]; };
     const [X0, Y0] = fwd(la0, lo0);
-    return { type: 1, a: [n, K, rho0, L0], b: [X0 + cr[2], Y0 + cr[0], 0, 0], w, h, ij: (la, lo) => { const [x, y] = fwd(la, lo); return [y - Y0 - cr[0], x - X0 - cr[2]]; } }; }
+    return { type: 1, a: [n, K, rho0, L0], b: [X0 + cr[2], Y0 + cr[0], 0, 0], w, h, ij: (la, lo) => { lo = ((lo + 180) % 360 + 360) % 360 - 180; const [x, y] = fwd(la, lo); return [y - Y0 - cr[0], x - X0 - cr[2]]; } }; }
   if (md.grid === "rotll") { const RL0 = 299.0, RT0 = -36.9303, DR = 0.1083, sp = Math.sin(35 * D2R), cp = Math.cos(35 * D2R);
     return { type: 2, a: [sp, cp, RL0 + cr[2] * DR, RT0 + cr[0] * DR], b: [DR, 247, 0, 0], w, h,
       ij: (la, lo) => { const lam = (lo - 247) * D2R, ph = la * D2R, cph = Math.cos(ph);
@@ -106,7 +106,7 @@ const NA_MINZ = (() => { const st = $("stage"), w = st.clientWidth || innerWidth
 const p0 = mc(-136, 56), p1 = mc(-66, 24);   // 12-10: the continental city block now spans the lower 48
 const CAMK = "zoom:cam:" + (frame || "web");
 let cam = null; try { cam = JSON.parse(localStorage.getItem(CAMK) || "null"); } catch (e) { cam = null; }
-const map = new maplibregl.Map({ container: "map", style, minZoom: NA_MINZ, maxZoom: 12.5, attributionControl: false, fadeDuration: 180, renderWorldCopies: false, dragRotate: false, pitchWithRotate: false,
+const map = new maplibregl.Map({ container: "map", style, minZoom: NA_MINZ, maxZoom: 12.5, attributionControl: false, fadeDuration: 180, renderWorldCopies: true, dragRotate: false, pitchWithRotate: false,
   canvasContextAttributes: { preserveDrawingBuffer: true }, // Save image reads the map canvas
   ...(cam && isFinite(cam.z) ? { center: cam.c, zoom: cam.z } : { bounds: frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3], fitBoundsOptions: { padding: 10 } }) });
 const FULLB = frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3];
@@ -133,6 +133,7 @@ in vec2 v_m; out vec4 o;
 const float PI = 3.141592653589793, D2R = 0.017453292519943295;
 vec2 proj(int t, vec4 A, vec4 B, float la, float lo){
   if (t == 0) return vec2((90.0 - la) / A.x - A.y, mod(lo + 360.0, 360.0) / A.x - A.z);
+  lo = mod(lo + 180.0, 360.0) - 180.0;   // 12-11 AM: wrapped world copies (lon +- 360)
   if (t == 1) { float r = A.y / pow(tan(PI / 4.0 + la * D2R / 2.0), A.x), th = A.x * (lo * D2R - A.w); return vec2(A.z - r * cos(th) - B.y, r * sin(th) - B.x); }
   float lam = (lo - B.y) * D2R, ph = la * D2R, cph = cos(ph);
   float rl = atan(cph * sin(lam), A.x * cph * cos(lam) + A.y * sin(ph)) / D2R, rt = asin(clamp(A.x * sin(ph) - A.y * cph * cos(lam), -1.0, 1.0)) / D2R;
@@ -198,7 +199,7 @@ const layer = { id: "wx", type: "custom", renderingMode: "2d",
     this.buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
     const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
     this.t0 = tex(); this.t1 = tex(); this.tl = tex(); this.tc = tex();
-    const B0 = mc(-180, 84), B1 = mc(-1, -5); this.box = [B0.x, B0.y, B1.x, B1.y];
+    const B0 = mc(-180, 84), B1 = mc(-1, -5); this.box = [B0.x, B0.y, 1, B1.y]; this.boxW = [B0.x - 1, B0.y, B0.x, B1.y]; this.boxE = [1, B0.y, 2, B1.y];   // 12-11 AM (Benjamin: pan around the globe both ways): the world copies west of -180 and east of 180, each a full turn
     if (this._pending) { this._pending(); this._pending = null; } },
   upF(t, w, h, data) { const gl = this.gl; gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, w, h, 0, gl.RED, gl.FLOAT, data); },
   upC(cols) { const gl = this.gl, px = new Uint8Array(cols.length * 4); cols.forEach((c, k) => px.set([c[0], c[1], c[2], 255], k * 4));
@@ -215,6 +216,9 @@ const layer = { id: "wx", type: "custom", renderingMode: "2d",
     [[this.t0, "u_g0"], [GL.g1 ? this.t1 : this.t0, "u_g1"], [this.tl, "u_lv"], [this.tc, "u_cl"]].forEach(([t, n], k) => { gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(U(n), k); });
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf); const al = gl.getAttribLocation(p, "a"); gl.enableVertexAttribArray(al); gl.vertexAttribPointer(al, 2, gl.FLOAT, false, 0, 0);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    // 12-11 AM: draw the same weather on the world copy west of the dateline (the shader turns mercator x < 0 into lon < -180, which the grids read as lon + 360)
+    { const wb = map.getBounds(); if (wb.getWest() < -180) { gl.uniform4f(U("u_box"), ...this.boxW); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+      if (wb.getEast() > 180) { gl.uniform4f(U("u_box"), ...this.boxE); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); } }
   } };
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const toTex = F => { const o = new Float32Array(F.length); for (let k = 0; k < F.length; k++) { const v = F[k]; o[k] = v === v && isFinite(v) ? v : NODATA; } return o; };
@@ -508,7 +512,7 @@ function drawOverlays() {
     const items = [];
     for (let gy = Math.ceil(y0 / step) * step; gy < y0 + H + step; gy += step) for (let gx = Math.ceil(x0 / step) * step; gx < x0 + W + step; gx += step) {
       const X = gx - x0, Y = gy - y0; if (X < 4 || Y < 4 || X > W - 4 || Y > H - 4) continue;
-      const ll = map.unproject([X, Y]), q = uvAt(B.src, ll.lat, ll.lng); if (!q) continue; items.push([X, Y, q[0], q[1], Math.hypot(q[0], q[1])]); }
+      const ll = map.unproject([X, Y]), q = uvAt(B.src, ll.lat, ((ll.lng + 180) % 360 + 360) % 360 - 180); if (!q) continue; items.push([X, Y, q[0], q[1], Math.hypot(q[0], q[1])]); }
     g.save(); g.lineJoin = "round"; g.lineCap = "round";
     if (B.gust) { const halo = Math.max(1.1, lw * 0.9); g.strokeStyle = g.fillStyle = "rgba(255,255,255,0.85)"; g.lineWidth = lw + halo;
       for (const [X, Y, u, v, sp] of items) barbGlyph(g, X, Y, u, v, sp, Lp); }
@@ -518,7 +522,7 @@ function drawOverlays() {
   }
   if (OVL.hl && CUR.G) {   // viewer.js paintHL: H blue / L red, isobar-label font (700 10 pt Montserrat, 3.2 pt white halo), number under the letter; stronger centre wins an overlap
     const pts = hlFor(zz), f = 10 * PXPT, boxes = [], mg = 16 * PXPT;
-    const ord = pts.map(q => { const p = map.project([q[0], q[1]]); return [p.x, p.y, q[2], q[3]]; }).filter(q => q[0] > mg && q[1] > mg && q[0] < W - mg && q[1] < H - mg)
+    const ord = pts.flatMap(q => { const out = []; for (const dl of [0, -360, 360]) { const p = map.project([q[0] + dl, q[1]]); if (p.x > -W && p.x < 2 * W) out.push([p.x, p.y, q[2], q[3]]); } return out; })   // 12-11 AM: wrapped world copies.filter(q => q[0] > mg && q[1] > mg && q[0] < W - mg && q[1] < H - mg)
       .sort((a, b) => Math.abs(b[2] - 1013) - Math.abs(a[2] - 1013));
     g.save(); g.font = `700 ${f}px Montserrat`; g.lineJoin = "round"; g.textAlign = "center";
     for (const [X, Y, v, hi] of ord) {
@@ -564,7 +568,7 @@ addEventListener("keydown", e => { if (e.key === "Escape") { try { if (parent !=
 window.__prxRefresh = () => { const e = window.__lastMM; if (e && $("tip").style.display === "block") map.fire("mousemove", e); };   // the readout follows an hour change / the late-arriving hourly rates
 map.on("mousemove", e => {
   window.__lastMM = e; const tip = $("tip"); if (!CUR.P || !CUR.G) { tip.style.display = "none"; return; }
-  const { lng, lat } = e.lngLat; let v = GL.cat ? sampleCat(CUR.G, CUR.F, lat, lng, GL.cm0) : sampleAt(CUR.G, CUR.F, lat, lng, false);
+  const lng = ((e.lngLat.lng + 180) % 360 + 360) % 360 - 180, lat = e.lngLat.lat; let v = GL.cat ? sampleCat(CUR.G, CUR.F, lat, lng, GL.cm0) : sampleAt(CUR.G, CUR.F, lat, lng, false);
   let srcG = CUR.G, srcD = CUR.D;
   if (!(v === v) && CUR.G1) { v = GL.cat ? sampleCat(CUR.G1, CUR.F1, lat, lng, GL.cm1) : sampleAt(CUR.G1, CUR.F1, lat, lng, false); srcG = CUR.G1; srcD = CUR.D1; }
   if (!(v === v)) { tip.style.display = "none"; return; }
@@ -975,12 +979,14 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
   // them) loaded as the map moves, with retry; Interstates alone from data/us/roads_over.json when zoomed far out. Visibility depends on the ground span per frame width
   // (ZADJ), so a 1080-wide vertical frame and a 1920-wide 16:9 frame show the same roads at the same span; nothing is hidden for being zoomed out "wider than the state" any more.
   const initRoads = async () => {
+    // 12-11 AM (Benjamin: pan around the globe both ways): on a wrapped world copy the bounds come back shifted by +-360; bring them back to -180..180
+    const nwb = b => { const w = b.getWest(), k = Math.floor((w + 180) / 360) * 360; return k ? { getWest: () => w - k, getEast: () => b.getEast() - k, getSouth: () => b.getSouth(), getNorth: () => b.getNorth() } : b; };
     const RS = frame === "916" ? 1920 / 1600 : frame === "169" ? 1920 / 1600 : Math.max(0.6, Math.max(innerWidth, innerHeight) / 1600);
     const ZADJ = Math.log2(1920 / Math.max(360, innerWidth)), zv = z => z - ZADJ;   // frame-normalised zoom thresholds
     window.__roadZ = { ZADJ, I: zv(3.6), T: zv(5.0), US: zv(6.0), ST: zv(6.7) };
     const [over, TI, SI] = await Promise.all([fj("data/us/roads_over.json" + RDV), fj("data/us/index.json" + RDV), fj("shields/shields_index.json" + RDV)]);
     if (rm) { try { rm.remove(); } catch (e) { /* never created */ } rm = null; rmEl.innerHTML = ""; }
-    rm = new maplibregl.Map({ container: rmEl, style: { version: 8, sources: {}, layers: [] }, interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: false, minZoom: NA_MINZ, maxZoom: 12.5,
+    rm = new maplibregl.Map({ container: rmEl, style: { version: 8, sources: {}, layers: [] }, interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: true, minZoom: NA_MINZ, maxZoom: 12.5,
       center: map.getCenter(), zoom: map.getZoom(), canvasContextAttributes: { preserveDrawingBuffer: true } });
     await new Promise(r => rm.loaded() ? r() : rm.once("load", r));
     const syncR = () => rm.jumpTo({ center: map.getCenter(), zoom: map.getZoom() });
@@ -1002,6 +1008,7 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
     rm.addSource("shd", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     rm.addLayer({ id: "shd", type: "symbol", source: "shd", minzoom: zv(5.4), layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": false, "icon-ignore-placement": false, "icon-padding": 14, "icon-optional": true,
       "symbol-sort-key": ["get", "o"] },
+      paint: { "icon-opacity": 0.5 },   // 12-11 AM (Benjamin: road signs "make it 50% transparent")
       filter: ["any", ["==", ["get", "cls"], "interstate"], ["all", ["==", ["get", "cls"], "us"], [">=", ["zoom"], zv(6.2)]], ["all", ["==", ["get", "cls"], "state"], [">=", ["zoom"], zv(7.4)]]] });
     const imgBusy = new Set();
     rm.on("styleimagemissing", e => { const id = e.id; if (!id.startsWith("sh-") || imgBusy.has(id)) return; imgBusy.add(id); const k = id.slice(3), meta = (SI.files || {})[k]; if (!meta) return;
@@ -1016,25 +1023,38 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
     const CLS = { i: "interstate", u: "us", s: "state" }, ORD = { interstate: 0, us: 1, state: 2 };
     const rebuild = () => { dirty = false; const rf = [], sf = [];
       for (const [, t] of T) { for (const r of t.r) rf.push({ type: "Feature", properties: { cls: CLS[r.c], ref: r.f, rank: r.k }, geometry: { type: "LineString", coordinates: r.p } });
-        for (const q of t.s) { const k = q[1], m = (SI.files || {})[k]; if (m) sf.push({ type: "Feature", properties: { icon: "sh-" + k, cls: CLS[q[0]], o: ORD[CLS[q[0]]] }, geometry: { type: "Point", coordinates: [q[2], q[3]] } }); } }
-      try { rm.getSource("rds").setData({ type: "FeatureCollection", features: rf }); rm.getSource("shd").setData({ type: "FeatureCollection", features: sf }); } catch (e) { /* map gone */ }
-      window.__roadInfo = { tiles: T.size, lines: rf.length, shields: sf.length }; };
+        for (const q of t.s) { const k = q[1], m = (SI.files || {})[k]; if (m) sf.push({ type: "Feature", properties: { icon: "sh-" + k, cls: CLS[q[0]], o: ORD[CLS[q[0]]], rt: q[0] + ":" + k }, geometry: { type: "Point", coordinates: [q[2], q[3]] } }); } }
+      SHALL = sf; placeShields();
+    // 12-11 AM (Benjamin: "the road signs don't need to be repeated so often, just one highway label within a view is fine"): per route, keep the shield points at least
+    // SHSEP screen px apart (about 1.3 frame widths, so a route shows about once per view), preferring points inside the view and nearest its centre; recomputed when the map settles.
+    const placeShields = () => { if (!rm || !rm.getSource("shd")) return; const W = rmEl.clientWidth || innerWidth, H = rmEl.clientHeight || innerHeight, sep = SHSEP * Math.hypot(W, H);
+      const by = new Map(); for (const f of SHALL) { const a = by.get(f.properties.rt) || []; a.push(f); by.set(f.properties.rt, a); }
+      const out = [];
+      for (const [, arr] of by) { const cand = arr.map(f => { const p = rm.project(f.geometry.coordinates), inb = p.x >= -20 && p.x <= W + 20 && p.y >= -20 && p.y <= H + 20;
+          return { f, p, inb, d: Math.hypot(p.x - W / 2, p.y - H / 2) }; }).sort((a, b) => (b.inb - a.inb) || (a.d - b.d));
+        const kept = []; for (const c of cand) { if (kept.every(k => Math.hypot(k.p.x - c.p.x, k.p.y - c.p.y) >= sep)) kept.push(c); }
+        for (const c of kept) out.push(c.f); }
+      try { rm.getSource("shd").setData({ type: "FeatureCollection", features: out }); } catch (e) { /* map gone */ } window.__shieldPlaced = out.length; };
+      try { rm.getSource("rds").setData({ type: "FeatureCollection", features: rf }); } catch (e) { /* map gone */ }
+      window.__roadInfo = { tiles: T.size, lines: rf.length, shields: sf.length, placed: window.__shieldPlaced }; };
+    let SHALL = []; const SHSEP = 1.3;
     const loadTile = async key => { if (T.has(key) || busy.has(key)) return; busy.add(key);
       try { const t = await fj(`data/us/t_${key}.json` + RDV, { tries: 8 }); T.set(key, t); t.at = ++seq; dirty = true; setTimeout(() => dirty && rebuild(), 30); }
       catch (e) { setTimeout(ensure, 4000); } finally { busy.delete(key); } };
-    const ensure = () => { const z = map.getZoom(); if (z < zv(4.8)) return; const b = map.getBounds(), dx = (b.getEast() - b.getWest()) * 0.25, dy = (b.getNorth() - b.getSouth()) * 0.25;
+    const ensure = () => { const z = map.getZoom(); if (z < zv(4.8)) return; const b = nwb(map.getBounds()), dx = (b.getEast() - b.getWest()) * 0.25, dy = (b.getNorth() - b.getSouth()) * 0.25;
       const x0 = Math.floor((b.getWest() - dx - TI.lon0) / TI.tw), x1 = Math.floor((b.getEast() + dx - TI.lon0) / TI.tw), y0 = Math.floor((b.getSouth() - dy - TI.lat0) / TI.th), y1 = Math.floor((b.getNorth() + dy - TI.lat0) / TI.th);
       want.clear(); for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + "_" + y; if (TI.tiles[k]) want.add(k); }
       for (const k of want) { if (T.has(k)) T.get(k).at = ++seq; else loadTile(k); }
       if (T.size > 30) { const old = [...T].filter(([k]) => !want.has(k)).sort((a, b) => a[1].at - b[1].at).slice(0, T.size - 30); for (const [k] of old) T.delete(k); dirty = true; setTimeout(() => dirty && rebuild(), 30); } };
     window.__roadEnsure = ensure; map.on("moveend", ensure); map.on("zoomend", ensure); ensure();
+    let sht = 0; map.on("moveend", () => { clearTimeout(sht); sht = setTimeout(placeShields, 60); });
     // ---- 12-10 PM (Benjamin: "a lot of roads aren't loading when I zoom in"): the numbered layer above only has Interstates / US / state routes, so county roads, the Mountain Loop Highway,
     // forest roads and streets had nothing to draw at any zoom. Washington now also has secondary roads (S1200, 1 degree tiles, from zoom 8) and local / rural roads + 4WD trails (S1400 / S1500,
     // 0.125 degree tiles, from zoom 10.5): data/us/wa (tools/fast/zoom_us_build/wa_roads_build.py, Census TIGER 2024). Same frame-normalised zoom thresholds as the numbered roads.
     (async () => { try { const WI = await fj("data/us/wa/index.json" + RDV, { tries: 6 }), Q = WI.q || 1e5, MT = new Map(), mwant = new Set(), mbusy = new Set(); let mseq = 0, mdirty = false;
       rm.addSource("rdm", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });
       const MW = (w, z0, z1, w1) => ["interpolate", ["linear"], ["zoom"], z0, w * RS, z1, w1 * RS], first = "rds-state-casing";
-      const L2 = [["loc", "l", zv(10.4), 0.5, 1.15, 138, 0.5], ["sec", "s", zv(8.0), 0.8, 1.5, 152, 1.0]];
+      const L2 = [["loc", "l", zv(12.0), 0.5, 1.15, 138, 0.5], ["sec", "s", zv(8.0), 0.8, 1.5, 152, 1.0]];   // 12-11 AM (Benjamin: smallest roads "don't all appear unless I am super zoomed in"): local / residential from 12.0 (map max zoom 12.5), was 10.4
       for (const [id, c, zlo, w0, w1, g, cw] of L2) {
         rm.addLayer({ id: "rdm-" + id + "-casing", type: "line", source: "rdm", filter: ["==", ["get", "c"], c], layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": "rgba(18,20,26,0.6)", "line-width": MW(w0 + cw, zlo, zv(12.5), w1 + cw) } }, first);
         rm.addLayer({ id: "rdm-" + id, type: "line", source: "rdm", filter: ["==", ["get", "c"], c], layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": `rgb(${g},${g + 4},${g + 14})`, "line-width": MW(w0, zlo, zv(12.5), w1) } }, first); }
@@ -1045,8 +1065,8 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
       const mload = async (c, k) => { const key = c + "_" + k; if (MT.has(key) || mbusy.has(key)) return; mbusy.add(key);
         try { const d = await fj(`data/us/wa/${key}.json` + RDV, { tries: 8 }), n = WI[c].n, [ix, iy] = k.split("_").map(Number); MT.set(key, { c, d, o: [ix / n - 180, iy / n], at: ++mseq }); mdirty = true; setTimeout(() => mdirty && mrebuild(), 40); }
         catch (e) { setTimeout(mensure, 4000); } finally { mbusy.delete(key); } };
-      const mensure = () => { const z = map.getZoom(), b = map.getBounds(), dx = (b.getEast() - b.getWest()) * 0.2, dy = (b.getNorth() - b.getSouth()) * 0.2; mwant.clear();
-        for (const [c, zlo] of [["s", zv(7.9)], ["l", zv(10.3)]]) { if (z < zlo) continue; const n = WI[c].n, T_ = WI[c].tiles;
+      const mensure = () => { const z = map.getZoom(), b = nwb(map.getBounds()), dx = (b.getEast() - b.getWest()) * 0.2, dy = (b.getNorth() - b.getSouth()) * 0.2; mwant.clear();
+        for (const [c, zlo] of [["s", zv(7.9)], ["l", zv(11.9)]]) { if (z < zlo) continue; const n = WI[c].n, T_ = WI[c].tiles;
           const x0 = Math.floor((b.getWest() - dx + 180) * n), x1 = Math.floor((b.getEast() + dx + 180) * n), y0 = Math.floor((b.getSouth() - dy) * n), y1 = Math.floor((b.getNorth() + dy) * n);
           if ((x1 - x0 + 1) * (y1 - y0 + 1) > 400) continue;
           for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + "_" + y; if (T_[k]) { mwant.add(c + "_" + k); if (MT.has(c + "_" + k)) MT.get(c + "_" + k).at = ++mseq; else mload(c, k); } } }
