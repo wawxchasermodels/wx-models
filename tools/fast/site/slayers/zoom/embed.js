@@ -89,6 +89,8 @@ for (const L of style.layers) if (L.type === "line" && L["source-layer"] === "tr
 // 12-09 PM (Benjamin): the land is one steady colour: the basemap's park / national forest / landcover / landuse / building / aeroway fills are not drawn (water, roads, borders and labels stay)
 for (const L of style.layers) if ((L.type === "fill" || L.type === "fill-extrusion") && L["source-layer"] !== "water") L.layout = Object.assign(L.layout || {}, { visibility: "none" });
 const TXT = frame ? (frame === "916" ? 1.65 : 1.5) : 1;
+const PH = !frame && innerWidth < 700 ? 0.78 : 1;   // 12-11 (Benjamin t3966u): phone view outside Studio: town names, numbers and dots about a fifth smaller, less crowded; Studio frames and desktop unchanged
+if (PH < 1) document.body.classList.add("phone");
 const scaleSize = (v, k) => typeof v === "number" ? v * k : Array.isArray(v) && (v[0] === "interpolate" || v[0] === "step") && Array.isArray(v[2]) && v[2][0] === "zoom"
   ? v.map((x, i) => (i >= 3 && typeof x === "number" && ((v[0] === "interpolate" && (i - 3) % 2 === 1) || (v[0] === "step" && (i - 3) % 2 === 0))) ? x * k : x)
   : v && v.stops ? Object.assign({}, v, { stops: v.stops.map(([z, x]) => [z, typeof x === "number" ? x * k : x]) }) : v;
@@ -546,6 +548,7 @@ function header(z) {
   $("title").textContent = z.title; $("valid").textContent = `${z.vtitle}  ·  F+${z.f}`;
   { const h = $("title"), room = innerWidth - (frame === "916" ? 60 : frame === "169" ? 120 : 60); h.style.fontSize = ""; h.style.whiteSpace = "nowrap";   // 12-09: one line, like the other Studio frames' titles
     const w = h.scrollWidth, fs = parseFloat(getComputedStyle(h).fontSize); if (w > room && fs) h.style.fontSize = Math.max(fs * 0.55, Math.floor(fs * room / w)) + "px"; }
+  try { readUI(); } catch (e) {}
   const cr = API.credit(z.pid, CUR.P || {}); $("cred").textContent = [...cr, "Map: OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors"].join("  ");
 }
 function tickTxt(v) { return Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v)) : String(+v.toFixed(2)); }
@@ -633,7 +636,7 @@ const MAJOR = t => !t.poi && !t.sm && (t.fz === 0 && (/^(Seattle|Portland|Spokan
 for (const t of TWN) { if (t.poi === "pass" || t.poi === "peak") t.fz = ZTOWN; else if (!t.poi && !t.sm && !t.us && !MAJOR(t)) t.fz = Math.max(t.fz || 0, ZTOWN); }
 const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 try { await Promise.race([Promise.all([document.fonts.load("600 12px Montserrat"), document.fonts.load("800 12px Montserrat")]), sleep(2500)]); } catch (e) {}   // 12-10: never wait on the font network forever
-const TFS = 12.5 * TXT, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
+const TFS = 12.5 * TXT * PH, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
 tOv.style.setProperty("--tfs", TFS + "px"); tOv.style.setProperty("--th", TH + "px");
 const mctx = document.createElement("canvas").getContext("2d");
 // 12-09 1:40 PM (Benjamin): passes / peaks = the regular maps' plum triangle (marker 4.6 pt, white edge 0.9 pt, in the same pt scale as the town name 9.5 pt = TFS)
@@ -642,14 +645,14 @@ const PK = { pass: { k: 0.842, wt: 600, num: true, tri: true }, peak: { k: 0.842
 const UPT = PXPT;   // one regular-map point in px at this frame's scale (9:16 2.295, 16:9 1.751, main = stage height / 1050 * 100 / 72)
 tOv.style.setProperty("--upt", UPT + "px");
 const SMK = 0.88;   // the extra tiers' labels are a bit smaller than a town name
-for (const t of TL) { t.o = t.sm ? 5 : 6; t.hb = t.sm ? 3.6 : 4.5; const pk = t.poi && PK[t.poi]; if (pk) { if (pk.tri) { const tri = 4.6 * UPT; t.o = Math.round((tri / 2 + 0.45 * UPT + 3) * 10) / 10; t.hb = tri / 2 + 0.9; } else { t.o = 6; t.hb = 3.6; } } }
+for (const t of TL) { t.o = (t.sm ? 5 : 6) * PH; t.hb = (t.sm ? 3.6 : 4.5) * PH; const pk = t.poi && PK[t.poi]; if (pk) { if (pk.tri) { const tri = 4.6 * UPT; t.o = Math.round((tri / 2 + 0.45 * UPT + 3) * 10) / 10; t.hb = tri / 2 + 0.9; } else { t.o = 6 * PH; t.hb = 3.6 * PH; } } }
 const tw = (txt, wt) => { mctx.font = `${wt} ${TFS}px Montserrat, system-ui, sans-serif`; return mctx.measureText(txt).width; };
 const ANCH = { r: (w, o = 6) => [o, -TH / 2], l: (w, o = 6) => [-o - w, -TH / 2], a: (w, o = 6) => [-w / 2, -(o - 1) - TH], b: (w, o = 6) => [-w / 2, o - 1], ar: (w, o = 6) => [o - 2, -3 - TH], al: (w, o = 6) => [-(o - 2) - w, -3 - TH], br: (w, o = 6) => [o - 2, 3], bl: (w, o = 6) => [-(o - 2) - w, 3] };
 const ORDER = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
 function layoutTowns() {
   const nw = tw("888", 800) * 0.85 + 4;
   for (const t of TL) { const pk = t.poi && PK[t.poi]; t.w = pk ? Math.ceil(tw(t.n, pk.wt) * pk.k + 4 + (pk.num ? nw * pk.k : 0)) : t.sm ? Math.ceil((tw(t.n, 600) + 4 + nw) * (t.k || SMK)) : Math.ceil(tw(t.n, 600) + 4 + nw); t.code = null; t.minZ = Infinity; }
-  const SC = z => 512 * Math.pow(2, z), PAD = 2.5, steps = [0, 0.5, 1];
+  const SC = z => 512 * Math.pow(2, z), PAD = PH < 1 ? 4 : 2.5, steps = [0, 0.5, 1];
   const boxAt = (t, code, sc) => { const [dx, dy] = ANCH[code](t.w, t.o); const x = t.m.x * sc, y = t.m.y * sc; return [x + dx - PAD, y + dy - PAD, x + dx + t.w + PAD, y + dy + TH + PAD]; };
   const dotAt = (t, sc) => { const x = t.m.x * sc, y = t.m.y * sc, d = t.hb; return [x - d, y - d, x + d, y + d]; };
   const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -930,8 +933,8 @@ function setTownNumbers() {
     t.hide = hide; t.val = txt; if (t.el && t.txt !== txt) { t.nv.textContent = txt; t.txt = txt; } }
   map.triggerRepaint();
 }
-let tzW = 0, tzH = 0, UIR = [];
-function readUI() { const o = map.getContainer().getBoundingClientRect(); UIR = [".hd", ".maplibregl-ctrl-group"].map(q => document.querySelector(q)).filter(e => e && e.offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }); }
+let tzW = 0, tzH = 0, UIR = [], HDR = null;   // HDR: the title block (outside Studio) - no town dot is drawn under it
+function readUI() { const o = map.getContainer().getBoundingClientRect(); { const he = document.querySelector(".hd"); if (!frame && he && he.offsetParent !== null) { const r = he.getBoundingClientRect(); const nh = { l: r.left - o.left - 4, r: r.right - o.left + 4, t: r.top - o.top - 4, b: r.bottom - o.top + 4 }; if (!HDR || Math.abs(HDR.r - nh.r) > 1 || Math.abs(HDR.b - nh.b) > 1) { HDR = nh; try { map.triggerRepaint(); } catch (e) {} } } else HDR = null; } UIR = [".hd", ".maplibregl-ctrl-group"].map(q => document.querySelector(q)).filter(e => e && e.offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }); }
 setInterval(readUI, 1000); addEventListener("resize", readUI); setTimeout(readUI, 0); addEventListener("resize", () => { try { drawStudioKey(); } catch (e) {} });
 function codeOf(t, z) { return (t.lowCode && z < 4.6 - 1e-6) ? t.lowCode : t.code; }
 function placeTowns() {
@@ -942,6 +945,7 @@ function placeTowns() {
     if (!t.hide && z >= (t.lowZ ?? t.minZ) - 1e-6) {
       const p = map.project([t.lon, t.lat]);
       if (KEYBOX && p.x >= KEYBOX[0] && p.x <= KEYBOX[2] && p.y >= KEYBOX[1] + 4 && p.y <= KEYBOX[3]) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the on-map key is not drawn (the Studio frames stop towns above the key)
+      if (HDR && p.x >= HDR.l && p.x <= HDR.r && p.y >= HDR.t && p.y <= HDR.b) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the title block is not drawn (outside Studio)
       if (p.x >= 0 && p.x <= tzW && p.y >= 0 && p.y <= tzH) {
         if (!t.el) { mkTown(t); t.nv.textContent = t.val || ""; t.txt = t.val; }
         const code = codeOf(t, z); if (t.curCode !== code) { t.curCode = code; const [ax, ay] = ANCH[code](t.w, t.o), lf = code === "l" || code === "al" || code === "bl", ct = code === "a" || code === "b";
@@ -969,7 +973,7 @@ function placeTowns() {
           }
           if (!moved) break;
         }
-        V.push({ t, p, x0: x0 + sx, y0: y0 + sy, sx, sy }); show = true;
+        if (HDR && inR(x0 + sx, y0 + sy, t.w, TH, HDR, 0)) { show = false; } else { V.push({ t, p, x0: x0 + sx, y0: y0 + sy, sx, sy }); show = true; }   // outside Studio a label that still touches the title block after sliding is not drawn
       }
     }
     if (t.el && show !== t.on) { t.el.classList.toggle("on", show); t.on = show; if (!show) t.el.style.transform = "translate3d(-9999px,0,0)"; }
@@ -1128,11 +1132,11 @@ window.__zoomSnapshot = async () => {
   drawOverlays(); g.drawImage(ov, 0, 0, W, H); g.scale(dpr, dpr);
   const o = $("stage").getBoundingClientRect(), cs = e => getComputedStyle(e).font;
   for (const t of TLP) { if (!t.on || !t.el) continue; const d = t.el.querySelector(".dot, .mk").getBoundingClientRect(), l = t.lab.getBoundingClientRect(), cf = getComputedStyle(t.lab), fpx = parseFloat(cf.fontSize), cx = d.left - o.left + d.width / 2, cy = d.top - o.top + d.height / 2;
-    const nm = t.n, nv = t.txt || "", y = l.top - o.top + l.height / 2; let x = l.left - o.left; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3.2; g.strokeStyle = "#fff"; g.fillStyle = cf.color;
+    const nm = t.n, nv = t.txt || "", y = l.top - o.top + l.height / 2; let x = l.left - o.left; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3.2 * PH; g.strokeStyle = "#fff"; g.fillStyle = cf.color;
     g.font = `${cf.fontStyle} ${cf.fontWeight} ${fpx}px Montserrat`; g.strokeText(nm, x, y); g.fillText(nm, x, y); x += g.measureText(nm).width + 4;
     if (nv) { g.font = `${cf.fontStyle} 800 ${fpx}px Montserrat`; g.strokeText(nv, x, y); g.fillText(nv, x, y); }
     if (t.poi && PK[t.poi].tri) { const u = UPT; g.beginPath(); g.moveTo(cx, cy - 2.3 * u); g.lineTo(cx + 2.3 * u, cy + 2.3 * u); g.lineTo(cx - 2.3 * u, cy + 2.3 * u); g.closePath(); g.lineJoin = "miter"; g.lineWidth = 0.9 * u; g.strokeStyle = "#fff"; g.fillStyle = "#3b2a5c"; g.fill(); g.stroke(); }
-    else { const r = t.poi || t.sm ? d.width / 2 : 3; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fillStyle = t.poi ? getComputedStyle(t.el.querySelector(".mk")).backgroundColor : "#1b1d22"; g.fill(); g.lineWidth = 1.3; g.strokeStyle = "#fff"; g.stroke(); } }
+    else { const r = t.poi || t.sm ? d.width / 2 : 3 * PH; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fillStyle = t.poi ? getComputedStyle(t.el.querySelector(".mk")).backgroundColor : "#1b1d22"; g.fill(); g.lineWidth = 1.3 * PH; g.strokeStyle = "#fff"; g.stroke(); } }
   const txt = (el, color) => { const r = el.getBoundingClientRect(); g.font = cs(el); g.fillStyle = color; g.textBaseline = "top"; g.shadowColor = "rgba(0,0,0,.7)"; g.shadowBlur = 6; g.fillText(el.textContent, r.left - o.left, r.top - o.top); g.shadowBlur = 0; };
   txt($("title"), "#fff"); txt($("valid"), "#f7a325");
   { const b = $("mdl"), r = b.getBoundingClientRect(); g.fillStyle = "#2f7df6"; g.beginPath(); g.roundRect(r.left - o.left, r.top - o.top, r.width, r.height, r.height / 2); g.fill(); g.font = cs(b); g.fillStyle = "#fff"; g.textBaseline = "middle"; g.textAlign = "center"; g.fillText(b.textContent, r.left - o.left + r.width / 2, r.top - o.top + r.height / 2); g.textAlign = "left"; txt($("runl"), "#fff"); }

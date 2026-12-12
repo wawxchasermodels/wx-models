@@ -65,6 +65,11 @@ body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{
 #towns .tw.poi-peak .lab{font-style:normal;font-weight:700;color:#1d1a2b}
 #towns .tw.poi-beach .lab,#towns .tw.poi-park .lab{font-style:normal;font-weight:600;font-size:calc(var(--tfs) * 0.78);-webkit-text-stroke-width:2.8px}
 #towns .tw.poi-beach .lab{color:#0d5f70}#towns .tw.poi-park .lab{color:#2a5d2e}
+/* 12-11 (Benjamin t3966u): phone view outside Studio - smaller town dots and outlines to go with the smaller names */
+body.phone #towns .dot{left:-2.4px;top:-2.4px;width:4.8px;height:4.8px;box-shadow:0 0 0 1px #fff}
+body.phone #towns .tw.sm .dot{left:-1.9px;top:-1.9px;width:3.8px;height:3.8px;box-shadow:0 0 0 .9px #fff}
+body.phone #towns .lab{-webkit-text-stroke-width:2.5px}
+body.phone #towns .tw.poi-beach .lab,body.phone #towns .tw.poi-park .lab{-webkit-text-stroke-width:2.2px}
 #towns .tw.poi .mk.sp{width:max(5px,calc(var(--tfs) * 0.3));height:max(5px,calc(var(--tfs) * 0.3));box-shadow:0 0 0 1.2px #fff}
 #towns .tw.poi-beach .mk.sp{border-radius:50%;background:#0d7f95}#towns .tw.poi-park .mk.sp{border-radius:1px;background:#2f7a35}
 </style></head>
@@ -75,5 +80,5 @@ body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{
   <div id="tip"></div><div id="msg"></div>
   <div class="cred" id="cred"></div>
 </div>
-<script type="module" src="embed.js?v=20261211zm15"></script>
+<script type="module" src="embed.js?v=20261211zm16"></script>
 </body></html>
