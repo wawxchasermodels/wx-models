@@ -723,7 +723,11 @@ async function boot() {
   $("prev").onclick = () => go(-1); $("next").onclick = () => go(1);
   $("play").onclick = () => { if (S.timer) { clearInterval(S.timer); S.timer = null; $("play").textContent = "Play"; }
                               else { S.timer = setInterval(() => go(1, true), 250); $("play").textContent = "Stop"; } };
-  addEventListener("keydown", e => { if (e.key === "Escape") mgClose(); if (MG.open) return; if (e.key === "ArrowRight") go(1); if (e.key === "ArrowLeft") go(-1); });
+  // 12-12 (Benjamin: holding an arrow key should "smoothly run through all the available hours"): a held key steps one hour per repeat but never
+  // queues ahead of the screen (a repeat while the last hour is still being put up is dropped, so every hour is shown in turn instead of
+  // stalling and jumping), and the hour bar's own arrow-key handling is turned off so a focused bar no longer moves two hours per press.
+  addEventListener("keydown", e => { if (e.key === "Escape") mgClose(); if (MG.open) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const tg = e.target; if (tg && tg.id === "step") e.preventDefault(); if (/^(INPUT|SELECT|TEXTAREA)$/.test((tg && tg.tagName) || "") && tg.id !== "step" && tg.type !== "checkbox") return; stepKey(e.key, e.repeat); } });
   if (S.zoomable) zoomSet(true);
   await draw(); loadNote(); setInterval(refreshPartial, 60e3);
   // ?mg= / ?obs= open the panel once (meteograms page "Pass Forecaster" tab links to ./?mg=pass) and are then dropped from the
@@ -1259,6 +1263,7 @@ function setLists() {   // products this run carries (all their fields present),
   S.runMenu && S.runMenu();   // 11-03 (t2228u): Runs picker follows the open tab
 }
 function fill(sel, opts, cur) { sel.innerHTML = opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join(""); }
+function stepKey(k, rep) { if (rep && (S.busy || rafOn)) return; go(k === "ArrowRight" ? 1 : -1); }
 function go(d, wrap) { const n = S.runs[S.run].steps.length; S.i = wrap ? (S.i + d + n) % n : Math.min(n - 1, Math.max(0, S.i + d)); $("step").value = S.i; draw(); }
 
 // ---------------------------------------------------------------- static per view
@@ -2049,7 +2054,7 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
     for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); } for (let d = 13; d < steps.length; d++) add(i + d); for (let d = 13; d < steps.length; d++) add(i - d); }
   if (S.pre) S.pre.cancel = true; const job = S.pre = { cancel: false };
   let k = 0; const next = () => { if (job.cancel || k >= order.length) return; const f = steps[order[k++]].f; productFields(run, pid, f).then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null)).then(next, next); };
-  for (let c = 0; c < 3; c++) next();
+  for (let c = 0; c < 6; c++) next();   // 12-12: 6 downloads at a time (was 3): a whole run is ready about twice as fast
 }
 
 // Gust display integers (t3424u, same 11-08 caution rule as obs gust maps): floor of the
@@ -3744,7 +3749,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261211zm17";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261212zm18";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
@@ -3804,5 +3809,5 @@ window.__zoomAPI = {
   tickText: (v, P) => keyTickText(v, P),
   smooth: pid => !!(S.smooth && SMOOTH_PIDS.test(pid)), ptraw: () => !!Q.get("ptraw"),
   steps: run => { const R_ = S.runs[run]; return R_ && R_.steps ? R_.steps.map(x => x.f) : []; },
-  key(e) { if (e === "ArrowRight") go(1); else if (e === "ArrowLeft") go(-1); else if (e === " ") $("play").click(); },
+  key(e, rep) { if (e === "ArrowRight" || e === "ArrowLeft") stepKey(e, rep); else if (e === " ") $("play").click(); },
 };

@@ -11,7 +11,7 @@ const API = await new Promise(ok => { const t = () => { try { const a = parent !
 // 12-10 (Benjamin: roads / towns / model data "refuse to load sometimes in Studio"): every data fetch retries with backoff and a timeout, so one slow or dropped
 // request can never leave a frame empty. (A request that hangs used to stall the whole module; the map's load event could also fire before its listener existed.)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const RDV = "?v=20261211r4";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
+const RDV = "?v=20261212r5";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
 async function fj(url, o = {}) {
   const tries = o.tries || 7, tmo = o.timeout || 15000; let last;
   for (let i = 0; i < tries; i++) {
@@ -234,14 +234,18 @@ const texOf = F => texCache.get(F) || (texCache.set(F, toTex(F)), texCache.get(F
 const CUR = { key: "", z: null, P: null, G: null, F: null, G1: null, F1: null, md: null };
 let applySeq = 0, mapLoaded = false, pend = null;
 function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.style.display = t ? "block" : "none"; }
-const BUN = new Map();   // hour bundles: key -> Promise (small LRU)
+const BUN = new Map();   // hour bundles: key -> Promise. 12-12 (Benjamin: "should be butter smooth"): every hour of the run is kept ready (was the last 20), bounded by memory
+const BSZ = new Map(), BUN_MAX = 260, BUN_BYTES = 420e6;
+function bTrim() { let tot = 0; for (const v of BSZ.values()) tot += v;
+  while (BUN.size > BUN_MAX || (tot > BUN_BYTES && BUN.size > 24)) { const k0 = BUN.keys().next().value; BUN.delete(k0); tot -= BSZ.get(k0) || 0; BSZ.delete(k0); } }
+window.__zoomBundlesReady = () => { try { const z = API.state(); if (!z) return 0; const pre = `${z.rk}/${z.pid}/`; let n = 0; for (const k of BSZ.keys()) if (k.startsWith(pre)) n++; return n; } catch (e) { return 0; } };
 const bkey = z => `${z.rk}/${z.pid}/${z.f}` + (z.smooth ? "/sm" : "") + (z.barbs ? "/b" : "");
 const idle = () => new Promise(r => { if (self.requestIdleCallback) requestIdleCallback(() => r(), { timeout: 80 }); else setTimeout(r, 0); });
 function bundleFor(z, urgent) {
   const k = bkey(z); let p = BUN.get(k); if (p) { BUN.delete(k); BUN.set(k, p); return p; }
   p = buildBundle(z, k, urgent); BUN.set(k, p); p.catch(() => { if (BUN.get(k) === p) BUN.delete(k); });   // a failed hour is never kept: the next ask tries again
-  while (BUN.size > 20) BUN.delete(BUN.keys().next().value);
-  return p;
+  p.then(b => { if (BUN.get(k) !== p) return; BSZ.set(k, (b.tex0 ? b.tex0.byteLength : 0) + (b.tex1 ? b.tex1.byteLength : 0) + 2e5); bTrim(); }, () => {});
+  bTrim(); return p;
 }
 async function buildBundle(z, key, urgent) {
   const md = API.model(z.run), P = API.prod(z.run, z.pid); if (!P) throw new Error("noprod");
@@ -260,19 +264,39 @@ async function buildBundle(z, key, urgent) {
   b.sk = sk;   // H / L for the zoom you are at; other zoom steps are worked out when you cross them
   return b;
 }
-const SRCKEY = { iso: "", frz: "" };
+const SRCKEY = { iso: "", frz: "" }, LINE_WAIT = 40;
 async function setLines(id, o, key) { const k = o ? key : ""; if (SRCKEY[id] === k) return; SRCKEY[id] = k; await setSrc(id, o ? o.fc : EMPTY_FC); }
-let pfJob = 0, pfTimer = null;
-function prefetch(z) {   // the hours around this one (nearest first, both directions) are prepared while you are not moving
-  clearTimeout(pfTimer); const job = ++pfJob; pfTimer = setTimeout(async () => {
+let pfJob = 0, pfTimer = null, pfKey = "", lastApplyT = 0, lastDir = 1, lastF = null;
+// 12-12 (Benjamin: "All of the data needs to load quickly"): as soon as a run / product is on screen every hour is downloaded and decoded (6 at a time,
+// nearest first) and then prepared (lines, H / L) one hour at a time while the page is idle, hours ahead in the direction you are moving first.
+// It used to prepare only the 8 hours either side, one at a time, and only after you stopped, so a held arrow key or a fast drag
+// kept hitting hours that still had to be downloaded (RRFS NA beyond the 3 km box) and contoured: 0.6 - 0.9 s stalls.
+function warm(z) {
+  const k = [z.rk, z.pid, z.smooth, z.barbs].join("|"); if (k === pfKey) return; pfKey = k;
+  let fs = []; try { fs = API.steps(z.run) || []; } catch (e) { return; } const i0 = Math.max(0, fs.indexOf(z.f)), q = [], seen = new Set();
+  for (let d = 0; d < fs.length; d++) for (const j of [i0 + d, i0 - d]) if (j >= 0 && j < fs.length && !seen.has(j)) { seen.add(j); q.push(fs[j]); }
+  // the page already downloads every hour of this product (viewer.js preload, 6 at a time); here only the RRFS NA hours that fill the map beyond the 3 km box
+  // (they used to be fetched only when an hour was reached), 2 at a time, and never while you are stepping (the screen gets the CPU first)
+  const one = async () => { while (q.length && pfKey === k) { while (performance.now() - lastApplyT < 250 && pfKey === k) await sleep(80); const f = q.shift(); try { await API.mate(z.run, z.pid, f); } catch (e) { /* no mate */ } await idle(); } };
+  for (let c = 0; c < 2; c++) one();
+}
+function prefetch(z) {
+  warm(z); clearTimeout(pfTimer); const job = ++pfJob; pfTimer = setTimeout(async () => {
     let fs = []; try { fs = API.steps(z.run) || []; } catch (e) { return; } const i0 = fs.indexOf(z.f); if (i0 < 0) return;
-    const order = []; for (let d = 1; d <= 8; d++) { if (i0 + d < fs.length) order.push(fs[i0 + d]); if (i0 - d >= 0) order.push(fs[i0 - d]); }
-    for (const f of order) { if (job !== pfJob) return; try { await bundleFor(Object.assign({}, z, { f }), false); } catch (e) { /* hour with no map */ } await idle(); }
-  }, 150);
+    const order = [], seen = new Set([i0]), add = j => { if (j >= 0 && j < fs.length && !seen.has(j)) { seen.add(j); order.push(j); } };
+    for (let d = 1; d <= 4; d++) add(i0 + d * lastDir); for (let d = 1; d <= 3; d++) add(i0 - d * lastDir);
+    for (let d = 5; d < fs.length; d++) { add(i0 + d * lastDir); add(i0 - d * lastDir); }
+    for (const j of order) { if (job !== pfJob) return;
+      // while you are stepping, only the next few hours ahead are prepared (the rest waits for a pause, so it never steals frames)
+      while (Math.abs(j - i0) > 4 && performance.now() - lastApplyT < 160) { await sleep(60); if (job !== pfJob) return; }
+      const zz = Object.assign({}, z, { f: fs[j] }); if (BSZ.has(bkey(zz))) continue;
+      try { await bundleFor(zz, false); } catch (e) { /* hour with no map */ } await idle(); }
+  }, 0);
 }
 async function apply(z) {
   if (!z) return; const key = bkey(z); if (key === CUR.key && GL.ready) { header(z); return; }
-  const my = ++applySeq; pfJob++;   // newest request wins; a prefetch in flight stops
+  const my = ++applySeq; pfJob++;   // newest request wins; a prefetch in flight stops (it restarts from the new hour once this one is on screen)
+  lastApplyT = performance.now(); if (lastF !== null && z.f !== lastF && CUR.z && CUR.z.pid === z.pid && CUR.z.run === z.run) lastDir = z.f > lastF ? 1 : -1; lastF = z.f;
   const md = API.model(z.run), P = API.prod(z.run, z.pid);
   if (!P) { showMsg("This product is not available for this model."); return; }
   let b = null, err = null;
@@ -287,7 +311,9 @@ async function apply(z) {
     window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, nodata: true, ready: true }; return; }
   if (!mapLoaded) { pend = z; return; }
   // lines first, then everything else in the same task
-  await Promise.all([setLines("iso", b.iso, b.key), setLines("frz", b.frz, b.key)]);
+  // 12-12: the lines' new tiles are waited for only briefly (they used to hold every hour step 65 - 125 ms, so the weather crawled while scrubbing);
+  // the lines are set right now and land a frame or two later at most. Newest hour still wins: a stale hour is never committed.
+  await Promise.race([Promise.all([setLines("iso", b.iso, b.key), setLines("frz", b.frz, b.key)]), sleep(LINE_WAIT)]);
   if (my !== applySeq) return;
   const { G, G1, mate, D } = b;
   showMsg("");
@@ -395,6 +421,19 @@ function frzFC(c) {
   one(c.G, c.D.fill, null); if (c.G1 && c.D1) one(c.G1, c.D1.fill, mateSkip(c.G1, c.G));
   return { fc: { type: "FeatureCollection", features: feats }, n: feats.length };
 }
+function seamBlend(G, F, G1, F1) {
+  const w = G.w, h = G.h, N = Math.max(6, Math.round(Math.min(w, h) / 14)), o = new Float32Array(F), inv = gridInv(G);
+  // distance in cells to the grid's edge or to its nearest missing point (RRFS 3 km has no data outside its own domain)
+  const dist = new Float32Array(w * h).fill(N);
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { const k = r * w + c; if (!(F[k] === F[k])) dist[k] = 0; else dist[k] = Math.min(N, r, c, h - 1 - r, w - 1 - c); }
+  for (let r = 0; r < h; r++) for (let c = 1; c < w; c++) { const k = r * w + c; dist[k] = Math.min(dist[k], dist[k - 1] + 1); }
+  for (let r = 0; r < h; r++) for (let c = w - 2; c >= 0; c--) { const k = r * w + c; dist[k] = Math.min(dist[k], dist[k + 1] + 1); }
+  for (let r = 1; r < h; r++) for (let c = 0; c < w; c++) { const k = r * w + c; dist[k] = Math.min(dist[k], dist[k - w] + 1); }
+  for (let r = h - 2; r >= 0; r--) for (let c = 0; c < w; c++) { const k = r * w + c; dist[k] = Math.min(dist[k], dist[k + w] + 1); }
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) { const k = r * w + c, d = dist[k], v = F[k]; if (d >= N || !(v === v)) continue;
+    const q = inv(r, c), m = sampleAt(G1, F1, q[1], q[0], false); if (!(m === m)) continue; const t = Math.max(0, d - 1) / (N - 1), sm = t * t * (3 - 2 * t); o[k] = m + (v - m) * sm; }
+  return o;
+}
 function isoFC(c) {
   const P = c.P, I = P && P.isobars, D = c.D; if (!I || !D || !D.iso || c.pid === "eswp") return null;
   const feats = [], sfx = I.suffix || "", t0 = performance.now();
@@ -402,7 +441,9 @@ function isoFC(c) {
     for (const [L, l] of contourLines(F, G.w, G.h, I.every, I.min ?? -Infinity, skip)) if (l.length > 3) {
       const co = []; for (let k = 0; k < l.length; k++) { if (k % 2 && k !== l.length - 1 && l.length > 40) continue; const q = inv(l[k][1], l[k][2]); co.push([Math.round(q[0] * 1e5) / 1e5, Math.round(q[1] * 1e5) / 1e5]); }
       feats.push({ type: "Feature", properties: { v: L, lab: String(Math.round(L * 10) / 10) + sfx }, geometry: { type: "LineString", coordinates: co } }); } };
-  one(c.G, D.iso, null);
+  // 12-12 (Benjamin: isobars "don't line up" where HRRR / RRFS 3 km ends and RRFS NA begins): near the edge of the fine grid its pressure is eased into
+  // the RRFS NA pressure (smoothstep over the outer band), so the fine grid's lines arrive at its edge exactly where the NA lines carry on
+  one(c.G, c.G1 && c.D1 && c.D1.iso ? seamBlend(c.G, D.iso, c.G1, c.D1.iso) : D.iso, null);
   if (c.G1 && c.D1 && c.D1.iso) one(c.G1, c.D1.iso, mateSkip(c.G1, c.G));
   return { fc: { type: "FeatureCollection", features: feats }, feats, I, ms: Math.round(performance.now() - t0), D, G: c.G, G1: c.G1, D1: c.D1 };
 }
@@ -567,7 +608,7 @@ function drawLegend(P, pid) {   // 12-09: same color widths (P.kw) and tick numb
     if (x - tw / 2 < lastR + fsz * 0.3) { e.remove(); continue; } lastR = x + tw / 2; }
 }
 addEventListener("keydown", e => { if (e.key === "Escape") { try { if (parent !== window && parent.__studioExit) parent.dispatchEvent(new parent.KeyboardEvent("keydown", { key: "Escape" })); } catch (err) { /* not in Studio */ } return; }   // 12-10 PM: Esc inside a Zoomable Studio frame goes to the Studio page (cancel a pin / panel, else leave Studio)
-  if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === " ") { e.preventDefault(); try { API.key(e.key); } catch (err) { /* page gone */ } } });
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === " ") { e.preventDefault(); try { API.key(e.key, e.repeat); } catch (err) { /* page gone */ } } });
 // hover readout
 window.__prxRefresh = () => { const e = window.__lastMM; if (e && $("tip").style.display === "block") map.fire("mousemove", e); };   // the readout follows an hour change / the late-arriving hourly rates
 map.on("mousemove", e => {
@@ -633,7 +674,11 @@ USP.forEach(q => { if (q.fz) q.fz += AREAADJ; });
 USP.forEach(q => TWN.push(q.kind === "mj" ? Object.assign({ side: "r", us: 1 }, q) : q.fz <= 5.4 ? Object.assign({ us: 1 }, q) : Object.assign({ sm: 1, us: 1 }, q)));   // "mj" = big cities for the continental view (a town like the others)
 // 12-09 PM (Benjamin): zoomed out wider than the state, only major cities (and no passes / peaks); the smaller towns come in as he zooms in to the state and beyond
 const MAJOR = t => !t.poi && !t.sm && (t.fz === 0 && (/^(Seattle|Portland|Spokane|Boise|Calgary|Salt Lake City|Yakima|Tri-Cities)$/.test(t.n) || t.main || t.n === "Kennewick" || t.n === "Bremerton" || (t.n === "Vancouver" && t.pop > 1e6) || t.kind === "mj"));
-for (const t of TWN) { if (t.poi === "pass" || t.poi === "peak") t.fz = ZTOWN; else if (!t.poi && !t.sm && !t.us && !MAJOR(t)) t.fz = Math.max(t.fz || 0, ZTOWN); }
+// 12-12 (Benjamin, zoomed far out: peak and pass names "pile on top of each other"): peaks and the main passes only from about state zoom (ZTOWN + 0.4),
+// the smaller passes from regional zoom (ZTOWN + 1.3), and they are never forced onto the map over other labels (collision decides, like the towns)
+const POI_MAJOR = /^(Snoqualmie|Stevens|White|Chinook|Blewett) Pass$/;
+for (const t of TWN) if (t.poi === "pass" || t.poi === "peak") t.pz = t.poi === "peak" || POI_MAJOR.test(t.n) ? ZTOWN + 0.4 : ZTOWN + 1.3;
+for (const t of TWN) { if (t.poi === "pass" || t.poi === "peak") t.fz = t.pz; else if (!t.poi && !t.sm && !t.us && !MAJOR(t)) t.fz = Math.max(t.fz || 0, ZTOWN); }
 const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 try { await Promise.race([Promise.all([document.fonts.load("600 12px Montserrat"), document.fonts.load("800 12px Montserrat")]), sleep(2500)]); } catch (e) {}   // 12-10: never wait on the font network forever
 const TFS = 12.5 * TXT * PH, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
@@ -673,7 +718,7 @@ function layoutTowns() {
           t.code = c; t.minZ = z; placed.push(t); for (const h of H) { h.add(boxAt(t, c, h.sc)); h.add(dotAt(t, h.sc)); } break;
         }
       }
-      if (!t.code && forceNow && (t.req || t.poi === "pass" || t.poi === "peak")) {   // a reference town never waits for more zoom: at the opening view it takes the side that touches the fewest neighbours
+      if (!t.code && forceNow && t.req && t.poi !== "pass" && t.poi !== "peak") {   // a reference town never waits for more zoom: at the opening view it takes the side that touches the fewest neighbours
         let best = null;
         for (const c of order) { const h = H[0], b = boxAt(t, c, h.sc); let n = 0; const seen = new Set(); for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const l = h.g.get(gx * 100003 + gy); if (l) for (const o of l) if (!seen.has(o) && hit(b, o)) { seen.add(o); n++; } } if (!best || n < best.n) best = { c, n }; }
         t.code = best.c; t.minZ = Math.min(z, zForce); t.forced = true; placed.push(t); for (const h of H) { h.add(boxAt(t, t.code, h.sc)); h.add(dotAt(t, h.sc)); }
@@ -810,10 +855,12 @@ const FRK = frame === "916" ? { k: "v", W: 1080, H: 1920, pad: 64, bot: 330 } : 
 let rm = null, KEYEXC = [];   // roads / shields map (created at load) and the key's rectangles (iframe px) it is clipped around
 const rmEl = document.createElement("div"); rmEl.id = "rmap"; rmEl.style.cssText = "position:absolute;inset:0;pointer-events:none"; map.getCanvasContainer().appendChild(rmEl);
 function setRoadMask() {
+  KEYEXC = [];   // 12-12 (Benjamin: "Don't hide the roads and towns in the bottom"): roads run under the key all the way to the frame edge, like the other maps
   const W = innerWidth, H = innerHeight, rs = KEYEXC.filter(r => r && r[2] > r[0] && r[3] > r[1]);
   if (!rs.length) { rmEl.style.clipPath = ""; return; }
   rmEl.style.clipPath = "polygon(evenodd, 0 0, " + W + "px 0, " + W + "px " + H + "px, 0 " + H + "px, 0 0" + rs.map(r => `, ${r[0]}px ${r[1]}px, ${r[0]}px ${r[3]}px, ${r[2]}px ${r[3]}px, ${r[2]}px ${r[1]}px, ${r[0]}px ${r[1]}px, 0 0`).join("") + ")";
 }
+let KEYTOWN = [];   // 12-12: tight boxes round the key's colour bar and text lines only (towns elsewhere in the bottom of the map stay)
 let KEYBOX = null;   // [l, t, r, b] of everything the key draws, iframe px (towns slide clear of it)
 function keyScale() { const W = KEYC.clientWidth || innerWidth, H = KEYC.clientHeight || innerHeight; return frame ? 1 : Math.max(0.5, Math.min(W / 1920, H / 1000) * 1.0); }
 function keyCreditLines() {
@@ -856,16 +903,20 @@ function drawCompactKey(kc, W, H, dpr) {
   kc.drawImage(KEYHALO, 0, 0); kc.drawImage(KEYOV, 0, 0);
   const top = cbY - cbS * 1.6;
   KEYBOX = [0, top, pad + Math.max(cbW + 12, widest) + 8, H];
-  KEYEXC = [KEYBOX]; setRoadMask();
+  KEYTOWN = [[0, top, pad + Math.max(cbW + 12, widest) + 8, H]]; KEYEXC = []; setRoadMask();
   window.__keyInfo = { box: KEYBOX.slice(), k: "c", s: 1, cbY, cbW, barH, cbS, ticks: (P.ticks || []).slice(), compact: true };
 }
 
+let keySig = "";   // 12-12: the key / credits are drawn again only when something on them changes (it was redrawn, with its blurred halo over the whole frame, on every hour step)
+try { document.fonts && document.fonts.ready.then(() => { keySig = ""; try { drawStudioKey(); } catch (e) { /* not ready */ } }); } catch (e) { /* no font api */ }
 function drawStudioKey() {
   const W = innerWidth, H = innerHeight, dpr = devicePixelRatio || 1;
+  { let sig = ""; try { sig = JSON.stringify([CUR.P && CUR.pid, CUR.md && CUR.md.m, W, H, dpr, frame, FRK.k, keyCreditLines()]); } catch (e) { sig = ""; }
+    if (sig && sig === keySig && KEYC.width === Math.round(W * dpr)) return; keySig = sig; }
   if (KEYC.width !== Math.round(W * dpr) || KEYC.height !== Math.round(H * dpr)) { KEYC.width = Math.round(W * dpr); KEYC.height = Math.round(H * dpr); }
   for (const o of [KEYOV, KEYHALO]) if (o.width !== KEYC.width || o.height !== KEYC.height) { o.width = KEYC.width; o.height = KEYC.height; }
   const kc = KEYC.getContext("2d"); kc.setTransform(1, 0, 0, 1, 0, 0); kc.clearRect(0, 0, KEYC.width, KEYC.height);
-  const P = CUR.P; if (!P) { KEYBOX = null; return; }
+  const P = CUR.P; if (!P) { KEYBOX = null; KEYTOWN = []; return; }
   const k = FRK.k, CMP = !frame, s = CMP ? 1 : keyScale();   // CMP: outside Studio the key is a small fixed-size corner key (12-11)
   if (CMP) { drawCompactKey(kc, W, H, dpr); return; }
   const f = { W: W / s, H: H / s, pad: FRK.pad, bot: FRK.bot };   // frame units: Studio frame px (main map: scaled to its size)
@@ -905,6 +956,10 @@ function drawStudioKey() {
   const tickBot = cbY + barH + cbS * 1.35 + cbS * 0.3, top = cbY - cbS * 0.55 - cbS * 0.8;
   if (k === "v") KEYBOX = [0, top * s, W, H];
   else KEYBOX = [0, Math.min(top, cbY) * s, (f.pad + cbW + 20) * s, H];
+  { c.font = `600 ${fsMod}px Montserrat`; const srcW = c.measureText(src).width; c.font = `600 ${dfs}px Montserrat`; const dlW = Math.max(0, ...dl.map(l => c.measureText(l).width));
+    const bar = [Math.max(0, f.pad - 6) * s, top * s, (f.pad + cbW + 10) * s, (tickBot + 4) * s];
+    if (k === "v") { const t0 = crY - fsMod - 4, b0 = f.H - 70 + dlh * dl.length - Math.max(0, dl.length - 2) * dlh + 6; KEYTOWN = [bar, [Math.max(0, f.pad - 6) * s, t0 * s, (f.pad + Math.max(srcW, dlW) + 10) * s, b0 * s]]; }
+    else { const t0 = f.H - 24 - 30 - (dl.length - 1) * dlh - dfs - 4; KEYTOWN = [bar, [(f.W - f.pad - Math.max(srcW, dlW) - 10) * s, t0 * s, W, (f.H - 18) * s]]; } }
   KEYEXC = k === "v" ? [KEYBOX] : [KEYBOX, [(f.W - f.pad - dMax) * s, (f.H - 54 - Math.max(0, dl.length - 1) * dlh - dfs - 6) * s, W, H]]; setRoadMask();
   window.__keyInfo = { box: KEYBOX && KEYBOX.slice(), k, s: +s.toFixed(3), cbY: +(cbY * s).toFixed(1), cbW: +(cbW * s).toFixed(1), barH: barH * s, cbS: cbS * s, ticks: (P.ticks || []).slice() };
 }
@@ -939,12 +994,12 @@ setInterval(readUI, 1000); addEventListener("resize", readUI); setTimeout(readUI
 function codeOf(t, z) { return (t.lowCode && z < 4.6 - 1e-6) ? t.lowCode : t.code; }
 function placeTowns() {
   const c = map.getContainer(); tzW = c.clientWidth; tzH = c.clientHeight; const z = map.getZoom(), PADE = 4, V = [], taken = [];
-  const UIR0 = UIR; if (KEYBOX) UIR = UIR.concat([{ l: KEYBOX[0], t: KEYBOX[1], r: KEYBOX[2], b: KEYBOX[3] }]);   // the on-map key: labels slide clear of it
+  const UIR0 = UIR; if (KEYTOWN.length) UIR = UIR.concat(KEYTOWN.map(r => ({ l: r[0], t: r[1], r: r[2], b: r[3] })));   // the on-map key: labels slide clear of it
   for (const t of TLP) {
     let show = false;
-    if (!t.hide && z >= (t.lowZ ?? t.minZ) - 1e-6) {
+    if (!t.hide && z >= (t.lowZ ?? t.minZ) - 1e-6 && !(t.pz && z < t.pz - 1e-6)) {
       const p = map.project([t.lon, t.lat]);
-      if (KEYBOX && p.x >= KEYBOX[0] && p.x <= KEYBOX[2] && p.y >= KEYBOX[1] + 4 && p.y <= KEYBOX[3]) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the on-map key is not drawn (the Studio frames stop towns above the key)
+      if (KEYTOWN.some(r => p.x >= r[0] && p.x <= r[2] && p.y >= r[1] + 4 && p.y <= r[3])) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the on-map key is not drawn (the Studio frames stop towns above the key)
       if (HDR && p.x >= HDR.l && p.x <= HDR.r && p.y >= HDR.t && p.y <= HDR.b) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the title block is not drawn (outside Studio)
       if (p.x >= 0 && p.x <= tzW && p.y >= 0 && p.y <= tzH) {
         if (!t.el) { mkTown(t); t.nv.textContent = t.val || ""; t.txt = t.val; }

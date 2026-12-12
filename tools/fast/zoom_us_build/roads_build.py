@@ -11,13 +11,14 @@ def parse(rt, name):
         m = re.match(r"^I-? ?(\d{1,3})([A-Za-z]?)$", n) or re.match(r"^I- (\d{1,3})$", n)
         return ("interstate", "I-" + m.group(1)) if m else None
     if rt == "U":
-        m = re.match(r"^US (?:Hwy|Rte|Highway|Route) (\d{1,3})$", n)
+        m = re.match(r"^US (?:Hwy|Rte|Highway|Route) (\d{1,3})(?: [NSEW]{1,2})?$", n)   # 12-12: "US Hwy 97 N" pieces too
         return ("us", "US-" + m.group(1)) if m else None
     if rt == "S":
         m = re.match(r"^(?:[NSEW]{1,2} )?(?:State|St|SR|Hwy)\s*(?:Hwy|Rte|Route|Highway|Rd|Road)?\s*(\d{1,3})(?: ?[NSEW]{1,2}| ?[A-Za-z])?$", n)
         return ("state", "S-" + m.group(1)) if m else None
     return None
 S1200_ST = {"NV", "NM", "VT", "WY", "ID", "DE", "ND", "NE", "LA", "ME"}   # states whose S1100 layer has under 10 state-route pieces
+loose = collections.defaultdict(list)   # 12-12: unnamed / street-named primary + secondary pieces per state (gap fill)
 by = collections.defaultdict(list)   # (cls, key) -> [(st, geom)]
 cnt = collections.Counter()
 for fp in sorted(glob.glob(T + "/*.zip")):
@@ -27,10 +28,45 @@ for fp in sorted(glob.glob(T + "/*.zip")):
     rd = shapefile.Reader(shp=io.BytesIO(z.read(nm(".shp"))), shx=io.BytesIO(z.read(nm(".shx"))), dbf=io.BytesIO(z.read(nm(".dbf"))), encoding="latin1")
     for sr in rd.iterShapeRecords():
         r = sr.record; mt = r["MTFCC"]; rt = r["RTTYP"]
-        if rt == "S" and mt != "S1100" and not (mt == "S1200" and st in S1200_ST): continue   # NV, WY ... list most of their state routes as S1200
+        if rt == "S" and mt not in ("S1100", "S1200"): continue   # 12-12: S1200 state-route pieces kept in every state (were dropped outside S1200_ST, so routes had gaps)
         p = parse(rt, r["FULLNAME"])
-        if not p or len(sr.shape.points) < 2: continue
+        if len(sr.shape.points) < 2: continue
+        if not p:
+            if mt in ("S1100", "S1200") and not BAD.search(r["FULLNAME"] or ""): loose[st].append(shape(sr.shape.__geo_interface__))
+            continue
         g = shape(sr.shape.__geo_interface__)
         by[(p[0], p[1], st)].append(g); cnt[(st, p[0])] += 1
+# 12-12 gap fill: from each loose end of a route, walk the street-named pieces (at most 10 pieces / 12 km) to another loose end of the SAME route; that path joins the route
+def nk(c): return (round(c[0], 5), round(c[1], 5))
+added = collections.Counter()
+for st, segs in loose.items():
+    adj = collections.defaultdict(list)
+    for i, g in enumerate(segs):
+        for part in (list(g.geoms) if g.geom_type.startswith("Multi") else [g]):
+            cs = list(part.coords); a_, b_ = nk(cs[0]), nk(cs[-1]); L = part.length * 111.0
+            adj[a_].append((b_, i, L)); adj[b_].append((a_, i, L))
+    for key in [k for k in by if k[2] == st]:
+        ends = collections.Counter()
+        for g in by[key]:
+            for part in (list(g.geoms) if g.geom_type.startswith("Multi") else [g]):
+                cs = list(part.coords); ends[nk(cs[0])] += 1; ends[nk(cs[-1])] += 1
+        nodes = set(ends); dang = [n for n, c in ends.items() if c == 1 and n in adj]
+        got = set()
+        for s0 in dang:
+            best = {s0: (0.0, [])}; fr = [(s0, 0.0, [])]; hit = None
+            while fr and hit is None:
+                nf = []
+                for n, d, path in fr:
+                    for (m, i, L) in adj[n]:
+                        if i in path: continue
+                        d2 = d + L
+                        if d2 > 12 or len(path) >= 10: continue
+                        if m in nodes and m != s0: hit = path + [i]; break
+                        if m not in best or best[m][0] > d2: best[m] = (d2, path + [i]); nf.append((m, d2, path + [i]))
+                    if hit: break
+                fr = nf
+            if hit: got.update(hit)
+        for i in got: by[key].append(segs[i]); added[key[0]] += 1
+print("gap fill", dict(added), flush=True)
 print("raw", sum(cnt.values()), flush=True)
 pickle.dump({k: [g.wkb for g in v] for k, v in by.items()}, open("roads_raw.pkl", "wb"))
