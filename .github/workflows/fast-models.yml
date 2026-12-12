@@ -1,13 +1,18 @@
 # Fast-style model data -> R2 bucket wx-models-data (read by the hidden fast page, Pages branch "fast" of wx-forecast-maps,
 # behind Cloudflare Access). Separate from the live site: this job never deploys Pages and never touches forecast-*.yml.
-# Every 15 min: newest HRRR, RRFS, NBM, GFS, ECMWF 0.25 and AIFS cycles (00/06/12/18Z) and ECMWF + AIFS ENS (00/12Z), only the hours that are out and not yet in R2
-# (progressive). One job per model runs in parallel; manifest.json is updated with an ETag check so jobs never clash.
-# Keeps the newest 2 runs per model (+ newest 00/12Z ECMWF run). If a job runs out of time with hours still to do, the
-# job re-dispatches the workflow (duplicates collapse into GitHub's one pending run) (GitHub schedules are throttled, so this keeps a run from stalling for an hour).
-# 10-31 --watch: GitHub fires this cron only every ~35-50 min, so each model job now also polls every 60 s while its next run is
-# due (from ~1 h before its usual first-hour time) or still coming in, and re-dispatches itself at the end of the time budget if
-# it still is. A new run starts about a minute after its first hours are out. Jobs with nothing due exit right away.
-# Public repo: standard runners are free; roughly 1/3 of each model's day is spent watching.
+#
+# 12-12-26 (Benjamin t3977u "only run when they have actually been pulling data"): rewritten so nothing runs or polls outside the hours
+# a model's data really shows up, and so the self-restart no longer races (the old layout had 3-4 of the 14 model jobs each
+# re-dispatching this workflow within seconds of each other, which left 70-80 cancelled, never-started runs a day).
+#   plan     one small job: works out which model jobs are worth starting RIGHT NOW from each model's measured release window
+#            (minutes after the 00/06/12/18Z cycle, Dec 8-12 logs; see the WIN table in the planner) plus a read-only R2 check for a
+#            finished window whose run is still incomplete (catch-up). Output = the job list for this segment (<= 45 min).
+#   publish  one job per planned unit (hrrr, rrfs, rrfsna, eps, aens, ifs, aensm, epsm, light = nbm+gfs+gfsw+aifs, daily = oisst+sla,
+#            catchup). Same tools/fast scripts as before, same R2 writes; each stops at its window end or as soon as its run is complete.
+#   handover ONE job at the very end: starts the next segment (workflow_dispatch) unless a run is already waiting. Nothing else dispatches.
+# GitHub's cron here fires only a few times a day, so it is just the restarter if the chain ever dies. Scheduled/auto runs chain on their
+# own; a manual run with "models" filled in runs exactly those models once and does not chain.
+# Undo in one command: git revert <this commit> (the old file is also kept as fast-models.yml.bak_20261212 in the audit folder on the box).
 name: fast-models
 on:
   schedule:
@@ -15,10 +20,10 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "comma list: hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst,sla"
-        default: "hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst,sla"
+        description: "leave EMPTY for the normal planned chain; or a comma list (hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst,sla) to run just those once"
+        default: ""
       minutes:
-        description: "time budget per model job"
+        description: "manual runs only: time budget per model job"
         default: "40"
 concurrency:
   group: fast-models
@@ -26,51 +31,278 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  publish:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_units: ${{ steps.plan.outputs.has_units }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: boto3 (read-only R2 look for catch-up)
+        run: pip install --quiet boto3==1.43.122 || echo "boto3 install failed; planning from the windows only"
+      - name: Plan this segment
+        id: plan
+        env:
+          CF_PAGES_KEY: ${{ secrets.CF_PAGES_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MODELS_INPUT: ${{ inputs.models }}
+          MINUTES_INPUT: ${{ inputs.minutes }}
+        run: |
+          python3 - <<'PY'
+          import os, sys, json, time, hashlib, datetime as dt, urllib.request
+
+          # fast-models planner (12-12-26, Benjamin t3977u). Decides which model jobs are worth starting RIGHT NOW, so nothing polls outside the
+          # hours when that model's data really shows up. Window = minutes after the cycle time (00/06/12/18Z), measured from the Dec 8-12 run logs
+          # (first upload seen minus ~10 min .. last upload seen plus ~30 min). A job still stops early once its run is complete in R2.
+          SEG, EARLY, MINRUN = 45, 10, 5          # segment minutes; start a window up to EARLY min early; skip windows closing within MINRUN min
+          ALL = (0, 6, 12, 18); HALF = (0, 12); QTR = (6, 18)
+          WIN = [  # (unit, model, cycle hours, open, close)
+              ("light", "nbm", ALL, 40, 105), ("hrrr", "hrrr", ALL, 45, 150), ("rrfs", "rrfs", ALL, 70, 250), ("rrfsna", "rrfsna", ALL, 75, 255),
+              ("light", "gfs", ALL, 200, 350), ("light", "gfsw", ALL, 200, 350), ("light", "aifs", ALL, 310, 380), ("aens", "aens", ALL, 335, 430),
+              ("aensm", "aensm", ALL, 345, 450), ("eps", "eps", HALF, 455, 590), ("eps", "eps", QTR, 415, 495),
+              ("ifs", "ifs", HALF, 445, 610), ("ifs", "ifs", QTR, 375, 440), ("ifs", "ifs", QTR, 495, 545), ("epsm", "epsm", HALF, 470, 560)]
+          DAILY = {"sla": 12 * 60, "oisst": 14 * 60}   # UTC minute of day when the new daily analysis may appear (seen 13:06-13:45 / 15:26-15:51 UTC)
+          DAILY_SPAN = 10 * 60
+          FC = {"hrrr", "rrfs", "rrfsna", "nbm", "gfs", "gfsw", "ifs", "aifs", "eps", "aens"}
+          EXTRA = {"ifs": ["ifs9", "ifsw"]}           # ride the ifs job (ifsw only 00/12Z)
+          UNIT_KEYS = ("name", "fc", "watch", "aensm", "epsm", "daily", "expect", "deadline", "once")
+
+          def unit(name, **kw):
+              u = {k: "" for k in UNIT_KEYS}; u["name"] = name; u.update({k: str(v) for k, v in kw.items()}); return u
+
+          class R2:
+              """Read-only look at the run.json files in R2 (never writes). Any problem -> None answers, and the planner just uses the windows."""
+              def __init__(self):
+                  self.s3 = None; self.man = None; self.cache = {}
+                  try:
+                      import boto3
+                      from botocore.config import Config
+                      tok = os.environ["CF_PAGES_KEY"]; acc = os.environ["CLOUDFLARE_ACCOUNT_ID"]
+                      rq = urllib.request.Request("https://api.cloudflare.com/client/v4/user/tokens/verify", headers={"Authorization": "Bearer " + tok})
+                      tid = json.load(urllib.request.urlopen(rq, timeout=20))["result"]["id"]
+                      self.s3 = boto3.client("s3", endpoint_url="https://%s.r2.cloudflarestorage.com" % acc, aws_access_key_id=tid,
+                                             aws_secret_access_key=hashlib.sha256(tok.encode()).hexdigest(), region_name="auto",
+                                             config=Config(retries={"max_attempts": 3, "mode": "standard"}, connect_timeout=10, read_timeout=20))
+                      self.man = json.loads(self.s3.get_object(Bucket="wx-models-data", Key="manifest.json")["Body"].read())
+                  except Exception as e:
+                      print("R2 check unavailable (windows only):", repr(e)[:160], flush=True); self.s3 = None
+              def ok(self): return self.s3 is not None
+              def complete(self, model, c):
+                  k = "runs/%s/%s/run.json" % (model, c.strftime("%Y%m%d%H"))
+                  if k not in self.cache:
+                      try: self.cache[k] = bool(json.loads(self.s3.get_object(Bucket="wx-models-data", Key=k)["Body"].read()).get("complete"))
+                      except Exception: self.cache[k] = False
+                  return self.cache[k]
+              def daily_cyc(self, name):
+                  try: return (self.man.get("runs", {}).get(name) or [""])[0]
+                  except Exception: return ""
+
+          def cycles(now, back=16, fwd=2):
+              base = now.replace(minute=0, second=0, microsecond=0)
+              return [base + dt.timedelta(hours=h) for h in range(fwd, -back - 1, -1)]
+
+          def plan_at(now, r2):
+              m = lambda x: dt.timedelta(minutes=x)
+              active = []; nxt = []
+              for u, mo, hours, o, c_ in WIN:
+                  for c in cycles(now):
+                      if c.hour not in hours: continue
+                      wo, wc = c + m(o), c + m(c_)
+                      if wo <= now + m(EARLY) and wc > now + m(MINRUN): active.append((u, mo, c, wc))
+                      elif wo > now + m(EARLY) and wo < now + m(SEG): nxt.append(wo)
+              daily = []
+              for d, om in DAILY.items():
+                  wo = now.replace(hour=0, minute=0, second=0, microsecond=0) + m(om)
+                  if wo <= now + m(EARLY) and now < wo + m(DAILY_SPAN):
+                      want = (now.date() - dt.timedelta(days=14)).strftime("%Y%m%d") + "00"
+                      if r2.ok() and r2.daily_cyc(d) >= want: continue
+                      if not r2.ok() and now > wo + m(240): continue
+                      daily.append(d)
+                  elif wo > now + m(EARLY) and wo < now + m(SEG): nxt.append(wo)
+              seg_end = now + m(SEG)
+              if nxt: seg_end = min(seg_end, min(nxt))
+              U = {}
+              for u, mo, c, wc in active:
+                  x = U.setdefault(u, dict(fc=[], aensm="", epsm="", expect="", dl=seg_end))
+                  if mo == "aensm": x["aensm"] = "1"; x["expect"] = c.strftime("%Y%m%d%H")
+                  elif mo == "epsm": x["epsm"] = "1"; x["expect"] = c.strftime("%Y%m%d%H")
+                  elif mo not in x["fc"]: x["fc"].append(mo)
+              # a unit runs to the end of the segment, or to its last window close if that is sooner
+              for u, x in U.items():
+                  ends = [wc for uu, mo, c, wc in active if uu == u]
+                  x["dl"] = min(seg_end, max(ends))
+              units = [unit(u, fc=",".join(x["fc"]), watch="1" if x["fc"] else "", aensm=x["aensm"], epsm=x["epsm"], expect=x["expect"],
+                            deadline=int(x["dl"].timestamp())) for u, x in sorted(U.items())]
+              if daily: units.append(unit("daily", daily=",".join(daily), once="1", deadline=int((now + m(12)).timestamp())))
+              # catch-up: the newest cycle of a model whose window has closed but whose run is not complete in R2 (GitHub outage, late source)
+              if r2.ok():
+                  busy = {mo for _, mo, _, _ in active}; cu_fc = []; cu_aensm = ""; cu_epsm = ""
+                  for mo in dict.fromkeys(w[1] for w in WIN):
+                      if mo in busy: continue
+                      ent = [w for w in WIN if w[1] == mo]
+                      cl = [(c, min(w[3] for w in ent if c.hour in w[2])) for c in cycles(now, 16, 0) if any(c.hour in w[2] for w in ent)]
+                      cl = [(c, o) for c, o in cl if c + m(o) <= now]
+                      if not cl: continue
+                      c = cl[0][0]; close = max(w[4] for w in ent if c.hour in w[2])
+                      if now <= c + m(close) + m(5): continue
+                      keys = [mo] + [x for x in EXTRA.get(mo, []) if x != "ifsw" or c.hour in HALF]
+                      if all(r2.complete(k, c) for k in keys): continue
+                      if mo == "aensm": cu_aensm = "1"
+                      elif mo == "epsm": cu_epsm = "1"
+                      else: cu_fc.append(mo)
+                  if cu_fc or cu_aensm or cu_epsm:
+                      units.append(unit("catchup", fc=",".join(cu_fc), aensm=cu_aensm, epsm=cu_epsm, once="1", deadline=int((now + m(12)).timestamp())))
+              return units, seg_end, (min(nxt) if nxt else None)
+
+          def manual(models, minutes, now):
+              dl = int(now.timestamp() + float(minutes) * 60); out = []
+              for mo in [x.strip() for x in models.split(",") if x.strip()]:
+                  if mo == "aensm": out.append(unit("aensm", aensm=1, deadline=dl))
+                  elif mo == "epsm": out.append(unit("epsm", epsm=1, deadline=dl))
+                  elif mo in DAILY: out.append(unit(mo, daily=mo, once=1, deadline=dl))
+                  else: out.append(unit(mo, fc=mo, watch=1, deadline=dl))
+              return out
+
+          def fallback(now):
+              dl = int(now.timestamp() + 40 * 60)
+              return ([unit(mo, fc=mo, watch=1, deadline=dl) for mo in sorted(FC)] + [unit("aensm", aensm=1, deadline=dl), unit("epsm", epsm=1, deadline=dl),
+                      unit("daily", daily="oisst,sla", once=1, deadline=dl)])
+
+          def main():
+              now = dt.datetime.fromisoformat(os.environ["PLAN_NOW"]) if os.environ.get("PLAN_NOW") else dt.datetime.now(dt.timezone.utc)
+              models = os.environ.get("MODELS_INPUT", "").strip(); minutes = os.environ.get("MINUTES_INPUT", "") or "40"
+              note = ""
+              try:
+                  if models: units = manual(models, minutes, now); note = "manual run: " + models
+                  else:
+                      r2 = R2()
+                      while True:
+                          units, seg_end, nxt = plan_at(now, r2)
+                          if units: break
+                          wake = min(nxt if nxt else now + dt.timedelta(minutes=SEG), now + dt.timedelta(minutes=40)) - dt.timedelta(seconds=30)
+                          secs = max(5, (wake - now).total_seconds()); print("nothing due; sleeping %.0f s until %s" % (secs, wake.isoformat()), flush=True)
+                          if os.environ.get("PLAN_NOW"): units = []; break
+                          time.sleep(secs); now = dt.datetime.now(dt.timezone.utc)
+                      note = "planned for %s UTC, segment to %s UTC" % (now.strftime("%H:%M"), seg_end.strftime("%H:%M"))
+              except Exception as e:
+                  print("::warning::planner failed, running the full old-style set once: " + repr(e)[:200], flush=True); units = fallback(now); note = "FALLBACK (planner error)"
+              lines = ["### fast-models plan", note, "", "| job | models | members | daily | stop at (UTC) |", "|---|---|---|---|---|"]
+              for u in units:
+                  lines.append("| %s | %s | %s | %s | %s |" % (u["name"], u["fc"] or "-", ("aensm " if u["aensm"] else "") + ("epsm" if u["epsm"] else "") or "-",
+                               u["daily"] or "-", dt.datetime.fromtimestamp(int(u["deadline"]), dt.timezone.utc).strftime("%H:%M")))
+              print("\n".join(lines), flush=True)
+              if os.environ.get("GITHUB_STEP_SUMMARY"):
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f: f.write("\n".join(lines) + "\n")
+              out = {"matrix": json.dumps({"include": units}, separators=(",", ":")), "has_units": "true" if units else "false"}
+              print(out["matrix"], flush=True)
+              if os.environ.get("GITHUB_OUTPUT"):
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                      for k, v in out.items(): f.write("%s=%s\n" % (k, v))
+
+          if __name__ == "__main__":
+              main()
+          PY
+
+  publish:
+    name: publish (${{ matrix.name }})
+    needs: plan
+    if: needs.plan.outputs.has_units == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
     strategy:
       fail-fast: false
-      matrix:
-        model: [hrrr, rrfs, rrfsna, nbm, gfs, ifs, aifs, eps, aens, gfsw, aensm, epsm, oisst, sla]   # 11-09: rrfsna = RRFS 13km North America  # 11-26 (t3423u): sla = NOAA sea surface height anomaly, daily
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     permissions:
       contents: read
-      actions: write   # only for the re-dispatch step below
     env:
       WX_CACHE: ${{ github.workspace }}/.wx_cache
-      # 11-02: models to skip (comma list). 11-20-26 (Benjamin "ship", t3265u): ECMWF 9 km (ifs9, rides the ifs job) back on, WA-map fields only.
       FAST_PAUSED: ""
-      ON: ${{ contains(format(',{0},', inputs.models || 'hrrr,rrfs,rrfsna,nbm,gfs,ifs,aifs,eps,aens,gfsw,aensm,epsm,oisst,sla'), format(',{0},', matrix.model)) }}
+      FC: ${{ matrix.fc }}
+      WATCH: ${{ matrix.watch }}
+      AENSM: ${{ matrix.aensm }}
+      EPSM: ${{ matrix.epsm }}
+      DAILY: ${{ matrix.daily }}
+      EXPECT: ${{ matrix.expect }}
+      DEADLINE: ${{ matrix.deadline }}
+      ONCE: ${{ matrix.once }}
     steps:
       - uses: actions/checkout@v4
-        if: env.ON == 'true'
         with:
           sparse-checkout: tools
       - uses: actions/setup-python@v5
-        if: env.ON == 'true'
         with:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: tools/requirements.txt
       - name: Python packages (same pins as the site) + boto3 for R2
-        if: env.ON == 'true'
         run: pip install -r tools/requirements.txt boto3==1.43.122
       - name: Publish new hours to R2
-        id: run
-        if: env.ON == 'true'
         env:
           CF_PAGES_KEY: ${{ secrets.CF_PAGES_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          # 11-03: aensm = AIFS ENS single members (tools/fast/aensm_cycle.py: newest 2 runs, one small file per member per hour)
-          if [ "${{ matrix.model }}" = "oisst" ]; then python tools/fast/oisst_cycle.py; exit 0; fi   # 11-03: NOAA OISST SST anomaly (daily)
-          if [ "${{ matrix.model }}" = "sla" ]; then python tools/fast/sla_cycle.py; exit 0; fi   # 11-26 (t3423u): NOAA sea surface height anomaly (daily)
-          if [ "${{ matrix.model }}" = "aensm" ]; then python tools/fast/aensm_cycle.py --minutes "${{ inputs.minutes || '40' }}" --workers 4; exit 0; fi
-          # 11-03: epsm = ECMWF EPS single members (tools/fast/epsm_cycle.py: newest 2 00Z/12Z runs, one 2-tile WebP per member per hour)
-          if [ "${{ matrix.model }}" = "epsm" ]; then python tools/fast/epsm_cycle.py --minutes "${{ inputs.minutes || '40' }}" --workers 4; exit 0; fi
-          python tools/fast/fast_cycle.py --models "${{ matrix.model }}" --minutes "${{ inputs.minutes || '40' }}" --workers 4 --watch
-      - name: Re-dispatch (this model still had hours to do when its time budget ran out)
-        if: steps.run.outputs.more == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run fast-models.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}"
+          set -u
+          rc=0
+          left_min() { python3 -c "import sys,time; print(round(max(0.0,(int(sys.argv[1])-time.time())/60),1))" "$DEADLINE"; }
+          left_sec() { python3 -c "import sys,time; print(int(max(0,int(sys.argv[1])-time.time())))" "$DEADLINE"; }
+          # members (one-shot bursts when ECMWF posts them): pass, then re-check every 60 s until the expected cycle reads complete in R2 or the window ends
+          members() {
+            while :; do
+              B=$(python3 -c "import sys; print(round(max(8.0,float(sys.argv[1])+6),1))" "$(left_min)")
+              python tools/fast/$1 --minutes "$B" --workers 4 2>&1 | tee /tmp/member.out
+              [ "$ONCE" = "1" ] && break
+              if [ -n "$EXPECT" ] && grep -q "^$EXPECT complete in R2" /tmp/member.out; then break; fi
+              [ "$(left_sec)" -le 100 ] && break
+              sleep 60
+            done
+          }
+          echo "unit: fc=[$FC] aensm=[$AENSM] epsm=[$EPSM] daily=[$DAILY] expect=[$EXPECT] once=[$ONCE] minutes_left=$(left_min)"
+          if [ -n "$FC" ]; then
+            if [ "$ONCE" = "1" ]; then W=""; B=12; else W="--watch"; B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); fi
+            python tools/fast/fast_cycle.py --models "$FC" --minutes "$B" --workers 4 $W || rc=1
+          fi
+          if [ -n "$AENSM" ]; then members aensm_cycle.py || rc=1; fi
+          if [ -n "$EPSM" ]; then members epsm_cycle.py || rc=1; fi
+          for d in $(echo "$DAILY" | tr ',' ' '); do
+            case "$d" in
+              oisst) python tools/fast/oisst_cycle.py || rc=1 ;;
+              sla) python tools/fast/sla_cycle.py || rc=1 ;;
+            esac
+          done
+          exit $rc
+
+  handover:
+    name: handover (start next segment)
+    needs: [plan, publish]
+    if: ${{ always() && !cancelled() && (github.event_name == 'schedule' || inputs.models == '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PLAN_RESULT: ${{ needs.plan.result }}
+    steps:
+      - name: Queue the next segment (the only place this workflow dispatches itself)
+        run: |
+          set -u
+          REPO="$GITHUB_REPOSITORY"
+          # if the plan job itself failed, do not spin: wait a bit before the next try
+          if [ "$PLAN_RESULT" != "success" ]; then echo "plan result: $PLAN_RESULT; waiting 120 s before the next segment"; sleep 120; fi
+          for delay in 0 10 30 60 60 60; do
+            [ "$delay" -gt 0 ] && { echo "retrying in $delay s"; sleep "$delay"; }
+            waiting=0
+            for st in queued pending waiting requested; do
+              n=$(timeout 25 gh api "repos/$REPO/actions/workflows/fast-models.yml/runs?status=$st&per_page=1" --jq '.total_count' 2>/dev/null || echo 0)
+              waiting=$((waiting + ${n:-0}))
+            done
+            if [ "$waiting" -gt 0 ]; then echo "a fast-models run is already waiting to start ($waiting); not dispatching another"; exit 0; fi
+            if timeout 25 gh workflow run fast-models.yml --repo "$REPO" --ref "$GITHUB_REF_NAME"; then echo "Queued the next fast-models segment"; exit 0; fi
+            echo "dispatch attempt failed"
+          done
+          echo "::error::could not queue the next fast-models segment; the cron schedule will restart the chain"
+          exit 1
