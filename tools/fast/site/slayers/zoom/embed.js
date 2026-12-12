@@ -271,21 +271,26 @@ let pfJob = 0, pfTimer = null, pfKey = "", lastApplyT = 0, lastDir = 1, lastF = 
 // nearest first) and then prepared (lines, H / L) one hour at a time while the page is idle, hours ahead in the direction you are moving first.
 // It used to prepare only the 8 hours either side, one at a time, and only after you stopped, so a held arrow key or a fast drag
 // kept hitting hours that still had to be downloaded (RRFS NA beyond the 3 km box) and contoured: 0.6 - 0.9 s stalls.
+// 12-12 PM: the RRFS NA hours are big (13 km, all of North America): only the hours within MATE_WIN of where you are are fetched ahead (all of them at once
+// filled a browser tab past 5 GB), and the window follows you as you scrub
+const MATE_WIN = 12, hasMate = run => /^(hrrr|rrfs|nbm)$/.test(String(run).split("/")[0]);
+let wq = [], wSeen = new Set(), wBusy = 0;
 function warm(z) {
-  const k = [z.rk, z.pid, z.smooth, z.barbs].join("|"); if (k === pfKey) return; pfKey = k;
-  let fs = []; try { fs = API.steps(z.run) || []; } catch (e) { return; } const i0 = Math.max(0, fs.indexOf(z.f)), q = [], seen = new Set();
-  for (let d = 0; d < fs.length; d++) for (const j of [i0 + d, i0 - d]) if (j >= 0 && j < fs.length && !seen.has(j)) { seen.add(j); q.push(fs[j]); }
-  // the page already downloads every hour of this product (viewer.js preload, 6 at a time); here only the RRFS NA hours that fill the map beyond the 3 km box
-  // (they used to be fetched only when an hour was reached), 2 at a time, and never while you are stepping (the screen gets the CPU first)
-  const one = async () => { while (q.length && pfKey === k) { while (performance.now() - lastApplyT < 250 && pfKey === k) await sleep(80); const f = q.shift(); try { await API.mate(z.run, z.pid, f); } catch (e) { /* no mate */ } await idle(); } };
-  for (let c = 0; c < 2; c++) one();
+  const k = [z.rk, z.pid, z.smooth, z.barbs].join("|"); if (k !== pfKey) { pfKey = k; wq = []; wSeen = new Set(); }
+  if (!hasMate(z.run)) return;
+  let fs = []; try { fs = API.steps(z.run) || []; } catch (e) { return; } const i0 = Math.max(0, fs.indexOf(z.f)), q = [];
+  for (let d = 0; d <= MATE_WIN; d++) for (const j of [i0 + d * lastDir, i0 - d * lastDir]) if (j >= 0 && j < fs.length && !wSeen.has(fs[j])) { wSeen.add(fs[j]); q.push(fs[j]); }
+  wq = q.concat(wq.filter(f => Math.abs(fs.indexOf(f) - i0) <= MATE_WIN));
+  const one = async () => { wBusy++; try { while (wq.length && pfKey === k) { while (performance.now() - lastApplyT < 250 && pfKey === k) await sleep(80); const f = wq.shift(); try { await API.mate(z.run, z.pid, f); } catch (e) { /* no mate */ } await idle(); } } finally { wBusy--; } };
+  while (wBusy < 2) one();
 }
 function prefetch(z) {
   warm(z); clearTimeout(pfTimer); const job = ++pfJob; pfTimer = setTimeout(async () => {
     let fs = []; try { fs = API.steps(z.run) || []; } catch (e) { return; } const i0 = fs.indexOf(z.f); if (i0 < 0) return;
     const order = [], seen = new Set([i0]), add = j => { if (j >= 0 && j < fs.length && !seen.has(j)) { seen.add(j); order.push(j); } };
     for (let d = 1; d <= 4; d++) add(i0 + d * lastDir); for (let d = 1; d <= 3; d++) add(i0 - d * lastDir);
-    for (let d = 5; d < fs.length; d++) { add(i0 + d * lastDir); add(i0 - d * lastDir); }
+    const far = hasMate(z.run) ? MATE_WIN : fs.length;   // with an RRFS NA mate: the hours near you only (memory), else the whole run
+    for (let d = 5; d <= far; d++) { add(i0 + d * lastDir); add(i0 - d * lastDir); }
     for (const j of order) { if (job !== pfJob) return;
       // while you are stepping, only the next few hours ahead are prepared (the rest waits for a pause, so it never steals frames)
       while (Math.abs(j - i0) > 4 && performance.now() - lastApplyT < 160) { await sleep(60); if (job !== pfJob) return; }
