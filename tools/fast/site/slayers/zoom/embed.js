@@ -544,7 +544,7 @@ function header(z) {
   $("mdl").textContent = md.site || md.m.toUpperCase();
   $("runl").textContent = `${c.slice(8, 10)}Z run` + (/member/i.test(md.name + (md.site || "")) || /^(aensm|epsm)$/.test(md.m) ? ` · member ${z.mem}` : "") + (CUR.G1 ? " · RRFS NA beyond" : "");
   $("title").textContent = z.title; $("valid").textContent = `${z.vtitle}  ·  F+${z.f}`;
-  { const h = $("title"), room = innerWidth - (frame === "916" ? 60 : frame === "169" ? 120 : 140); h.style.fontSize = ""; h.style.whiteSpace = "nowrap";   // 12-09: one line, like the other Studio frames' titles
+  { const h = $("title"), room = innerWidth - (frame === "916" ? 60 : frame === "169" ? 120 : 60); h.style.fontSize = ""; h.style.whiteSpace = "nowrap";   // 12-09: one line, like the other Studio frames' titles
     const w = h.scrollWidth, fs = parseFloat(getComputedStyle(h).fontSize); if (w > room && fs) h.style.fontSize = Math.max(fs * 0.55, Math.floor(fs * room / w)) + "px"; }
   const cr = API.credit(z.pid, CUR.P || {}); $("cred").textContent = [...cr, "Map: OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors"].join("  ");
 }
@@ -820,13 +820,51 @@ function keyCreditLines() {
   const src = `${(z.runline || "").split(" run ")[0]}${z.vlabel ? "  \u00b7  " + z.vlabel : ""}`;
   return { src, dl };
 }
+// ---- 12-11 (Benjamin t3964u): outside Studio the key is a small corner key in CSS px (phone + desktop): title + thin bar + small ticks, then the credit
+// lines stacked underneath it at the bottom-left, so nothing can overlap the numbers. Studio frames keep the Studio-size key (drawStudioKey below).
+function drawCompactKey(kc, W, H, dpr) {
+  const P = CUR.P, ph = W < 700, pad = ph ? 10 : 14, cbS = ph ? 8.5 : 10, cbW = ph ? Math.min(168, W * 0.46) : 260;
+  const gust = /gust/i.test(P.key || "") && /mph/i.test(P.key || ""), barH = gust ? (ph ? 11 : 13) : (ph ? 6 : 8);
+  const { src, dl } = keyCreditLines();
+  const c = KEYOV.getContext("2d"); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, KEYOV.width, KEYOV.height); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.shadowColor = "rgba(0,0,0,0.92)"; c.shadowBlur = 1; c.shadowOffsetX = 0.8; c.shadowOffsetY = 0.8; c.textBaseline = "alphabetic"; c.textAlign = "left";
+  const maxW = W - 2 * pad - 46;   // keep clear of the zoom buttons at the bottom-right
+  const lines = [];   // bottom line first: [text, font px, weight, fill]
+  const attr = ph ? "Places: GeoNames CC BY 4.0 \u00b7 \u00a9 OpenFreeMap \u00a9 OpenMapTiles \u00b7 OpenStreetMap" : "Places: GeoNames (geonames.org), CC BY 4.0  \u00b7  \u00a9 OpenFreeMap  \u00a9 OpenMapTiles  Data from OpenStreetMap";
+  lines.push([attr, ph ? 6.5 : 7.5, 500, "rgba(236,239,244,0.55)"]);
+  for (let i = dl.length - 1; i >= 0; i--) lines.push([dl[i], ph ? 7 : 8, 600, "rgba(236,239,244,0.9)"]);
+  lines.push([src, ph ? 8 : 9, 600, "rgba(236,239,244,0.95)"]);
+  let y = H - 5, topY = H, widest = 0;
+  const drawn = [];
+  for (const [t0, fs0, wt, fill] of lines) {
+    let fs = fs0, t = t0; c.font = wt + " " + fs + "px Montserrat";
+    while (fs > 6 && c.measureText(t).width > maxW) { fs -= 0.5; c.font = wt + " " + fs + "px Montserrat"; }
+    while (t.length > 4 && c.measureText(t).width > maxW) { t = t.slice(0, -2); }
+    if (t !== t0) t = t.replace(/\s+$/, "") + "\u2026";
+    drawn.push([t, y, fill, c.font]); widest = Math.max(widest, c.measureText(t).width); topY = y - fs; y -= fs + (ph ? 2.5 : 3);
+  }
+  for (const [t, yy, fill, font] of drawn) { c.font = font; c.fillStyle = fill; c.fillText(t, pad, yy); }
+  const cbY = Math.round(topY - 6 - barH - cbS * 1.35 - 3);
+  const ZT = [-40, -20, -10, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 120], tk = P.ticks || [];
+  const PK_ = tk.includes(-40) && tk.includes(120) && tk.includes(0) ? Object.assign({}, P, { ticks: tk.filter(t => ZT.includes(t)), _kg: 0.3 }) : P;
+  studioColorbar(c, PK_, pad, cbY, cbW, barH, cbS);
+  const hc = KEYHALO.getContext("2d"); hc.setTransform(1, 0, 0, 1, 0, 0); hc.globalCompositeOperation = "source-over"; hc.clearRect(0, 0, KEYHALO.width, KEYHALO.height);
+  hc.shadowColor = "rgba(0,0,0,0.5)"; hc.shadowBlur = 2 * dpr; hc.shadowOffsetY = 0.3 * dpr; hc.drawImage(KEYOV, 0, 0); hc.shadowColor = "rgba(0,0,0,0)"; hc.shadowBlur = 0; hc.shadowOffsetY = 0;
+  kc.drawImage(KEYHALO, 0, 0); kc.drawImage(KEYOV, 0, 0);
+  const top = cbY - cbS * 1.6;
+  KEYBOX = [0, top, pad + Math.max(cbW + 12, widest) + 8, H];
+  KEYEXC = [KEYBOX]; setRoadMask();
+  window.__keyInfo = { box: KEYBOX.slice(), k: "c", s: 1, cbY, cbW, barH, cbS, ticks: (P.ticks || []).slice(), compact: true };
+}
+
 function drawStudioKey() {
   const W = innerWidth, H = innerHeight, dpr = devicePixelRatio || 1;
   if (KEYC.width !== Math.round(W * dpr) || KEYC.height !== Math.round(H * dpr)) { KEYC.width = Math.round(W * dpr); KEYC.height = Math.round(H * dpr); }
   for (const o of [KEYOV, KEYHALO]) if (o.width !== KEYC.width || o.height !== KEYC.height) { o.width = KEYC.width; o.height = KEYC.height; }
   const kc = KEYC.getContext("2d"); kc.setTransform(1, 0, 0, 1, 0, 0); kc.clearRect(0, 0, KEYC.width, KEYC.height);
   const P = CUR.P; if (!P) { KEYBOX = null; return; }
-  const k = FRK.k, s = keyScale();
+  const k = FRK.k, CMP = !frame, s = CMP ? 1 : keyScale();   // CMP: outside Studio the key is a small fixed-size corner key (12-11)
+  if (CMP) { drawCompactKey(kc, W, H, dpr); return; }
   const f = { W: W / s, H: H / s, pad: FRK.pad, bot: FRK.bot };   // frame units: Studio frame px (main map: scaled to its size)
   const c = KEYOV.getContext("2d"); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, KEYOV.width, KEYOV.height);
   c.setTransform(dpr * s, 0, 0, dpr * s, 0, 0);
