@@ -23,13 +23,14 @@
 .legend canvas{display:block;width:100%;height:12px;border-radius:3px}
 body.kprt .legend{min-width:380px}.legend .lb{position:relative;height:14px;font:600 10.5px Montserrat;color:#a7abb3}.legend .lb span{position:absolute;transform:translateX(-50%);white-space:nowrap}
 /* 12-11 (Benjamin t3964u): outside Studio (phone + desktop) the title block is much, much, much smaller so the data has the room; Studio frames (body.f169 / body.f916) keep their own sizes below */
-body:not(.f169):not(.f916) .scrim{width:300px;height:76px}
-body:not(.f169):not(.f916) .hd{left:10px;top:8px}
-body:not(.f169):not(.f916) .hd .pill{font-size:8.5px;gap:5px}
-body:not(.f169):not(.f916) .hd .pill b{padding:1px 6px;box-shadow:0 0 0 1px rgba(255,255,255,.85) inset}
-body:not(.f169):not(.f916) .hd h1{margin:3px 0 0;font-size:14px;line-height:1.1;letter-spacing:.1px}
-body:not(.f169):not(.f916) .hd .valid{margin-top:2px;font-size:10px}
-@media (min-width:900px){body:not(.f169):not(.f916) .scrim{width:380px;height:90px}body:not(.f169):not(.f916) .hd{left:14px;top:10px}body:not(.f169):not(.f916) .hd .pill{font-size:9.5px}body:not(.f169):not(.f916) .hd h1{font-size:17px}body:not(.f169):not(.f916) .hd .valid{font-size:11.5px}}
+/* 12-11 PM (Benjamin t3967u): phone view outside Studio: the title block is smaller again */
+body:not(.f169):not(.f916) .scrim{width:210px;height:54px}
+body:not(.f169):not(.f916) .hd{left:7px;top:6px}
+body:not(.f169):not(.f916) .hd .pill{font-size:7px;gap:4px}
+body:not(.f169):not(.f916) .hd .pill b{padding:0.5px 4.5px;box-shadow:0 0 0 1px rgba(255,255,255,.85) inset}
+body:not(.f169):not(.f916) .hd h1{margin:2px 0 0;font-size:10.5px;line-height:1.08;letter-spacing:.1px}
+body:not(.f169):not(.f916) .hd .valid{margin-top:1.5px;font-size:8px}
+@media (min-width:900px){body:not(.f169):not(.f916) .scrim{width:380px;height:90px}body:not(.f169):not(.f916) .hd{left:14px;top:10px}body:not(.f169):not(.f916) .hd .pill{font-size:9.5px;gap:5px}body:not(.f169):not(.f916) .hd .pill b{padding:1px 6px}body:not(.f169):not(.f916) .hd h1{margin:3px 0 0;font-size:17px;line-height:1.1}body:not(.f169):not(.f916) .hd .valid{margin-top:2px;font-size:11.5px}}
 #tip{position:absolute;pointer-events:none;background:#fff;color:#111316;font:800 14px Montserrat;padding:4px 9px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.35);transform-origin:0 0;white-space:nowrap;display:none;z-index:5}
 #msg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#1d2027f0;color:#ffd27a;border:1px solid #6b5a2e;border-radius:8px;padding:8px 14px;font:700 14px Montserrat;display:none;z-index:6;text-align:center}
 #towns{position:absolute;inset:0;overflow:hidden;pointer-events:none;--tfs:12.5px;--th:15px}
@@ -66,10 +67,10 @@ body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{
 #towns .tw.poi-beach .lab,#towns .tw.poi-park .lab{font-style:normal;font-weight:600;font-size:calc(var(--tfs) * 0.78);-webkit-text-stroke-width:2.8px}
 #towns .tw.poi-beach .lab{color:#0d5f70}#towns .tw.poi-park .lab{color:#2a5d2e}
 /* 12-11 (Benjamin t3966u): phone view outside Studio - smaller town dots and outlines to go with the smaller names */
-body.phone #towns .dot{left:-2.4px;top:-2.4px;width:4.8px;height:4.8px;box-shadow:0 0 0 1px #fff}
-body.phone #towns .tw.sm .dot{left:-1.9px;top:-1.9px;width:3.8px;height:3.8px;box-shadow:0 0 0 .9px #fff}
-body.phone #towns .lab{-webkit-text-stroke-width:2.5px}
-body.phone #towns .tw.poi-beach .lab,body.phone #towns .tw.poi-park .lab{-webkit-text-stroke-width:2.2px}
+body.phone #towns .dot{left:-1.9px;top:-1.9px;width:3.8px;height:3.8px;box-shadow:0 0 0 .9px #fff}
+body.phone #towns .tw.sm .dot{left:-1.5px;top:-1.5px;width:3px;height:3px;box-shadow:0 0 0 .8px #fff}
+body.phone #towns .lab{-webkit-text-stroke-width:1.9px}
+body.phone #towns .tw.poi-beach .lab,body.phone #towns .tw.poi-park .lab{-webkit-text-stroke-width:1.7px}
 #towns .tw.poi .mk.sp{width:max(5px,calc(var(--tfs) * 0.3));height:max(5px,calc(var(--tfs) * 0.3));box-shadow:0 0 0 1.2px #fff}
 #towns .tw.poi-beach .mk.sp{border-radius:50%;background:#0d7f95}#towns .tw.poi-park .mk.sp{border-radius:1px;background:#2f7a35}
 </style></head>
@@ -80,5 +81,5 @@ body.phone #towns .tw.poi-beach .lab,body.phone #towns .tw.poi-park .lab{-webkit
   <div id="tip"></div><div id="msg"></div>
   <div class="cred" id="cred"></div>
 </div>
-<script type="module" src="embed.js?v=20261211zm16"></script>
+<script type="module" src="embed.js?v=20261211zm17"></script>
 </body></html>

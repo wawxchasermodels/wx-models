@@ -89,7 +89,7 @@ for (const L of style.layers) if (L.type === "line" && L["source-layer"] === "tr
 // 12-09 PM (Benjamin): the land is one steady colour: the basemap's park / national forest / landcover / landuse / building / aeroway fills are not drawn (water, roads, borders and labels stay)
 for (const L of style.layers) if ((L.type === "fill" || L.type === "fill-extrusion") && L["source-layer"] !== "water") L.layout = Object.assign(L.layout || {}, { visibility: "none" });
 const TXT = frame ? (frame === "916" ? 1.65 : 1.5) : 1;
-const PH = !frame && innerWidth < 700 ? 0.78 : 1;   // 12-11 (Benjamin t3966u): phone view outside Studio: town names, numbers and dots about a fifth smaller, less crowded; Studio frames and desktop unchanged
+const PH = !frame && innerWidth < 700 ? 0.62 : 1;   // 12-11 (Benjamin t3966u, smaller again t3967u): phone view outside Studio: town names, numbers and dots smaller, less crowded; Studio frames and desktop unchanged
 if (PH < 1) document.body.classList.add("phone");
 const scaleSize = (v, k) => typeof v === "number" ? v * k : Array.isArray(v) && (v[0] === "interpolate" || v[0] === "step") && Array.isArray(v[2]) && v[2][0] === "zoom"
   ? v.map((x, i) => (i >= 3 && typeof x === "number" && ((v[0] === "interpolate" && (i - 3) % 2 === 1) || (v[0] === "step" && (i - 3) % 2 === 0))) ? x * k : x)
@@ -652,7 +652,7 @@ const ORDER = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
 function layoutTowns() {
   const nw = tw("888", 800) * 0.85 + 4;
   for (const t of TL) { const pk = t.poi && PK[t.poi]; t.w = pk ? Math.ceil(tw(t.n, pk.wt) * pk.k + 4 + (pk.num ? nw * pk.k : 0)) : t.sm ? Math.ceil((tw(t.n, 600) + 4 + nw) * (t.k || SMK)) : Math.ceil(tw(t.n, 600) + 4 + nw); t.code = null; t.minZ = Infinity; }
-  const SC = z => 512 * Math.pow(2, z), PAD = PH < 1 ? 4 : 2.5, steps = [0, 0.5, 1];
+  const SC = z => 512 * Math.pow(2, z), PAD = PH < 1 ? 4.5 : 2.5, steps = [0, 0.5, 1];
   const boxAt = (t, code, sc) => { const [dx, dy] = ANCH[code](t.w, t.o); const x = t.m.x * sc, y = t.m.y * sc; return [x + dx - PAD, y + dy - PAD, x + dx + t.w + PAD, y + dy + TH + PAD]; };
   const dotAt = (t, sc) => { const x = t.m.x * sc, y = t.m.y * sc, d = t.hb; return [x - d, y - d, x + d, y + d]; };
   const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
