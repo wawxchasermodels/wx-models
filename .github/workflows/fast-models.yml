@@ -76,10 +76,12 @@ jobs:
           CATCHUP_MAX = 12                              # most catch-up jobs started in one segment (newest cycles first)
           KEEP = {"hrrr": 4, "rrfs": 4, "rrfsna": 4, "nbm": 4, "gfs": 3, "gfsw": 2, "ifs": 4, "aifs": 3, "eps": 4, "aens": 4, "ifs9": 2, "ifsw": 1}   # runs the site keeps (FE.MODELS keep)
           CATCHUP_MIN = 25                              # time budget of one catch-up job (minutes)
+          CATCHUP_MIN_BY = {"eps": 48, "ifs": 48}       # 12-13-26: EPS and ECMWF 0.25 (+9 km, swell) cycles take longer than 25 min to encode; the job timeout is 55 min
+          SPLIT = {"eps": ("3-144", "150-360")}         # 12-13-26: the long 00/12Z EPS run is two parallel jobs (hours 3-144 and 150-360); the first half owns run.json
           IDLE_MAX = 20 * 60                            # a catch-up-only segment waits up to this long before the next one starts
           FC = {"hrrr", "rrfs", "rrfsna", "nbm", "gfs", "gfsw", "ifs", "aifs", "eps", "aens"}
           EXTRA = {"ifs": ["ifs9", "ifsw"]}           # ride the ifs job (ifsw only 00/12Z)
-          UNIT_KEYS = ("name", "fc", "watch", "aensm", "epsm", "daily", "expect", "deadline", "once", "catchup", "cycle")
+          UNIT_KEYS = ("name", "fc", "watch", "aensm", "epsm", "daily", "expect", "deadline", "once", "catchup", "cycle", "steps")
 
           def unit(name, **kw):
               u = {k: "" for k in UNIT_KEYS}; u["name"] = name; u.update({k: str(v) for k, v in kw.items()}); return u
@@ -147,6 +149,11 @@ jobs:
                   x["dl"] = min(seg_end, max(ends))
               units = [unit(u, fc=",".join(x["fc"]), watch="1" if x["fc"] else "", aensm=x["aensm"], epsm=x["epsm"], expect=x["expect"],
                             deadline=int(x["dl"].timestamp())) for u, x in sorted(U.items())]
+              # a 00/12Z EPS window is open: run its two halves as two jobs (the 06/18Z runs stop at hour 144 and stay one job)
+              for u0 in [u0 for u0 in list(units) if u0["name"] == "eps"]:
+                  if any(mo == "eps" and c.hour in HALF for _, mo, c, _ in active):
+                      u0["steps"] = SPLIT["eps"][0]
+                      units.append(unit("eps-b", fc="eps", watch=1, steps=SPLIT["eps"][1], deadline=u0["deadline"]))
               if daily: units.append(unit("daily", daily=",".join(daily), once="1", deadline=int((now + m(12)).timestamp())))
               # catch-up: every cycle of the last CATCHUP_H hours whose window has closed but whose run is not complete in R2 (GitHub outage, late
               # source, a stopped chain). One job per model and cycle, newest first, at most CATCHUP_MAX per segment. A cycle that is still inside its
@@ -174,7 +181,12 @@ jobs:
                           elif mo == "epsm": cu_epsm = "1"
                           else: cu.append((c, mo))
                   for c, mo in sorted(cu, reverse=True)[:CATCHUP_MAX]:
-                      units.append(unit("catchup-%s-%s" % (mo, c.strftime("%d%H")), fc=mo, once="1", cycle=c.strftime("%Y%m%d%H"), deadline=int((now + m(CATCHUP_MIN)).timestamp())))
+                      dl = int((now + m(CATCHUP_MIN_BY.get(mo, CATCHUP_MIN))).timestamp())
+                      nm = "catchup-%s-%s" % (mo, c.strftime("%d%H")); cs = c.strftime("%Y%m%d%H")
+                      if mo in SPLIT and c.hour in HALF:   # long EPS run: two parallel jobs for the two halves
+                          units.append(unit(nm, fc=mo, once="1", cycle=cs, steps=SPLIT[mo][0], deadline=dl))
+                          units.append(unit(nm + "-b", fc=mo, once="1", cycle=cs, steps=SPLIT[mo][1], deadline=dl))
+                      else: units.append(unit(nm, fc=mo, once="1", cycle=cs, deadline=dl))
                   if cu_aensm or cu_epsm:
                       units.append(unit("catchup-members", aensm=cu_aensm, epsm=cu_epsm, once="1", deadline=int((now + m(CATCHUP_MIN)).timestamp())))
               return units, seg_end, (min(nxt) if nxt else None)
@@ -257,6 +269,7 @@ jobs:
       ONCE: ${{ matrix.once }}
       CATCHUP: ${{ matrix.catchup }}
       CYCLE: ${{ matrix.cycle }}
+      STEPS: ${{ matrix.steps }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -291,7 +304,7 @@ jobs:
           echo "unit: fc=[$FC] aensm=[$AENSM] epsm=[$EPSM] daily=[$DAILY] expect=[$EXPECT] once=[$ONCE] minutes_left=$(left_min)"
           if [ -n "$FC" ]; then
             if [ "$ONCE" = "1" ]; then W=""; B=12; [ -n "$CATCHUP$CYCLE" ] && B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); else W="--watch"; B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); fi
-            python tools/fast/fast_cycle.py --models "$FC" --minutes "$B" --workers 4 $W ${CYCLE:+--cycle $CYCLE} ${CATCHUP:+--catchup-hours $CATCHUP} || rc=1
+            python tools/fast/fast_cycle.py --models "$FC" --minutes "$B" --workers 4 $W ${CYCLE:+--cycle $CYCLE} ${STEPS:+--steps $STEPS} ${CATCHUP:+--catchup-hours $CATCHUP} || rc=1
           fi
           if [ -n "$AENSM" ]; then members aensm_cycle.py || rc=1; fi
           if [ -n "$EPSM" ]; then members epsm_cycle.py || rc=1; fi
