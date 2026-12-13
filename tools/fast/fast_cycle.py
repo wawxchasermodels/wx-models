@@ -54,6 +54,31 @@ def run_due(s3, m):
         if not r.get("complete"): return True
     return False
 
+NEWEST = {}   # model -> the newest cycle one() chose this pass (catch-up only looks at cycles older than it)
+
+def catchup_cycles(s3, m, hours, newest):
+    """12-13-26 (Benjamin t4039u/t4040u: the 12Z ECMWF runs were never published because the chain stopped while they were out, and the
+    encoder only ever looked at the newest cycle). Older cycles, newest first, inside the last 'hours' h that are missing or incomplete in
+    R2, whose first step is still on the source, and that would still be listed once added (inside the newest 'keep' runs), so nothing is
+    published only to be pruned again. A complete run is never touched; a cycle that is gone from the source costs one cheap check."""
+    now = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
+    keep = FE.MODELS[m]["keep"]
+    pre = {o["Prefix"].split("/")[2] for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/", Delimiter="/").get("CommonPrefixes", [])}
+    present = {r for r in pre if "Contents" in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/{r}/run.json", MaxKeys=1)}
+    out = []
+    for b in range(1, int(hours) + 1):
+        c = now - dt.timedelta(hours=b)
+        if c.hour not in FE.MODELS[m]["cycles"] or (newest is not None and c >= newest): continue
+        cyc = f"{c:%Y%m%d%H}"
+        try:
+            if json.loads(s3.get_object(Bucket=BUCKET, Key=f"runs/{m}/{cyc}/run.json")["Body"].read()).get("complete"): continue
+        except Exception: pass
+        pool = sorted(present | {cyc} | ({f"{newest:%Y%m%d%H}"} if newest is not None else set()))
+        if cyc not in pool[-keep:]: continue                      # older than the runs the site keeps: it would be pruned right away
+        if not avail(m, c, FE.MODELS[m]["steps"][0]): continue    # gone from the source (or not out)
+        out.append(c)
+    return out
+
 def update_manifest(s3, fn, tries=8):
     """Read-modify-write manifest.json with an ETag check (If-Match), so parallel model jobs never overwrite each other."""
     import random
@@ -71,6 +96,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--models", default="hrrr,gfs,ifs,aifs"); ap.add_argument("--minutes", type=float, default=40)
     ap.add_argument("--workers", type=int, default=4); ap.add_argument("--out", default=os.path.join(HERE, "data")); ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--watch", action="store_true"); ap.add_argument("--every", type=float, default=60)
+    ap.add_argument("--catchup-hours", type=float, default=0, help="also fill missing/incomplete OLDER cycles from the last N hours (0 = newest cycle only)")
     a = ap.parse_args(); t_end = time.time() + a.minutes * 60; D = a.out; os.makedirs(D, exist_ok=True)
     s3 = client(); s3.download_file(BUCKET, "manifest.json", f"{D}/manifest.json")
     models = a.models.split(",")
@@ -82,10 +108,11 @@ def main():
     # ECMWF 9 km is paused: its source kept answering 503 and the ECMWF job hit the 50 min timeout. Re-enable: remove ifs9 there.
     paused = {x.strip() for x in os.environ.get("FAST_PAUSED", "").split(",") if x.strip()}
     if paused & set(models): print("paused (FAST_PAUSED):", sorted(paused & set(models)), flush=True); models = [x for x in models if x not in paused]
-    def one(m):
+    def one(m, c=None):
         if time.time() > t_end - 120: print("time budget used up", flush=True); MORE.add(m); return
         if m not in json.load(open(f"{D}/manifest.json")).get("models", {}): print(m, "no static layers in R2 yet, skipped", flush=True); return
-        c = target_cycle(m)
+        if c is None:
+            c = target_cycle(m); NEWEST[m] = c
         if not c: print(m, "no cycle out", flush=True); return
         cyc = f"{c:%Y%m%d%H}"; key = f"runs/{m}/{cyc}/run.json"; rd = f"{D}/runs/{m}/{cyc}"; os.makedirs(rd + "/single", exist_ok=True)
         try:
@@ -136,7 +163,13 @@ def main():
                     except Exception as e: print(m, cyc, "aggregate town files failed (site falls back to per-step files):", e, flush=True)
                 break
 
-    for m in models: one(m)
+    for m in models:
+        one(m)
+        if a.catchup_hours > 0 and m not in MORE:
+            try: todo = catchup_cycles(s3, m, a.catchup_hours, NEWEST.get(m))
+            except Exception as e: print(m, "catch-up check failed (newest cycle already handled):", repr(e)[:200], flush=True); todo = []
+            if todo: print(m, "catch-up cycles:", ",".join(f"{c:%Y%m%d%H}" for c in todo), flush=True)
+            for c in todo: one(m, c)
     # --watch (10-31): keep polling (every --every s) while a model has a run due or in progress, so a new run starts within
     # about a minute of its first hours being out instead of waiting for the next (throttled, ~40 min apart) cron run
     while a.watch and time.time() < t_end - 180:

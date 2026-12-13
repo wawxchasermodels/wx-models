@@ -128,6 +128,33 @@ jobs:
           echo "ERROR: failed to queue the next alert-relay poll after ${attempt} attempts"
           exit 1
 
+  # 12-13-26 (Benjamin t4040u): GitHub's cron for fast-models fires only a few times a day, so if its handover ever drops, the model data stops
+  # for hours (12-12 11:25 AM PT and 7:03 PM PT; the 12Z ECMWF runs were missed). This relay chain runs every ~4 minutes, so it also checks
+  # that fast-models has a run active and restarts it if not. Separate job: it can never delay or fail the relay job above.
+  fast-models-watchdog:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '*/5 * * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Restart the fast-models chain if no run is active
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          [ "${GITHUB_REF_NAME}" = "main" ] || { echo "not main; skipping"; exit 0; }
+          runs=$(timeout 30 gh run list --repo "$GITHUB_REPOSITORY" --workflow fast-models.yml --limit 10 --json databaseId,status,createdAt,updatedAt) || { echo "run list failed; try again next time"; exit 0; }
+          now=$(date -u +%s)
+          running=$(echo "$runs" | jq '[.[] | select(.status=="in_progress")] | length')
+          fresh=$(echo "$runs" | jq --argjson now "$now" '[.[] | select(.status=="queued" or .status=="pending" or .status=="waiting" or .status=="requested") | select(($now - (.createdAt|fromdateiso8601)) < 900)] | length')
+          recent=$(echo "$runs" | jq --argjson now "$now" '[.[] | select(.status=="completed") | select(($now - (.updatedAt|fromdateiso8601)) < 300)] | length')
+          echo "fast-models: in_progress=$running, queued/pending (under 15 min old)=$fresh, finished in the last 5 min=$recent"
+          if [ "$running" -gt 0 ] || [ "$fresh" -gt 0 ] || [ "$recent" -gt 0 ]; then echo "chain is alive; nothing to do"; exit 0; fi
+          echo "no fast-models run is active: starting one"
+          timeout 25 gh workflow run fast-models.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   keepalive:
     if: github.event_name == 'schedule' && github.event.schedule == '17 9 1 * *'
     runs-on: ubuntu-latest

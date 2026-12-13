@@ -12,6 +12,11 @@
 #   handover ONE job at the very end: starts the next segment (workflow_dispatch) unless a run is already waiting. Nothing else dispatches.
 # GitHub's cron here fires only a few times a day, so it is just the restarter if the chain ever dies. Scheduled/auto runs chain on their
 # own; a manual run with "models" filled in runs exactly those models once and does not chain.
+# 12-13-26 (Benjamin t4039u/t4040u, the 12Z ECMWF runs of 12-12 were never published): (1) handover no longer trusts "a run is already waiting"
+#   (that count was wrong twice: 12-12 11:25 AM PT and 12-12 7:03 PM PT, and the chain then sat dead for 7 and 13 hours); it always dispatches and
+#   then checks that a new run really exists. (2) alert-relay.yml (its own 4-minute chain) restarts this chain within minutes if no run is active.
+#   (3) catch-up now looks at every cycle of the last CATCHUP_H hours, not only the newest, and fast_cycle.py fills them (older cycles still
+#   inside the runs the site keeps). A catch-up-only segment waits before chaining so it cannot spin.
 # Undo in one command: git revert <this commit> (the old file is also kept as fast-models.yml.bak_20261212 in the audit folder on the box).
 name: fast-models
 on:
@@ -37,6 +42,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       has_units: ${{ steps.plan.outputs.has_units }}
+      idle_wait: ${{ steps.plan.outputs.idle_wait }}
     steps:
       - uses: actions/setup-python@v5
         with:
@@ -66,9 +72,13 @@ jobs:
               ("ifs", "ifs", HALF, 445, 610), ("ifs", "ifs", QTR, 375, 440), ("ifs", "ifs", QTR, 495, 545), ("epsm", "epsm", HALF, 470, 560)]
           DAILY = {"sla": 12 * 60, "oisst": 14 * 60}   # UTC minute of day when the new daily analysis may appear (seen 13:06-13:45 / 15:26-15:51 UTC)
           DAILY_SPAN = 10 * 60
+          CATCHUP_H = 36                               # catch-up looks back this many hours (fast_cycle.py --catchup-hours gets the same)
+          KEEP = {"hrrr": 4, "rrfs": 4, "rrfsna": 4, "nbm": 4, "gfs": 3, "gfsw": 2, "ifs": 4, "aifs": 3, "eps": 4, "aens": 4}   # runs the site keeps (FE.MODELS keep)
+          CATCHUP_MIN = 25                              # time budget of one catch-up job (minutes)
+          IDLE_MAX = 20 * 60                            # a catch-up-only segment waits up to this long before the next one starts
           FC = {"hrrr", "rrfs", "rrfsna", "nbm", "gfs", "gfsw", "ifs", "aifs", "eps", "aens"}
           EXTRA = {"ifs": ["ifs9", "ifsw"]}           # ride the ifs job (ifsw only 00/12Z)
-          UNIT_KEYS = ("name", "fc", "watch", "aensm", "epsm", "daily", "expect", "deadline", "once")
+          UNIT_KEYS = ("name", "fc", "watch", "aensm", "epsm", "daily", "expect", "deadline", "once", "catchup")
 
           def unit(name, **kw):
               u = {k: "" for k in UNIT_KEYS}; u["name"] = name; u.update({k: str(v) for k, v in kw.items()}); return u
@@ -137,24 +147,33 @@ jobs:
               units = [unit(u, fc=",".join(x["fc"]), watch="1" if x["fc"] else "", aensm=x["aensm"], epsm=x["epsm"], expect=x["expect"],
                             deadline=int(x["dl"].timestamp())) for u, x in sorted(U.items())]
               if daily: units.append(unit("daily", daily=",".join(daily), once="1", deadline=int((now + m(12)).timestamp())))
-              # catch-up: the newest cycle of a model whose window has closed but whose run is not complete in R2 (GitHub outage, late source)
+              # catch-up: every cycle of the last CATCHUP_H hours of a model whose window has closed but whose run is not complete in R2
+              # (GitHub outage, late source, a stopped chain). Older than the runs the site keeps = skipped (it would be pruned again).
+              # Members (aensm/epsm) only ever have their newest cycle fetched by their own scripts, so only that one is checked.
               if r2.ok():
                   busy = {mo for _, mo, _, _ in active}; cu_fc = []; cu_aensm = ""; cu_epsm = ""
                   for mo in dict.fromkeys(w[1] for w in WIN):
                       if mo in busy: continue
                       ent = [w for w in WIN if w[1] == mo]
-                      cl = [(c, min(w[3] for w in ent if c.hour in w[2])) for c in cycles(now, 16, 0) if any(c.hour in w[2] for w in ent)]
+                      cl = [(c, min(w[3] for w in ent if c.hour in w[2])) for c in cycles(now, CATCHUP_H, 0) if any(c.hour in w[2] for w in ent)]
                       cl = [(c, o) for c, o in cl if c + m(o) <= now]
-                      if not cl: continue
-                      c = cl[0][0]; close = max(w[4] for w in ent if c.hour in w[2])
-                      if now <= c + m(close) + m(5): continue
-                      keys = [mo] + [x for x in EXTRA.get(mo, []) if x != "ifsw" or c.hour in HALF]
-                      if all(r2.complete(k, c) for k in keys): continue
-                      if mo == "aensm": cu_aensm = "1"
-                      elif mo == "epsm": cu_epsm = "1"
-                      else: cu_fc.append(mo)
-                  if cu_fc or cu_aensm or cu_epsm:
-                      units.append(unit("catchup", fc=",".join(cu_fc), aensm=cu_aensm, epsm=cu_epsm, once="1", deadline=int((now + m(12)).timestamp())))
+                      if mo in ("aensm", "epsm"): cl = cl[:1]
+                      runs_now = ((r2.man or {}).get("runs", {}).get(mo) or []) if r2.man else []
+                      for c, _o in cl:
+                          close = max(w[4] for w in ent if c.hour in w[2])
+                          if now <= c + m(close) + m(5): continue
+                          keys = [mo] + [x for x in EXTRA.get(mo, []) if x != "ifsw" or c.hour in HALF]
+                          if all(r2.complete(k, c) for k in keys): continue
+                          if mo in KEEP and len(runs_now) >= KEEP[mo] and c.strftime("%Y%m%d%H") < min(runs_now): continue
+                          if mo == "aensm": cu_aensm = "1"
+                          elif mo == "epsm": cu_epsm = "1"
+                          else: cu_fc.append(mo)
+                          break
+                  # one job per model (parallel), so a long backfill of one model cannot starve the others inside a shared time budget
+                  for mo in cu_fc:
+                      units.append(unit("catchup-" + mo, fc=mo, once="1", catchup=CATCHUP_H, deadline=int((now + m(CATCHUP_MIN)).timestamp())))
+                  if cu_aensm or cu_epsm:
+                      units.append(unit("catchup-members", aensm=cu_aensm, epsm=cu_epsm, once="1", deadline=int((now + m(12)).timestamp())))
               return units, seg_end, (min(nxt) if nxt else None)
 
           def manual(models, minutes, now):
@@ -163,7 +182,7 @@ jobs:
                   if mo == "aensm": out.append(unit("aensm", aensm=1, deadline=dl))
                   elif mo == "epsm": out.append(unit("epsm", epsm=1, deadline=dl))
                   elif mo in DAILY: out.append(unit(mo, daily=mo, once=1, deadline=dl))
-                  else: out.append(unit(mo, fc=mo, watch=1, deadline=dl))
+                  else: out.append(unit(mo, fc=mo, watch=1, catchup=CATCHUP_H, deadline=dl))   # a manual run also fills older missing cycles
               return out
 
           def fallback(now):
@@ -174,7 +193,7 @@ jobs:
           def main():
               now = dt.datetime.fromisoformat(os.environ["PLAN_NOW"]) if os.environ.get("PLAN_NOW") else dt.datetime.now(dt.timezone.utc)
               models = os.environ.get("MODELS_INPUT", "").strip(); minutes = os.environ.get("MINUTES_INPUT", "") or "40"
-              note = ""
+              note = ""; idle = 0
               try:
                   if models: units = manual(models, minutes, now); note = "manual run: " + models
                   else:
@@ -187,6 +206,11 @@ jobs:
                           if os.environ.get("PLAN_NOW"): units = []; break
                           time.sleep(secs); now = dt.datetime.now(dt.timezone.utc)
                       note = "planned for %s UTC, segment to %s UTC" % (now.strftime("%H:%M"), seg_end.strftime("%H:%M"))
+                      # nothing but catch-up/daily work this segment: the next segment waits (until just before the next window opens, at most IDLE_MAX s)
+                      # so a run that can never complete cannot make the chain spin
+                      if all(u["name"].startswith("catchup") or u["name"] == "daily" for u in units):
+                          idle = IDLE_MAX if nxt is None else int(max(0, min(IDLE_MAX, (nxt - dt.datetime.now(dt.timezone.utc)).total_seconds() - 120)))
+                      else: idle = 0
               except Exception as e:
                   print("::warning::planner failed, running the full old-style set once: " + repr(e)[:200], flush=True); units = fallback(now); note = "FALLBACK (planner error)"
               lines = ["### fast-models plan", note, "", "| job | models | members | daily | stop at (UTC) |", "|---|---|---|---|---|"]
@@ -196,7 +220,7 @@ jobs:
               print("\n".join(lines), flush=True)
               if os.environ.get("GITHUB_STEP_SUMMARY"):
                   with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f: f.write("\n".join(lines) + "\n")
-              out = {"matrix": json.dumps({"include": units}, separators=(",", ":")), "has_units": "true" if units else "false"}
+              out = {"matrix": json.dumps({"include": units}, separators=(",", ":")), "has_units": "true" if units else "false", "idle_wait": str(idle)}
               print(out["matrix"], flush=True)
               if os.environ.get("GITHUB_OUTPUT"):
                   with open(os.environ["GITHUB_OUTPUT"], "a") as f:
@@ -228,6 +252,7 @@ jobs:
       EXPECT: ${{ matrix.expect }}
       DEADLINE: ${{ matrix.deadline }}
       ONCE: ${{ matrix.once }}
+      CATCHUP: ${{ matrix.catchup }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -261,8 +286,8 @@ jobs:
           }
           echo "unit: fc=[$FC] aensm=[$AENSM] epsm=[$EPSM] daily=[$DAILY] expect=[$EXPECT] once=[$ONCE] minutes_left=$(left_min)"
           if [ -n "$FC" ]; then
-            if [ "$ONCE" = "1" ]; then W=""; B=12; else W="--watch"; B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); fi
-            python tools/fast/fast_cycle.py --models "$FC" --minutes "$B" --workers 4 $W || rc=1
+            if [ "$ONCE" = "1" ]; then W=""; B=12; [ -n "$CATCHUP" ] && B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); else W="--watch"; B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); fi
+            python tools/fast/fast_cycle.py --models "$FC" --minutes "$B" --workers 4 $W ${CATCHUP:+--catchup-hours $CATCHUP} || rc=1
           fi
           if [ -n "$AENSM" ]; then members aensm_cycle.py || rc=1; fi
           if [ -n "$EPSM" ]; then members epsm_cycle.py || rc=1; fi
@@ -279,30 +304,39 @@ jobs:
     needs: [plan, publish]
     if: ${{ always() && !cancelled() && (github.event_name == 'schedule' || inputs.models == '') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       PLAN_RESULT: ${{ needs.plan.result }}
+      IDLE_WAIT: ${{ needs.plan.outputs.idle_wait }}
     steps:
       - name: Queue the next segment (the only place this workflow dispatches itself)
         run: |
           set -u
           REPO="$GITHUB_REPOSITORY"
-          # if the plan job itself failed, do not spin: wait a bit before the next try
-          if [ "$PLAN_RESULT" != "success" ]; then echo "plan result: $PLAN_RESULT; waiting 120 s before the next segment"; sleep 120; fi
+          # if the plan job itself failed, do not spin: wait a bit before the next try. A catch-up-only segment also waits (planner sets idle_wait).
+          if [ "$PLAN_RESULT" != "success" ]; then echo "plan result: $PLAN_RESULT; waiting 120 s before the next segment"; sleep 120
+          elif [ "${IDLE_WAIT:-0}" -gt 0 ] 2>/dev/null; then echo "only catch-up work this segment; waiting ${IDLE_WAIT} s before the next one"; sleep "$IDLE_WAIT"; fi
+          # 12-13-26: the old "a run is already waiting, so do not dispatch" check was wrong twice (12-12 11:25 AM PT and 7:03 PM PT) and left the chain
+          # dead for hours. Always dispatch: the concurrency group keeps one pending run and a newer pending run replaces an older one, so a
+          # duplicate is harmless and a skipped dispatch is not. Then check that a run other than this one really exists (queued/pending/in progress).
+          export T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           for delay in 0 10 30 60 60 60; do
             [ "$delay" -gt 0 ] && { echo "retrying in $delay s"; sleep "$delay"; }
-            waiting=0
-            for st in queued pending waiting requested; do
-              n=$(timeout 25 gh api "repos/$REPO/actions/workflows/fast-models.yml/runs?status=$st&per_page=1" --jq '.total_count' 2>/dev/null || echo 0)
-              waiting=$((waiting + ${n:-0}))
-            done
-            if [ "$waiting" -gt 0 ]; then echo "a fast-models run is already waiting to start ($waiting); not dispatching another"; exit 0; fi
-            if timeout 25 gh workflow run fast-models.yml --repo "$REPO" --ref "$GITHUB_REF_NAME"; then echo "Queued the next fast-models segment"; exit 0; fi
-            echo "dispatch attempt failed"
+            if timeout 25 gh workflow run fast-models.yml --repo "$REPO" --ref "$GITHUB_REF_NAME"; then
+              for i in 1 2 3 4 5 6; do
+                sleep 10
+                n=$(timeout 25 gh run list --repo "$REPO" --workflow fast-models.yml --limit 15 --json databaseId,status,createdAt \
+                    --jq '[.[] | select((.databaseId|tostring) != $ENV.GITHUB_RUN_ID and .createdAt >= $ENV.T0 and (.status=="queued" or .status=="pending" or .status=="waiting" or .status=="requested" or .status=="in_progress"))] | length' 2>/dev/null || echo 0)
+                if [ "${n:-0}" -gt 0 ]; then echo "Queued the next fast-models segment (confirmed: $n run(s) waiting or started)"; exit 0; fi
+              done
+              echo "dispatch went through but no new run is visible yet"
+            else
+              echo "dispatch attempt failed"
+            fi
           done
-          echo "::error::could not queue the next fast-models segment; the cron schedule will restart the chain"
+          echo "::error::could not confirm the next fast-models segment; the alert-relay watchdog (and the cron) will restart the chain"
           exit 1
