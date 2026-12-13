@@ -73,12 +73,13 @@ jobs:
           DAILY = {"sla": 12 * 60, "oisst": 14 * 60}   # UTC minute of day when the new daily analysis may appear (seen 13:06-13:45 / 15:26-15:51 UTC)
           DAILY_SPAN = 10 * 60
           CATCHUP_H = 36                               # catch-up looks back this many hours (fast_cycle.py --catchup-hours gets the same)
-          KEEP = {"hrrr": 4, "rrfs": 4, "rrfsna": 4, "nbm": 4, "gfs": 3, "gfsw": 2, "ifs": 4, "aifs": 3, "eps": 4, "aens": 4}   # runs the site keeps (FE.MODELS keep)
+          CATCHUP_MAX = 12                              # most catch-up jobs started in one segment (newest cycles first)
+          KEEP = {"hrrr": 4, "rrfs": 4, "rrfsna": 4, "nbm": 4, "gfs": 3, "gfsw": 2, "ifs": 4, "aifs": 3, "eps": 4, "aens": 4, "ifs9": 2, "ifsw": 1}   # runs the site keeps (FE.MODELS keep)
           CATCHUP_MIN = 25                              # time budget of one catch-up job (minutes)
           IDLE_MAX = 20 * 60                            # a catch-up-only segment waits up to this long before the next one starts
           FC = {"hrrr", "rrfs", "rrfsna", "nbm", "gfs", "gfsw", "ifs", "aifs", "eps", "aens"}
           EXTRA = {"ifs": ["ifs9", "ifsw"]}           # ride the ifs job (ifsw only 00/12Z)
-          UNIT_KEYS = ("name", "fc", "watch", "aensm", "epsm", "daily", "expect", "deadline", "once", "catchup")
+          UNIT_KEYS = ("name", "fc", "watch", "aensm", "epsm", "daily", "expect", "deadline", "once", "catchup", "cycle")
 
           def unit(name, **kw):
               u = {k: "" for k in UNIT_KEYS}; u["name"] = name; u.update({k: str(v) for k, v in kw.items()}); return u
@@ -147,33 +148,35 @@ jobs:
               units = [unit(u, fc=",".join(x["fc"]), watch="1" if x["fc"] else "", aensm=x["aensm"], epsm=x["epsm"], expect=x["expect"],
                             deadline=int(x["dl"].timestamp())) for u, x in sorted(U.items())]
               if daily: units.append(unit("daily", daily=",".join(daily), once="1", deadline=int((now + m(12)).timestamp())))
-              # catch-up: every cycle of the last CATCHUP_H hours of a model whose window has closed but whose run is not complete in R2
-              # (GitHub outage, late source, a stopped chain). Older than the runs the site keeps = skipped (it would be pruned again).
-              # Members (aensm/epsm) only ever have their newest cycle fetched by their own scripts, so only that one is checked.
+              # catch-up: every cycle of the last CATCHUP_H hours whose window has closed but whose run is not complete in R2 (GitHub outage, late
+              # source, a stopped chain). One job per model and cycle, newest first, at most CATCHUP_MAX per segment. A cycle that is still inside its
+              # own window is left to the normal job, but OLDER cycles of the same model are caught up even while a newer window is open (12-13-26:
+              # HRRR/RRFS 06Z were never revisited because 12Z's window was open). Older than the runs the site keeps = skipped (it would be
+              # pruned again). Members (aensm/epsm) fetch their own newest 2 cycles, so only the newest 2 are checked.
               if r2.ok():
-                  busy = {mo for _, mo, _, _ in active}; cu_fc = []; cu_aensm = ""; cu_epsm = ""
+                  busy = {(mo, c) for _, mo, c, _ in active}; cu = []; cu_aensm = ""; cu_epsm = ""
                   for mo in dict.fromkeys(w[1] for w in WIN):
-                      if mo in busy: continue
                       ent = [w for w in WIN if w[1] == mo]
                       cl = [(c, min(w[3] for w in ent if c.hour in w[2])) for c in cycles(now, CATCHUP_H, 0) if any(c.hour in w[2] for w in ent)]
                       cl = [(c, o) for c, o in cl if c + m(o) <= now]
-                      if mo in ("aensm", "epsm"): cl = cl[:1]
-                      runs_now = ((r2.man or {}).get("runs", {}).get(mo) or []) if r2.man else []
+                      if mo in ("aensm", "epsm"): cl = cl[:2]
                       for c, _o in cl:
+                          if (mo, c) in busy: continue
                           close = max(w[4] for w in ent if c.hour in w[2])
                           if now <= c + m(close) + m(5): continue
                           keys = [mo] + [x for x in EXTRA.get(mo, []) if x != "ifsw" or c.hour in HALF]
-                          if all(r2.complete(k, c) for k in keys): continue
-                          if mo in KEEP and len(runs_now) >= KEEP[mo] and c.strftime("%Y%m%d%H") < min(runs_now): continue
+                          cs = c.strftime("%Y%m%d%H")
+                          def stays(k):   # would this run still be listed? (older than the runs the site keeps = no)
+                              runs_k = ((r2.man or {}).get("runs", {}).get(k) or []) if r2.man else []
+                              return not (k in KEEP and len(runs_k) >= KEEP[k] and cs < min(runs_k))
+                          if all(r2.complete(k, c) or not stays(k) for k in keys): continue
                           if mo == "aensm": cu_aensm = "1"
                           elif mo == "epsm": cu_epsm = "1"
-                          else: cu_fc.append(mo)
-                          break
-                  # one job per model (parallel), so a long backfill of one model cannot starve the others inside a shared time budget
-                  for mo in cu_fc:
-                      units.append(unit("catchup-" + mo, fc=mo, once="1", catchup=CATCHUP_H, deadline=int((now + m(CATCHUP_MIN)).timestamp())))
+                          else: cu.append((c, mo))
+                  for c, mo in sorted(cu, reverse=True)[:CATCHUP_MAX]:
+                      units.append(unit("catchup-%s-%s" % (mo, c.strftime("%d%H")), fc=mo, once="1", cycle=c.strftime("%Y%m%d%H"), deadline=int((now + m(CATCHUP_MIN)).timestamp())))
                   if cu_aensm or cu_epsm:
-                      units.append(unit("catchup-members", aensm=cu_aensm, epsm=cu_epsm, once="1", deadline=int((now + m(12)).timestamp())))
+                      units.append(unit("catchup-members", aensm=cu_aensm, epsm=cu_epsm, once="1", deadline=int((now + m(CATCHUP_MIN)).timestamp())))
               return units, seg_end, (min(nxt) if nxt else None)
 
           def manual(models, minutes, now):
@@ -253,6 +256,7 @@ jobs:
       DEADLINE: ${{ matrix.deadline }}
       ONCE: ${{ matrix.once }}
       CATCHUP: ${{ matrix.catchup }}
+      CYCLE: ${{ matrix.cycle }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -286,8 +290,8 @@ jobs:
           }
           echo "unit: fc=[$FC] aensm=[$AENSM] epsm=[$EPSM] daily=[$DAILY] expect=[$EXPECT] once=[$ONCE] minutes_left=$(left_min)"
           if [ -n "$FC" ]; then
-            if [ "$ONCE" = "1" ]; then W=""; B=12; [ -n "$CATCHUP" ] && B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); else W="--watch"; B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); fi
-            python tools/fast/fast_cycle.py --models "$FC" --minutes "$B" --workers 4 $W ${CATCHUP:+--catchup-hours $CATCHUP} || rc=1
+            if [ "$ONCE" = "1" ]; then W=""; B=12; [ -n "$CATCHUP$CYCLE" ] && B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); else W="--watch"; B=$(python3 -c "import sys; print(round(max(6.0,float(sys.argv[1])+3),1))" "$(left_min)"); fi
+            python tools/fast/fast_cycle.py --models "$FC" --minutes "$B" --workers 4 $W ${CYCLE:+--cycle $CYCLE} ${CATCHUP:+--catchup-hours $CATCHUP} || rc=1
           fi
           if [ -n "$AENSM" ]; then members aensm_cycle.py || rc=1; fi
           if [ -n "$EPSM" ]; then members epsm_cycle.py || rc=1; fi

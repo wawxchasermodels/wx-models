@@ -79,6 +79,13 @@ def catchup_cycles(s3, m, hours, newest):
         out.append(c)
     return out
 
+def would_stay(s3, m, cyc):
+    """True when run 'cyc' of model m would still be inside the newest 'keep' runs of the manifest once it is in R2 (else it is pruned again)."""
+    keep = FE.MODELS[m]["keep"]
+    pre = {o["Prefix"].split("/")[2] for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/", Delimiter="/").get("CommonPrefixes", [])}
+    present = {r for r in pre if "Contents" in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/{r}/run.json", MaxKeys=1)}
+    return cyc in sorted(present | {cyc})[-keep:]
+
 def update_manifest(s3, fn, tries=8):
     """Read-modify-write manifest.json with an ETag check (If-Match), so parallel model jobs never overwrite each other."""
     import random
@@ -96,6 +103,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--models", default="hrrr,gfs,ifs,aifs"); ap.add_argument("--minutes", type=float, default=40)
     ap.add_argument("--workers", type=int, default=4); ap.add_argument("--out", default=os.path.join(HERE, "data")); ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--watch", action="store_true"); ap.add_argument("--every", type=float, default=60)
+    ap.add_argument("--cycle", default="", help="comma list of cycles YYYYMMDDHH: work only on exactly these (catch-up jobs, one cycle per job)")
     ap.add_argument("--catchup-hours", type=float, default=0, help="also fill missing/incomplete OLDER cycles from the last N hours (0 = newest cycle only)")
     a = ap.parse_args(); t_end = time.time() + a.minutes * 60; D = a.out; os.makedirs(D, exist_ok=True)
     s3 = client(); s3.download_file(BUCKET, "manifest.json", f"{D}/manifest.json")
@@ -163,7 +171,14 @@ def main():
                     except Exception as e: print(m, cyc, "aggregate town files failed (site falls back to per-step files):", e, flush=True)
                 break
 
-    for m in models:
+    if a.cycle:   # 12-13-26: exactly these cycles, no newest-cycle logic (the planner starts one catch-up job per missing cycle)
+        for m in models:
+            for cyc in [x.strip() for x in a.cycle.split(",") if x.strip()]:
+                c = dt.datetime.strptime(cyc, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc)
+                if c.hour not in FE.MODELS[m]["cycles"]: print(m, cyc, "not a cycle of this model, skipped", flush=True); continue
+                if not would_stay(s3, m, cyc): print(m, cyc, "older than the runs the site keeps, skipped", flush=True); continue
+                one(m, c)
+    for m in ([] if a.cycle else models):
         one(m)
         if a.catchup_hours > 0 and m not in MORE:
             try: todo = catchup_cycles(s3, m, a.catchup_hours, NEWEST.get(m))
