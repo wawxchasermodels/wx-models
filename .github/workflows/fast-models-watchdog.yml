@@ -1,0 +1,69 @@
+# Keeps the fast-models chain alive (12-13-26, Benjamin t4040u).
+# fast-models chains itself (handover dispatches the next segment) and GitHub's cron for it fires only a few times a day, so when a
+# handover dropped on 12-12 (11:25 AM PT and 7:03 PM PT) nothing restarted the chain for 7 and 13 hours and the 12Z ECMWF runs were missed.
+# This workflow checks every ~4 minutes that a fast-models run is in progress, freshly queued, or just finished, and starts one if not.
+# It chains itself the same way alert-relay does (workflow_dispatch from the job; the cron is only a restarter) and never trusts an old
+# "queued" run: it only counts runs created in the last 15 minutes, and after every dispatch it checks that a new run really exists.
+name: fast-models-watchdog
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: fast-models-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CADENCE_SEC: "240"
+    steps:
+      - name: Restart fast-models if no run is active, then queue the next check
+        run: |
+          set -u
+          REPO="$GITHUB_REPOSITORY"
+          START=$(date -u +%s)
+          if [ "${GITHUB_REF_NAME}" = "main" ]; then
+            runs=$(timeout 30 gh run list --repo "$REPO" --workflow fast-models.yml --limit 10 --json databaseId,status,createdAt,updatedAt || echo "")
+            if [ -n "$runs" ]; then
+              now=$(date -u +%s)
+              running=$(echo "$runs" | jq '[.[] | select(.status=="in_progress")] | length')
+              fresh=$(echo "$runs" | jq --argjson now "$now" '[.[] | select(.status=="queued" or .status=="pending" or .status=="waiting" or .status=="requested") | select(($now - (.createdAt|fromdateiso8601)) < 900)] | length')
+              recent=$(echo "$runs" | jq --argjson now "$now" '[.[] | select(.status=="completed") | select(($now - (.updatedAt|fromdateiso8601)) < 300)] | length')
+              echo "fast-models: in_progress=$running, queued/pending under 15 min old=$fresh, finished in the last 5 min=$recent"
+              if [ "$running" -gt 0 ] || [ "$fresh" -gt 0 ] || [ "$recent" -gt 0 ]; then
+                echo "chain is alive; nothing to restart"
+              else
+                echo "no fast-models run is active: starting one"
+                timeout 25 gh workflow run fast-models.yml --repo "$REPO" --ref main || echo "::warning::could not start fast-models; the next check retries"
+              fi
+            else
+              echo "::warning::run list failed; the next check retries"
+            fi
+          fi
+          remain=$(( CADENCE_SEC - ($(date -u +%s) - START) ))
+          [ "$remain" -gt 0 ] && { echo "waiting $remain s to keep the cadence"; sleep "$remain"; }
+          # queue the next check (always dispatch, then confirm a run other than this one exists)
+          export T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          for delay in 0 10 30 60 60; do
+            [ "$delay" -gt 0 ] && { echo "retrying in $delay s"; sleep "$delay"; }
+            if timeout 25 gh workflow run fast-models-watchdog.yml --repo "$REPO" --ref main; then
+              for i in 1 2 3 4; do
+                sleep 8
+                n=$(timeout 25 gh run list --repo "$REPO" --workflow fast-models-watchdog.yml --limit 10 --json databaseId,status,createdAt \
+                    --jq '[.[] | select((.databaseId|tostring) != $ENV.GITHUB_RUN_ID and .createdAt >= $ENV.T0 and (.status=="queued" or .status=="pending" or .status=="waiting" or .status=="requested" or .status=="in_progress"))] | length' 2>/dev/null || echo 0)
+                if [ "${n:-0}" -gt 0 ]; then echo "next check queued"; exit 0; fi
+              done
+            fi
+          done
+          echo "::error::could not queue the next watchdog check; the */5 cron restarts it"
+          exit 1
