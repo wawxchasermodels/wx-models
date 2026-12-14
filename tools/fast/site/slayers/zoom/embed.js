@@ -878,7 +878,7 @@ function keyCreditLines() {
 // ---- 12-11 (Benjamin t3964u): outside Studio the key is a small corner key in CSS px (phone + desktop): title + thin bar + small ticks, then the credit
 // lines stacked underneath it at the bottom-left, so nothing can overlap the numbers. Studio frames keep the Studio-size key (drawStudioKey below).
 function drawCompactKey(kc, W, H, dpr) {
-  const P = CUR.P, ph = W < 700, pad = ph ? 10 : 14, cbS = ph ? 8.5 : 10, cbW = ph ? Math.min(168, W * 0.46) : 260;
+  const P = CUR.P, ph = W < 700, pad = ph ? 8 : 14, cbS = ph ? 8.5 : 10, cbW = ph ? Math.min(168, W * 0.46) : 260;
   const gust = /gust/i.test(P.key || "") && /mph/i.test(P.key || ""), barH = gust ? (ph ? 11 : 13) : (ph ? 6 : 8);
   const { src, dl } = keyCreditLines();
   const c = KEYOV.getContext("2d"); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, KEYOV.width, KEYOV.height); c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -886,20 +886,22 @@ function drawCompactKey(kc, W, H, dpr) {
   const maxW = W - 2 * pad - 46;   // keep clear of the zoom buttons at the bottom-right
   const lines = [];   // bottom line first: [text, font px, weight, fill]
   const attr = ph ? "Places: GeoNames CC BY 4.0 \u00b7 \u00a9 OpenFreeMap \u00a9 OpenMapTiles \u00b7 OpenStreetMap" : "Places: GeoNames (geonames.org), CC BY 4.0  \u00b7  \u00a9 OpenFreeMap  \u00a9 OpenMapTiles  Data from OpenStreetMap";
-  lines.push([attr, ph ? 6.5 : 7.5, 500, "rgba(236,239,244,0.55)"]);
-  for (let i = dl.length - 1; i >= 0; i--) lines.push([dl[i], ph ? 7 : 8, 600, "rgba(236,239,244,0.9)"]);
-  lines.push([src, ph ? 8 : 9, 600, "rgba(236,239,244,0.95)"]);
-  let y = H - 5, topY = H, widest = 0;
+  // 12-13 (Benjamin): phone view - both credit lines much smaller (about half), brighter so they stay legible at that size
+  lines.push([attr, ph ? 4.5 : 7.5, 500, ph ? "rgba(240,243,248,0.85)" : "rgba(236,239,244,0.55)"]);
+  for (let i = dl.length - 1; i >= 0; i--) lines.push([dl[i], ph ? 4.5 : 8, 600, "rgba(236,239,244,0.9)"]);
+  lines.push([src, ph ? 5 : 9, 600, "rgba(236,239,244,0.95)"]);
+  let y = ph ? H - 3 : H - 5, topY = H, widest = 0;
   const drawn = [];
   for (const [t0, fs0, wt, fill] of lines) {
     let fs = fs0, t = t0; c.font = wt + " " + fs + "px Montserrat";
     while (fs > 6 && c.measureText(t).width > maxW) { fs -= 0.5; c.font = wt + " " + fs + "px Montserrat"; }
     while (t.length > 4 && c.measureText(t).width > maxW) { t = t.slice(0, -2); }
     if (t !== t0) t = t.replace(/\s+$/, "") + "\u2026";
-    drawn.push([t, y, fill, c.font]); widest = Math.max(widest, c.measureText(t).width); topY = y - fs; y -= fs + (ph ? 2.5 : 3);
+    drawn.push([t, y, fill, c.font]); widest = Math.max(widest, c.measureText(t).width); topY = y - fs; y -= fs + (ph ? 1.5 : 3);
   }
   for (const [t, yy, fill, font] of drawn) { c.font = font; c.fillStyle = fill; c.fillText(t, pad, yy); }
-  const cbY = Math.round(topY - 6 - barH - cbS * 1.35 - 3);
+  // 12-13 (Benjamin): phone view - the key sits just above the credit lines (gust numbers are on the bar, other keys have tick numbers under it)
+  const cbY = ph ? Math.round(topY - 4 - barH - (gust ? 0 : cbS * 1.35 + 2)) : Math.round(topY - 6 - barH - cbS * 1.35 - 3);
   const ZT = [-40, -20, -10, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 120], tk = P.ticks || [];
   const PK_ = tk.includes(-40) && tk.includes(120) && tk.includes(0) ? Object.assign({}, P, { ticks: tk.filter(t => ZT.includes(t)), _kg: 0.3 }) : P;
   studioColorbar(c, PK_, pad, cbY, cbW, barH, cbS);
