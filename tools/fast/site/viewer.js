@@ -1313,8 +1313,39 @@ function fieldURL(run, name, f) {   // packed runs: several fields share one RGB
   return [`${DATA}${R_.base}/` + R_.file.replace("{mem}", memPad()).replace("{name}", file).replace("{f:03d}", String(f).padStart(3, "0")), ch, tile];
 }
 const pixCache = new Map();
+// 12-14 (Benjamin t4056u / t4057u: Chrome "Page Unresponsive" on Zoomable Studio, every model): the decoded image, field and product caches never let
+// anything go, so a Studio tab grew by gigabytes as the run preloaded, the RRFS NA hours came in and products / models changed, until the Mac
+// stalled on memory. Each cache now keeps the most recently used entries within a byte budget (nothing on screen changes; an evicted hour
+// is simply decoded again, from the browser's HTTP cache, if it comes back). The hours near the one on screen in the run / product you are on are never evicted.
+const CACHE_CAP = { pix: 96e6, fields: 256e6, derived: 560e6 }, CVAL = new WeakMap();
+function cbytes(o, seen, d) {   // bytes of the typed arrays an entry holds (each buffer once)
+  if (!o || d > 4 || typeof o !== "object") return 0;
+  if (ArrayBuffer.isView(o)) { if (seen.has(o.buffer)) return 0; seen.add(o.buffer); return o.buffer.byteLength; }
+  if (o instanceof Map) { let t = 0; for (const v of o.values()) t += cbytes(v, seen, d + 1); return t; }
+  if (Array.isArray(o)) { let t = 0; for (let k = 0; k < o.length && k < 64; k++) t += cbytes(o[k], seen, d + 1); return t; }
+  const pr = Object.getPrototypeOf(o); if (pr && Object.getPrototypeOf(pr)) return 0;   // plain objects only
+  let t = 0; for (const k in o) t += cbytes(o[k], seen, d + 1); return t;
+}
+function cacheNear(key) {   // run / product / hour of the map on screen, +-12 hours: kept
+  try { const R_ = S.runs[S.run], st = R_ && R_.steps; if (!st) return false; const pre = rk(S.run) + "/"; if (!key.startsWith(pre)) return false;
+    const parts = key.slice(pre.length).split("/"), f = +parts[1]; if (parts[0] !== S.prod && !(PRODS()[S.prod] || { fields: [] }).fields.includes(parts[0])) return false;
+    const j = st.findIndex(x => x.f === f); return j >= 0 && Math.abs(j - S.i) <= 12; } catch (e) { return false; }
+}
+function cachePut(M, key, p, cap) {   // M.set + LRU trim by bytes once it resolves
+  M.set(key, p); let V = CVAL.get(M); if (!V) CVAL.set(M, V = new Map());
+  p.then(v => { if (M.get(key) !== p) return; V.set(key, v); cacheTrim(M, cap); }, () => {});
+  return p;
+}
+function cacheHit(M, key) { const p = M.get(key); M.delete(key); M.set(key, p); return p; }   // most recently used goes last
+function cacheTrim(M, cap) {
+  const V = CVAL.get(M); if (!V) return; let tot = 0; const sz = new Map(), seen = new Set();
+  for (const k of [...V.keys()]) { if (!M.has(k)) { V.delete(k); continue; } const b = cbytes(V.get(k), seen, 0); sz.set(k, b); tot += b; }
+  if (tot <= cap) return;
+  for (const k of [...M.keys()]) { if (tot <= cap * 0.85) break; if (!sz.has(k) || cacheNear(k)) continue; M.delete(k); V.delete(k); tot -= sz.get(k); }
+}
+window.__cacheBytes = () => { const o = {}; for (const [n, M] of [["pix", pixCache], ["fields", S.fields], ["derived", S.derived]]) { const V = CVAL.get(M), seen = new Set(); let t = 0; if (V) for (const v of V.values()) t += cbytes(v, seen, 0); o[n] = [M.size, Math.round(t / 1e6)]; } return o; };
 function getPixels(url) {   // one fetch + decode per image, shared by every field packed in it
-  if (pixCache.has(url)) return pixCache.get(url);
+  if (pixCache.has(url)) return cacheHit(pixCache, url);
   const p = (async () => {
     const t0 = performance.now(); let r = null, fe = null;
     for (let i = 0; i < 4; i++) { try { r = await fetch(url, i ? { cache: "reload" } : undefined); if (r.ok || r.status === 404) break; fe = new Error(`${url}: HTTP ${r.status}`); } catch (e) { fe = e; r = null; } await new Promise(res => setTimeout(res, 300 * 2 ** i)); }   // 12-10: retry with backoff (404 = no such hour, no retry)
@@ -1326,11 +1357,11 @@ function getPixels(url) {   // one fetch + decode per image, shared by every fie
     S.timings.push({ key: url, bytes: blob.size, fetch: t1 - t0, decode: performance.now() - t1 });
     return { px, w: bm.width, h: bm.height, bytes: blob.size };
   })();
-  p.catch(() => pixCache.delete(url)); pixCache.set(url, p); return p;
+  p.catch(() => pixCache.delete(url)); return cachePut(pixCache, url, p, CACHE_CAP.pix);
 }
 function getField(run, name, f) {
   const key = `${rk(run)}/${name}/${f}`;
-  if (S.fields.has(key)) return S.fields.get(key);
+  if (S.fields.has(key)) return cacheHit(S.fields, key);
   const p = (async () => {
     const Rfield = S.runs[run];
     if (!Rfield || !Rfield.steps) throw new Error(`nodata:${name}`);
@@ -1347,7 +1378,7 @@ function getField(run, name, f) {
     if (S.runs[run].half && G) return { v: upHalf(out, I.w, I.h, G.nx, G.ny), w: G.nx, h: G.ny, bytes: I.bytes };   // 0.5 deg member files -> the 0.25 deg crop grid
     return { v: out, w: I.w, h: I.h, bytes: I.bytes };
   })();
-  p.catch(() => S.fields.delete(key)); S.fields.set(key, p); return p;
+  p.catch(() => S.fields.delete(key)); return cachePut(S.fields, key, p, CACHE_CAP.fields);
 }
 function memUI() {   // AIFS ENS / EPS members: type or pick 1-50 (or < > / arrow up-down); only that member's files load
   const lab = $("memlab"), inp = $("mem"); if (!lab || !inp) return;
@@ -1406,13 +1437,17 @@ async function ptRates(run, f, out) {
     try { for (const fr of document.querySelectorAll("iframe.zoomfr")) fr.contentWindow.__prxRefresh && fr.contentWindow.__prxRefresh(); } catch (e) { /* frame not ready */ }
   } catch (e) { /* the old rate band stays */ }
 }
+// 12-14 (t4056u): the per-hour precip rates for the cursor readout are worked out when that hour is shown (canvas map or a Zoomable frame), not for every
+// preloaded hour; the readout already waited for them in the background, so nothing on screen changes.
+function rateNow(run, f) { try { const st = S.runs[S.run].steps[S.i]; return run === S.run && !!st && st.f === f; } catch (e) { return false; } }
+function wantRates(D) { if (!D || !D._rates || D._ratesOn) return; D._ratesOn = 1; ptRates(D._rates[0], D._rates[1], D); }
 const fmtRate = v => v < 0.005 ? "< 0.01" : v < 1 ? String(+v.toFixed(2)) : v.toFixed(1);
 window.__ptRateText = (D, code, sampler) => {   // "Snow 0.8 in/hr" for a precip-type value under the cursor, or null until the rates have loaded
   const c = Math.round(code), ty = c >> 4, a = D && D.prx && D.prx[["rain", "snow", "sleet", "fzra"][ty]]; if (!a || c < 1 || !(c & 15)) return null;
   const v = sampler(a); return v === v ? `${["Rain", "Snow", "Sleet", "Freezing rain"][ty]} ${fmtRate(v)} in/hr` : null; };
 async function productFields(run, pid, f) {
   const P = allProds(S.man.models[run.split("/")[0]])[pid], key = `${rk(run)}/${pid}/${f}` + (SMOOTH_PIDS.test(pid) && S.smooth ? "/sm" : "");
-  if (S.derived.has(key)) return S.derived.get(key);
+  if (S.derived.has(key)) return cacheHit(S.derived, key);
   const p = (async () => {
     const F = {}; for (const n of P.fields) F[n] = await getField(run, n, f);
     for (const n of P.opt || []) { const x = await getField(run, n, f).catch(() => null); if (x) F[n] = x; }   // optional (e.g. 300 mb heights: newer runs only)
@@ -1483,11 +1518,11 @@ async function productFields(run, pid, f) {
     if (P.isobars && F[P.isobars.field || "mslp"]) { const I = P.isobars, src = F[I.field || "mslp"].v, sc = I.scale || 1, a = new Float32Array(src.length);
       for (let k = 0; k < a.length; k++) a[k] = src[k] * sc; out.iso = blur(a, g.w, g.h, I.sigma);
       if (I.sea_only) for (let k = 0; k < a.length; k++) if (!(src[k] > 0)) out.iso[k] = NaN; }   // 11-03 swell period lines: none over land / no swell
-    if (pid === "ptype" && F.prt) ptRates(run, f, out);
+    if (pid === "ptype" && F.prt) { out._rates = [run, f]; if (rateNow(run, f)) wantRates(out); }   // 12-14: rates only for the hour on screen (they were worked out for every preloaded hour: 6 more fields + 4 grids per hour)
     return out;
   })();
   p.catch(() => { if (S.derived.get(key) === p) S.derived.delete(key); });   // 12-10: a failed load (network blip) is never kept; the next ask tries again (it used to stay 'could not load' until a reload)
-  S.derived.set(key, p); return p;
+  return cachePut(S.derived, key, p, CACHE_CAP.derived);
 }
 
 const climCache = new Map();
@@ -1985,7 +2020,7 @@ async function render(lite) {
   }
   const t3 = performance.now();
   window.__viewerChrome = { peak: window.__viewerPeak || null, credits: window.__viewerCredits || [], LW, LH, pid, view: vid };
-  S.cur = { st, D, vals, P, pid, V, run, f, maxv, memberLows: (P.lows && S.lowPanel && S.lowPanel.members) || [] };
+  S.cur = { st, D, vals, P, pid, V, run, f, maxv, memberLows: (P.lows && S.lowPanel && S.lowPanel.members) || [] }; wantRates(D);
   S.last = { data_ms: t1 - t0, fill_ms: t2 - t1, overlay_ms: t3 - t2, total_ms: t3 - t0 };
   if (pid === "ptype" && window.__lastRO && $("tip") && !$("tip").hidden) try { readout(window.__lastRO); } catch (e) { /* tip gone */ }   // 12-10 PM: the type / rate readout follows an hour change while the pointer rests on the map
   $("stat").textContent = `F+${f}  data ${S.last.data_ms.toFixed(0)} ms · fill ${S.last.fill_ms.toFixed(0)} ms · lines/labels ${S.last.overlay_ms.toFixed(0)} ms`;
@@ -3749,7 +3784,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261212zm19";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261214zm21";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
@@ -3806,6 +3841,7 @@ window.__zoomAPI = {
   // 12-09: overlays drawn the same way as the canvas map (wind barbs on the gust maps, key tick text, precip type sampling mode)
   gustWind(run, pid, f) { if (!S.barbs || !gustBarbsOK(run, pid)) return null; return gustWind(run, pid, f).catch(() => null); },
   tickText: (v, P) => keyTickText(v, P),
+  wantRates: D => wantRates(D),   // 12-14: the hour a frame shows gets its precip rates
   smooth: pid => !!(S.smooth && SMOOTH_PIDS.test(pid)), ptraw: () => !!Q.get("ptraw"),
   steps: run => { const R_ = S.runs[run]; return R_ && R_.steps ? R_.steps.map(x => x.f) : []; },
   key(e, rep) { if (e === "ArrowRight" || e === "ArrowLeft") stepKey(e, rep); else if (e === " ") $("play").click(); },
