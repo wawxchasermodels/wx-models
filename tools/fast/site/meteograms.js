@@ -52,6 +52,8 @@ const ens = (m) => [
   [`${m}_qpf_members`, "Member View & Mean: Total QPF", "grid_tp"],
   [`${m}_snow24_members`, "Member View & Mean: 24-Hour Snow", "lines_sf24"],
   [`${m}_snow_members`, "Member View & Mean: Total Snow", "snowens"],
+  // 12-14 (Benjamin t4069u): EPS member snow at the Kuchera ratio (encoder "kr" per member and step), next to the 10:1 chart
+  ...(m === "eps" ? [[`${m}_snowk_members`, "Member View & Mean: Total Snow (Kuchera)", "snowensk"]] : []),
   [`${m}_tcc_members`, "Member View & Mean: Cloud Cover", "lines_tcc"],
   [`${m}_gust_members`, "Member View & Mean: 6-hr Max Gust", "grid_gust"],
   [`${m}_mucape_members`, "Member View & Mean: MUCAPE", "lines_cape"],
@@ -509,7 +511,7 @@ function figSnowEns(g) {   // g: {title, sub, credit, x: [ms], f: [h], A: [[memb
   const sfmt = (v) => (!fin(v) || v < SN_LEVELS[0] ? "" : v < 9.95 ? v.toFixed(1) : v.toFixed(0));
   c.fillStyle = K.ACCENT; c.fillRect(14, 16, 6, 113);
   T(g.title, 28, 12, 800, 28, K.INK); T(g.sub, 28, 52, 600, 16, K.ACCENT);
-  T("Run-total snow at 10:1 from each member's snowfall (water equivalent x 10), inches, every 12 h", 28, 78, 500, 14, K.MUTED);
+  T(g.desc || "Run-total snow at 10:1 from each member's snowfall (water equivalent x 10), inches, every 12 h", 28, 78, 500, 14, K.MUTED);
   T(g.refRun ? `${REF_TAG} = ${g.refDesc}  \u00b7  rows 1-${nm} = members  \u00b7  MEAN = mean  \u00b7  \u2265 rows = % of members at or above`
     : `CTRL = control run  \u00b7  rows 1-${nm} = members  \u00b7  MEAN = ensemble mean  \u00b7  \u2265 rows = % of members at or above`, 28, 100, 700, 13, K.ACCENT);
   const kx = W - 22 - SN_LEVELS.length * 30, ky = 124, kw = 30;
@@ -548,7 +550,7 @@ function figSnowEns(g) {   // g: {title, sub, credit, x: [ms], f: [h], A: [[memb
   c.save(); c.translate(0, oy);
   const box = { l: x0 - cw / 2, r: x0 - cw / 2 + (nc + 0.5) * cw, t: chartH * (1 - 0.93), b: chartH * (1 - 0.13) };
   const qmax = Math.max(...q[4].filter(fin), 0);
-  const ax = axes(sub, box, { tickPt: 9, tickLen: 0, tickColor: K.MUTED, tickFont: FONT(600, 9 * sub.k), ylab: "inches (10:1)", ylabFont: FONT(600, 10 * sub.k), legPt: 9, legend: "upper left", legNcol: 5, legFace: K.BG,
+  const ax = axes(sub, box, { tickPt: 9, tickLen: 0, tickColor: K.MUTED, tickFont: FONT(600, 9 * sub.k), ylab: g.ylab || "inches (10:1)", ylabFont: FONT(600, 10 * sub.k), legPt: 9, legend: "upper left", legNcol: 5, legFace: K.BG,
     xmode: "cats", xAlign: "left", xgrid: false, gridLw: 0.7, ticks: [...((newday[0] == null ? nc : newday[0]) >= 2 ? [0] : []), ...newday].map((j) => ({ x: j - 0.5, s: fmt({ weekday: "short", day: "numeric" }).format(lt[j]).replace(/(\d+) (\w+)/, "$2 $1") })),
     xlim: [-1, nc - 0.5], ylim: () => [0, Math.max(1, qmax * 1.12)],
     items: [{ t: "fill", x: xs, lo: sel(q[0]), hi: sel(q[4]), color: SN_BAND, alpha: 0.22, label: "10-90% of members" },
@@ -604,6 +606,19 @@ function refVal(R, key, x, since) {   // value at valid time x; since (ms): amou
 }
 const refGust6 = (R, x) => { const a = refVal(R, "gust", x), b = refVal(R, "gust", x - 3 * 36e5); return a == null ? null : b == null ? a : Math.max(a, b); };   // IFS gust: max of the last 1 h (to F+90) / 3 h (F+93-144) at each step, like the EPS
 const refLine = (R, xs, f) => { const y = xs.map(f); return y.some(fin) ? [{ t: "line", x: xs, y, color: REF_COLOR, lw: 2.4, label: `${REF_LABEL} ${R.c.slice(8)}Z ${fmt({ month: "numeric", day: "numeric" }).format(R.init).replace("/", "-")}` }] : []; };
+// 12-14: member Kuchera run totals from member snowfall (sf, inches at 10:1) and member Kuchera ratio (kr) on the same steps.
+// A step whose ratio is missing uses the next step's ratio (end of the period); a member with snow but no ratio stops there.
+function kuchSeries(S_, KR) {
+  const at = new Map(KR.f.map((f, i) => [f, i]));
+  const m = S_.m.map((a, r) => { const kr = KR.m[r] || []; let tot = 0, prev = 0, ok = true;
+    return S_.f.map((f, i) => { if (!ok) return null; const v = a[i]; if (!fin(v)) return null;
+      let q = at.has(f) ? kr[at.get(f)] : null;
+      if (!fin(q)) { const nx = KR.f.findIndex((g) => g > f); q = nx >= 0 ? kr[nx] : null; }
+      const inc = Math.max(0, v - prev) / 10; prev = v;
+      if (!fin(q)) { if (inc > 0) { ok = false; return null; } return tot; }
+      tot += inc * q; return tot; }); });
+  return { x: S_.x, f: S_.f, m };
+}
 function withZero(S_, c) { return { x: [runTime(c), ...S_.x], f: [0, ...S_.f], m: S_.m.map((a) => [0, ...a]) }; }   // run totals start at 0
 function roll(S_, h) {   // running h-hour total from a run-total series
   return { x: S_.x, f: S_.f, m: S_.m.map((a) => S_.f.map((s, i) => { if (s < h) return null; const j = S_.f.indexOf(s - h); if (j < 0) return null; return fin(a[i]) && fin(a[j]) ? Math.max(0, a[i] - a[j]) : null; })) };
@@ -887,6 +902,16 @@ async function build(sec, prod, town) {
   if (k === "snowens") { const S0 = get("sf", id, SNOW_HOURS); if (!S0) return memEmpty(sec, "Snow totals by member"); const A = withZero(S0, c);
     return Object.assign(base, { fig: "snowens", g: { title: `${name}  \u00b7  Snow Totals by Member`, sub: `${run}  \u00b7  0-${A.f[A.f.length - 1]} h`, credit, x: A.x, f: A.f, A: A.m,
       ref: R ? A.x.map((x) => refVal(R, "snowTot", x, t0)) : null, refRun: R && R.c, refDesc: R && refDesc(R),
+      ctrlNote: R ? `${REF_LABEL}: not at this place / time` : "control run: not stored in the fast data (members only)" } }); }
+  if (k === "snowensk") {   // 12-14: Kuchera = each step's member snow water (sf increment) x that member's Kuchera ratio at the end of the step
+    const S0 = get("sf", id, SNOW_HOURS), KR = get("kr", id, SNOW_HOURS);
+    if (!S0) return memEmpty(sec, "Kuchera snow totals by member");
+    if (!KR) return { empty: ["Not generated yet", "Kuchera snow totals need each member's Kuchera ratio at each town. They are stored from the first EPS run encoded after the 12-14 Kuchera update; this run was encoded before it. Check back after the next 00Z or 12Z EPS run."] };
+    const A = withZero(kuchSeries(S0, KR), c);
+    return Object.assign(base, { fig: "snowens", g: { title: `${name}  ·  Snow Totals by Member (Kuchera)`, sub: `${run}  ·  0-${A.f[A.f.length - 1]} h`, credit, x: A.x, f: A.f, A: A.m,
+      desc: "Run-total snow at the Kuchera ratio from each member's snowfall and its warmest level (2 m to 500 mb, above ground), inches, every 12 h",
+      ylab: "inches (Kuchera)",
+      ref: R && R.T.kuchTot ? A.x.map((x) => refVal(R, "kuchTot", x, t0)) : null, refRun: R && R.c, refDesc: R && refDesc(R),
       ctrlNote: R ? `${REF_LABEL}: not at this place / time` : "control run: not stored in the fast data (members only)" } }); }
   if (k === "z500t850") { const z = get("gh", (v) => v / 10), t8 = get("t850"); if (!z || !t8) return noField("500 mb height / 850 mb temperature");
     return Object.assign(base, { fig: "z500", title: `${name} 500 mb Height and 850 mb Temperature`, sub: run + "  \u00b7  850 mb: 0\u00b0C dashed, -5\u00b0C dotted (lowland snow rule of thumb)",
