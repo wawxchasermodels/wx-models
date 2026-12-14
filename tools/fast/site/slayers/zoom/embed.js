@@ -235,16 +235,25 @@ const CUR = { key: "", z: null, P: null, G: null, F: null, G1: null, F1: null, m
 let applySeq = 0, mapLoaded = false, pend = null;
 function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.style.display = t ? "block" : "none"; }
 const BUN = new Map();   // hour bundles: key -> Promise. 12-12 (Benjamin: "should be butter smooth"): every hour of the run is kept ready (was the last 20), bounded by memory
+// 12-14 (Benjamin t4056u / t4057u, "Page Unresponsive" in Studio): a bundle's size now counts the decoded fields it holds (they used to count only
+// the GPU copies, so each frame could pin well over a gigabyte of old hours / products after the page's own caches let them go).
 const BSZ = new Map(), BUN_MAX = 260, BUN_BYTES = 420e6;
-function bTrim() { let tot = 0; for (const v of BSZ.values()) tot += v;
-  while (BUN.size > BUN_MAX || (tot > BUN_BYTES && BUN.size > 24)) { const k0 = BUN.keys().next().value; BUN.delete(k0); tot -= BSZ.get(k0) || 0; BSZ.delete(k0); } }
+function bBytes(o, seen, d) { if (!o || d > 4 || typeof o !== "object") return 0;
+  if (ArrayBuffer.isView(o)) { if (seen.has(o.buffer)) return 0; seen.add(o.buffer); return o.buffer.byteLength; }
+  if (Array.isArray(o)) { let t = 0; for (let k = 0; k < o.length && k < 64; k++) t += bBytes(o[k], seen, d + 1); return t; }
+  const pr = Object.getPrototypeOf(o); if (pr && Object.getPrototypeOf(pr)) return 0;   // plain objects only (the page's objects come from its own realm)
+  let t = 0; for (const k in o) t += bBytes(o[k], seen, d + 1); return t; }
+const BVAL = new Map();   // 12-14: finished bundles, measured again at each trim (a bundle's hour can gain its precip rates later)
+function bTrim() { let tot = 0; const seen = new Set();
+  for (const [k, b] of BVAL) { if (BUN.get(k) === undefined) { BVAL.delete(k); BSZ.delete(k); continue; } const v = bBytes({ t0: b.tex0, t1: b.tex1, D: b.D, D1: b.D1 }, seen, 0) + 2e5; BSZ.set(k, v); tot += v; }
+  while (BUN.size > BUN_MAX || (tot > BUN_BYTES && BUN.size > 12)) { const k0 = BUN.keys().next().value; BUN.delete(k0); tot -= BSZ.get(k0) || 0; BSZ.delete(k0); BVAL.delete(k0); } }
 window.__zoomBundlesReady = () => { try { const z = API.state(); if (!z) return 0; const pre = `${z.rk}/${z.pid}/`; let n = 0; for (const k of BSZ.keys()) if (k.startsWith(pre)) n++; return n; } catch (e) { return 0; } };
 const bkey = z => `${z.rk}/${z.pid}/${z.f}` + (z.smooth ? "/sm" : "") + (z.barbs ? "/b" : "");
 const idle = () => new Promise(r => { if (self.requestIdleCallback) requestIdleCallback(() => r(), { timeout: 80 }); else setTimeout(r, 0); });
 function bundleFor(z, urgent) {
   const k = bkey(z); let p = BUN.get(k); if (p) { BUN.delete(k); BUN.set(k, p); return p; }
   p = buildBundle(z, k, urgent); BUN.set(k, p); p.catch(() => { if (BUN.get(k) === p) BUN.delete(k); });   // a failed hour is never kept: the next ask tries again
-  p.then(b => { if (BUN.get(k) !== p) return; BSZ.set(k, (b.tex0 ? b.tex0.byteLength : 0) + (b.tex1 ? b.tex1.byteLength : 0) + 2e5); bTrim(); }, () => {});
+  p.then(b => { if (BUN.get(k) !== p) return; BVAL.set(k, b); BSZ.set(k, 2e5); bTrim(); }, () => {});
   bTrim(); return p;
 }
 async function buildBundle(z, key, urgent) {
@@ -283,7 +292,9 @@ function warm(z) {
   for (let d = 0; d <= MATE_WIN; d++) for (const j of [i0 + d * lastDir, i0 - d * lastDir]) if (j >= 0 && j < fs.length && !wSeen.has(fs[j])) { wSeen.add(fs[j]); q.push(fs[j]); }
   wq = q.concat(wq.filter(f => Math.abs(fs.indexOf(f) - i0) <= MATE_WIN));
   const one = async () => { wBusy++; try { while (wq.length && pfKey === k) { while (performance.now() - lastApplyT < 250 && pfKey === k) await sleep(80); const f = wq.shift(); try { await API.mate(z.run, z.pid, f); } catch (e) { /* no mate */ } await idle(); } } finally { wBusy--; } };
-  while (wBusy < 2) one();
+  // 12-14 (Benjamin t4056u / t4057u, Chrome "Page Unresponsive"): with nothing left to fetch, one() finished at once (wBusy back to 0), so
+  // "while (wBusy < 2) one()" spun forever and froze the tab (HRRR / RRFS / NBM, once every hour near you was already fetched). Start at most 2, only with work queued.
+  for (let n = wBusy; n < 2 && wq.length; n++) one();
 }
 function prefetch(z) {
   warm(z); clearTimeout(pfTimer); const job = ++pfJob; pfTimer = setTimeout(async () => {
@@ -331,7 +342,7 @@ async function apply(z) {
     mins: P.min_show != null ? P.min_show : -1e29, op: /refc|ptype|prt/.test(z.pid + (P.fill || "")) ? 0.92 : 0.86, ramp: md.m === "nbm" ? 24 : 20, ready: true });
   if (!P.over && !P.colors) GL.over = [0, 0, 0, 0];
   const prodChanged = !CUR.P || CUR.P !== P;
-  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate, sk: b.sk }); setTimeout(() => window.__prxRefresh && window.__prxRefresh(), 60);
+  Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate, sk: b.sk }); try { if (API.wantRates) { API.wantRates(D); if (mate) API.wantRates(mate.D); } } catch (e) { /* page busy */ } setTimeout(() => window.__prxRefresh && window.__prxRefresh(), 60);
   OVL.barbs = b.ovl.barbs; OVL.hl = b.ovl.hl; OVL.hlSets = b.hlSets; OVL.lows = b.ovl.lows; OVL.lowSets = b.lowSets || new Map();
   isoKey = b.iso ? key : ""; frzKey = b.frz ? key : "";
   if (prodChanged) { try { isoStyle(); frzStyle(); } catch (e) { /* layers not there yet */ } }
