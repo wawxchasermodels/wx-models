@@ -185,7 +185,17 @@ METEO_LCC_IJ = {
     "nbm":  {"Astoria": (1153.2871848121822, 351.2489043547182), "Newport OR": (1082.2375307626676, 329.9112916071273),
              "Mt. Baker Ski Area": (1265.1284697232845, 446.9742283367163), "Harts": (1252.314250757434, 477.1081325182536)},
 }
-MEM_SCALE = {"2t": 10, "tp": 100, "sf": 10, "10fg": 1, "mx2t": 1, "mn2t": 1, "t850": 10, "gh": 1, "msl": 10, "mucape": 1, "tcc": 1, "pwat": 100}   # stored as ints (value * scale)
+MEM_SCALE = {"2t": 10, "tp": 100, "sf": 10, "10fg": 1, "mx2t": 1, "mn2t": 1, "t850": 10, "gh": 1, "msl": 10, "mucape": 1, "tcc": 1, "pwat": 100,
+             "kr": 10}   # stored as ints (value * scale)
+# 12-14-26 (Benjamin t4069u, EPS Kuchera snow on the meteograms page): ECMWF ENS member Kuchera ratio "kr" at MEM_POINTS, every step.
+# Tmax = warmest of 2 m T and T at these levels that are above the member's ground (level pressure < its surface pressure sp);
+# ratio = 12 + 2 (271.16 - Tmax) if Tmax > 271.16 K, else 12 + (271.16 - Tmax), floored at 0 (Kuchera 2006; same as the KSEA EPS
+# Kuchera plume of 12-14). The browser multiplies each step's member snow water (sf increment) by the ratio at the end of the step.
+# Points only: 2 m T and 850 mb T are reused from the messages already read; sp and T at 1000/925/700/600/500 add 6 x 50 messages a step.
+KU_LEVS = (1000, 925, 850, 700, 600, 500)
+def kuchera_ratio(tmax):
+    tmax = np.asarray(tmax, float)
+    return np.clip(np.where(tmax > 271.16, 12 + 2 * (271.16 - tmax), 12 + (271.16 - tmax)), 0, None)
 SPAG_LEVELS = (5520, 5760)   # 552 / 576 dam member lines (trough / ridge)
 class EpsReader:
     """ECMWF ENS / AIFS ENS step: downloads the 50 member messages (HTTP ranges) and keeps running sums for 2 m temp and 500 mb
@@ -220,7 +230,7 @@ class EpsReader:
             try: self.M.setdefault(par, []).append([None if v is None else int(round(v * MEM_SCALE[par])) for v in sample_pts(a, MP)]); self.MN.setdefault(par, []).append(num)
             except Exception as e: print(f"{kind} f{s:03d} members {par}: {str(e)[:80]}", flush=True)
         core = sorted([x for x in mem if x["param"] == "2t" or (x["param"] == zp and x.get("levelist") == "500")], key=num_)
-        gh_members = []
+        gh_members = []; ku = {}   # ku: member number -> {"2t" | "sp" | "t<lev>": values at MP (K / Pa)} for the Kuchera ratio
         with ThreadPoolExecutor(8) as ex:
             for x, blob in ex.map(fetch, core):
                 par = "gh" if x["param"] == zp else x["param"]; v = decode(blob) * (zs if par == "gh" else 1.0)
@@ -229,6 +239,7 @@ class EpsReader:
                 if par == "2t": a["c"] += v <= 273.15
                 if par == "gh" and crop: gh_members.append(self._crop(v).astype(np.float32))
                 if MP: memo(par, self._crop(v * (1.8 if par == "2t" else 1.0) - (459.67 if par == "2t" else 0.0)), num_(x))   # 2 m temp in deg F
+                if MP and kind == "eps" and par == "2t": ku.setdefault(num_(x), {})["2t"] = _pts_k(self._crop(v), MP)   # Kuchera (12-14)
             if len(acc) < 2 or min(a["n"] for a in acc.values()) < 40: raise RuntimeError(f"eps f{s}: only {[(k, a['n']) for k, a in acc.items()]} members")
             self.n = acc["2t"]["n"]; self.A = acc
             if not crop: return
@@ -245,6 +256,8 @@ class EpsReader:
                 if name == "tcc" and float(np.nanmax(st)) <= 1.01: st = st * 100.0   # fraction -> %
                 if MP and name in MEM_SCALE:
                     for a_, x_ in zip(st, xs): memo(name, a_, num_(x_))
+                if MP and kind == "eps" and name == "t850":
+                    for a_, x_ in zip(st, xs): ku.setdefault(num_(x_), {})["t850"] = _pts_k(a_ - off, MP)
                 self.X[name] = st.mean(0)
                 if kind_ == "p90": self.X[name + "90"] = np.percentile(st, 90, axis=0)
                 if kind_ == "pc": self.X[name + "p"] = (st >= 500).mean(0) * 100
@@ -253,9 +266,29 @@ class EpsReader:
                     # 11-01: a low's stack index k -> real ECMWF member number (ens json "mnum"; the site shows "Mem N"); sorted since 11-02
                     self.lows_num = [int(x.get("number") or 0) for x in xs]
                 del st
+            if MP and kind == "eps" and ku:
+                try: self._kuchera(mem, fetch, decode, ex, MP, num_, ku)
+                except Exception as e: print(f"{kind} f{s:03d} members kr: {str(e)[:100]}", flush=True)
         if gh_members: self.spag = self._spag(np.stack(gh_members)); del gh_members
     def _crop(self, v):
         i0, i1, j0, j1 = self.crop; return roll_ll(v)[i0:i1, j0:j1]
+    def _kuchera(self, mem, fetch, decode, ex, MP, num_, ku):
+        """Member Kuchera ratio at MP -> self.M["kr"] (x10 ints, rows sorted by member number like every other member field)."""
+        num_mp = len(MP)
+        for p_, lev in [("sp", None)] + [("t", str(l)) for l in KU_LEVS if l != 850]:   # one param at a time (50 messages)
+            xs = sorted([x for x in mem if x["param"] == p_ and (lev is None or x.get("levelist") == lev)], key=num_)
+            if len(xs) < 40: raise RuntimeError(f"{p_}{lev or ''}: {len(xs)} members")
+            for x, blob in ex.map(fetch, xs): ku.setdefault(num_(x), {})[p_ if lev is None else "t" + lev] = _pts_k(self._crop(decode(blob)), MP)
+        need = ["2t", "sp"] + ["t%d" % l for l in KU_LEVS]
+        for n in sorted(ku):
+            d = ku[n]
+            if any(k not in d for k in need): continue
+            tm = np.array(d["2t"], float)
+            for l in KU_LEVS: tm = np.fmax(tm, np.where(l * 100.0 < d["sp"], d["t%d" % l], np.nan))   # levels under the ground skipped
+            r = kuchera_ratio(tm)
+            self.M.setdefault("kr", []).append([None if not np.isfinite(v) else int(round(float(v) * MEM_SCALE["kr"])) for v in r]); self.MN.setdefault("kr", []).append(n)
+        if len(self.M.get("kr", [])) < 40: self.M.pop("kr", None); self.MN.pop("kr", None); raise RuntimeError("fewer than 40 complete members")
+        assert all(len(row) == num_mp for row in self.M["kr"])
     def _lows(self, st):
         """Member low centres (local MSLP minima at least 2 mb below their 5-deg surroundings) + share of members with a centre
         within ~300 km of each point (%). Positions are cropped-grid (row, col) like the town slots."""
@@ -736,6 +769,10 @@ def town_points(man, m):
         if t["n"] not in pts:
             pts[t["n"]] = t
     return sorted(pts.values(), key=lambda p: (p["n"].lower()))
+def _pts_k(a, P):   # bilinear values at points as floats (NaN where missing), unrounded (Kuchera inputs, K / Pa)
+    fi = np.clip(np.array([p["fi"] for p in P], float), 0, a.shape[0] - 1.001); fj = np.clip(np.array([p["fj"] for p in P], float), 0, a.shape[1] - 1.001)
+    i, j = np.floor(fi).astype(int), np.floor(fj).astype(int); di, dj = fi - i, fj - j
+    return a[i, j] * (1 - di) * (1 - dj) + a[i + 1, j] * di * (1 - dj) + a[i, j + 1] * (1 - di) * dj + a[i + 1, j + 1] * di * dj
 def sample_pts(a, P):
     """Bilinear sample of a cropped grid at fractional (fi, fj) points (nearest grid point already applied for 3 km grids)."""
     fi = np.clip(np.array([p["fi"] for p in P], float), 0, a.shape[0] - 1.001); fj = np.clip(np.array([p["fj"] for p in P], float), 0, a.shape[1] - 1.001)
