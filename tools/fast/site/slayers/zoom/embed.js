@@ -261,6 +261,7 @@ async function buildBundle(z, key, urgent) {
   await y(); b.frz = shared("frz|" + sk, () => frzFC(b));
   b.ovl = await ovlFor(b);
   b.hlSets = new Map(); if (b.ovl.hl) { await y(); const par = hlSet(map.getZoom()); b.hlSets.set(par.join(","), shared("hl|" + par.join(",") + "|" + sk, () => hlCompute(b, par))); }
+  b.lowSets = new Map(); if (b.ovl.lows) { await y(); const par = lowPar(map.getZoom()); b.lowSets.set(par.join(","), shared("lm|" + par.join(",") + "|" + sk, () => hlCentres(b.G, b.D, b.md, par, true))); }
   b.sk = sk;   // H / L for the zoom you are at; other zoom steps are worked out when you cross them
   return b;
 }
@@ -312,7 +313,7 @@ async function apply(z) {
   if (!b) {
     if (err && err.message === "nogrid") { showMsg(md.name + ": this grid is not supported here yet"); return; }
     showMsg(String(err && err.message).startsWith("nodata:") ? `No ${z.title} map at F+${z.f}` : "This map could not load");
-    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, D: null, D1: null, P, md, pid: z.pid, sk: "" }); header(z); setTownNumbers(); drawIso(); drawFreeze(); OVL.barbs = null; OVL.hl = null; map.triggerRepaint();
+    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, D: null, D1: null, P, md, pid: z.pid, sk: "" }); header(z); setTownNumbers(); drawIso(); drawFreeze(); OVL.barbs = null; OVL.hl = null; OVL.lows = null; map.triggerRepaint();
     window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, nodata: true, ready: true }; return; }
   if (!mapLoaded) { pend = z; return; }
   // lines first, then everything else in the same task
@@ -331,7 +332,7 @@ async function apply(z) {
   if (!P.over && !P.colors) GL.over = [0, 0, 0, 0];
   const prodChanged = !CUR.P || CUR.P !== P;
   Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate, sk: b.sk }); setTimeout(() => window.__prxRefresh && window.__prxRefresh(), 60);
-  OVL.barbs = b.ovl.barbs; OVL.hl = b.ovl.hl; OVL.hlSets = b.hlSets;
+  OVL.barbs = b.ovl.barbs; OVL.hl = b.ovl.hl; OVL.hlSets = b.hlSets; OVL.lows = b.ovl.lows; OVL.lowSets = b.lowSets || new Map();
   isoKey = b.iso ? key : ""; frzKey = b.frz ? key : "";
   if (prodChanged) { try { isoStyle(); frzStyle(); } catch (e) { /* layers not there yet */ } }
   if (b.iso) { window.__isoInfo = { n: b.iso.feats.length, ms: b.iso.ms, every: b.iso.I.every }; const I = b.iso.I, feats = b.iso.feats;
@@ -464,11 +465,11 @@ function drawIso() { isoKey = ""; return setLines("iso", null); }   // no hour o
 // ---- 12-09 overlay canvas (above the weather and lines, under the town labels): wind barbs / flow arrows and H / L centres, drawn in screen
 // pixels every frame at the canvas map's point sizes, so they keep their size and spacing at every zoom (more barbs when zoomed in, like the
 // regular map's zoom step).
-const OVL = { barbs: null, hl: null, hlSets: new Map() };
+const OVL = { barbs: null, hl: null, hlSets: new Map(), lows: null, lowSets: new Map() };
 const ov = document.createElement("canvas"); ov.id = "ov"; ov.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
 $("map").after(ov);
 async function ovlFor(b) {   // wind barbs / flow arrows and the H / L flag for one hour (nothing is drawn until the whole bundle is committed)
-  const P = b.P, D = b.D, z = b.z, out = { barbs: null, hl: null }; if (!P || !D) return out;
+  const P = b.P, D = b.D, z = b.z, out = { barbs: null, hl: null, lows: null }; if (!P || !D) return out;
   // barbs: P.barbs (wind / upper-air maps, from the product's own u / v), else gust maps with the Barbs box on (the page's gustWind: valid-hour
   // wind, or the wind at each point's max-gust hour for 6 / 12 / 24 h max). Same as the canvas map: nothing for runs without u10 / v10.
   if (P.barbs) { const B = P.barbs, un = B.u || "u10", vn = B.v || "v10";
@@ -479,20 +480,22 @@ async function ovlFor(b) {   // wind barbs / flow arrows and the H / L flag for 
       out.barbs = { B: { color: "#16181d", length: 5.6, lw: 0.95 }, gust: true, src }; } } }
   // H / L: every MSLP-isobar map except the ensemble-lows map (viewer.js hlOn)
   if ((P.hl || (P.isobars && (P.isobars.field || "mslp") === "mslp")) && D.iso && !P.lows) out.hl = true;
+  // 12-14 (Benjamin: "Ensemble low centers isn't really working on zoomable view"): the ensemble low-centre maps (EPS / AIFS ENS "elows") draw their member dots, 5+ member core, mean L and list here too
+  if (P.lows && D.ens) out.lows = shared("lows|" + b.key, () => lowsFor(b));
   return out;
 }
 // H / L centres on the model grid: viewer.js hlGeom (smoothed MSLP, neighbourhood extreme within a radius, prominence vs the ring median,
 // min spacing; the number is the raw extreme within ~30 km). Radius / prominence / smoothing by zoom like the regular views (NA, Pacific NW, Washington).
 function hlSet(z) { return z < 5.2 ? [800, 3.0, 75] : z < 6.6 ? [400, 2.0, 50] : [250, 1.5, 35]; }
-function hlCentres(G, Dd, md, par) {
-  const raw = Dd.raw && Dd.raw.mslp ? Dd.raw.mslp.v : Dd.iso; if (!raw) return [];
+function hlCentres(G, Dd, md, par, lowsOnly) {   // lowsOnly (12-14): the ensemble low-centre maps' mean L, from the ensemble-mean MSLP (Dd.mslpRaw), no H
+  const raw = lowsOnly && Dd.mslpRaw ? Dd.mslpRaw : Dd.raw && Dd.raw.mslp ? Dd.raw.mslp.v : Dd.iso; if (!raw) return [];
   const ll = md.grid === "ll", ck = ll ? (md.m === "ifs9" ? 11.1 : 27.8) : parseFloat(md.res) || 3, s = ll ? 1 : Math.max(1, Math.round(9 / ck)), w0 = G.w, h0 = G.h;
   const [rk, prom, smk] = par, cell = ck * s, w = Math.floor((w0 - 1) / s) + 1, h = Math.floor((h0 - 1) / s) + 1, a0 = new Float32Array(w * h);
   for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) a0[i * w + j] = raw[i * s * w0 + j * s];
   const a = blurNaN(a0, w, h, Math.max(0.6, smk / cell)), inv = gridInv(G);
   const latOf = i => inv(i * s, w0 / 2)[1];
   const ry = Math.max(2, Math.round(rk / cell)), rxOf = i => ll ? Math.max(2, Math.round(rk / (cell * Math.max(0.25, Math.cos(latOf(i) * D2R))))) : ry, out = [];
-  for (const sgn of [1, -1]) {
+  for (const sgn of (lowsOnly ? [-1] : [1, -1])) {
     const cand = [];
     for (let i = 1; i < h - 1; i++) for (let j = 1; j < w - 1; j++) { const v = sgn * a[i * w + j]; if (!(v === v)) continue;
       if (v < sgn * a[i * w + j - 1] || v < sgn * a[i * w + j + 1] || v < sgn * a[(i - 1) * w + j] || v < sgn * a[(i + 1) * w + j]) continue; cand.push([v, i, j]); }
@@ -547,11 +550,138 @@ function arrowGlyph(g, X, Y, dx, dy, L) {   // viewer.js arrow()
   g.beginPath(); g.moveTo(x1, y1); g.lineTo(x1 - dx * h - dy * w, y1 + dy * h - dx * w); g.lineTo(x1 - dx * h + dy * w, y1 + dy * h + dx * w); g.closePath(); g.fill();
 }
 const uvAt = (src, la, lo) => { for (const [G, U, V] of src) { const u = sampleAt(G, U, la, lo, false), v = sampleAt(G, V, la, lo, false); if (isFinite(u) && isFinite(v)) return [u, v]; } return null; };
+
+// ---- 12-14 ensemble low centres (EPS / AIFS ENS "elows"), the Zoomable twin of viewer.js drawEns / lowGeom / paintLowPanel: navy core where 5+ members put a low within 25 km,
+// one dot per member low (old 8 pressure colours, deepest on top), red L + mean central pressure at each ensemble-mean low, the strongest member low ringed with
+// "956 mb · Mem 13", and the list of mean / 10 strongest / 10 weakest lows in view (desktop), a compact top-10 + dot key (phone), or the Studio cards (Studio frames).
+const DOT_BOUNDS = [850, 920, 950, 970, 980, 988, 996, 1004, 1100];   // viewer.js DOT_BOUNDS / DOT_COLS / DOT_LABELS (ens_maps)
+const DOT_COLS = ["#0b0010", "#2a2a9e", "#6a1b7a", "#b0186a", "#d7191c", "#ef6c2f", "#f2b134", "#9aa0a6"];
+const DOT_LABELS = ["under 920", "920-949", "950-969", "970-979", "980-987", "988-995", "996-1003", "1004+"];
+const dotCol = mb => { let k = 0; while (k < DOT_COLS.length - 1 && mb >= DOT_BOUNDS[k + 1]) k++; return DOT_COLS[k]; };
+let LOWUI = [];   // [l, t, r, b] of the low-centre cards in iframe px (town labels slide clear of / hide under them)
+const lowPar = z => z < 5.2 ? [800, 4.0, 33] : z < 6.6 ? [400, 1.5, 22] : [300, 1.2, 17];   // viewer LOWV: radius km, prominence mb, smoothing km (1.2 / 0.8 / 0.6 grid cells of 27.8 km)
+const kmBetween = (a1, o1, a2, o2) => { const p1 = a1 * D2R, p2 = a2 * D2R, dl = (o2 - o1) * D2R;
+  return 6371 * Math.acos(Math.min(1, Math.max(-1, Math.sin(p1) * Math.sin(p2) + Math.cos(p1) * Math.cos(p2) * Math.cos(dl)))); };
+function lowsFor(b) {   // member lows (ens json rows [member, row, col, mb] on the cropped grid) and the 5+ member core cells, once per hour
+  const E = b.D.ens, inv = gridInv(b.G), rows = Array.isArray(E && E.lows) ? E.lows : [], L = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length < 4) continue;
+    const [mem, fi, fj, mb] = row; if (![mem, fi, fj, mb].every(Number.isFinite) || mb < 800 || mb > 1100) continue;
+    const [lo, la] = inv(fi, fj); L.push({ mem: mem + 1, num: E.mnum ? E.mnum[mem] ?? null : null, fi, fj, mb, lo, la }); }
+  const C = b.P.core || { km: 25, min: 5 }, core = [], seen = new Set(), step = 0.05;
+  for (const a of L) {
+    const near = L.filter(o => Math.abs(o.la - a.la) < 0.6 && Math.abs(o.lo - a.lo) < 1.4);
+    if (new Set(near.filter(o => kmBetween(a.la, a.lo, o.la, o.lo) <= 2 * C.km).map(o => o.mem)).size < C.min) continue;
+    for (let di = -0.4; di <= 0.4 + 1e-6; di += step / 0.25) for (let dj = -0.8; dj <= 0.8 + 1e-6; dj += step / 0.25) {
+      const fi = Math.round((a.fi + di) * 20) / 20, fj = Math.round((a.fj + dj) * 20) / 20, k = fi + "," + fj; if (seen.has(k)) continue; seen.add(k);
+      const [lo, la] = inv(fi, fj), mems = new Set();
+      for (const o of near) if (Math.abs(o.la - la) < 0.3 && kmBetween(la, lo, o.la, o.lo) <= C.km) mems.add(o.mem);
+      if (mems.size < C.min) continue;
+      const q = inv(fi + 0.2, fj + 0.2); core.push([lo, la, Math.abs(q[0] - lo), Math.abs(q[1] - la)]); } }
+  return { mem: L, core, hasNum: !!(E && E.mnum), n: (E && E.n) || 50 };
+}
+function lowMeansFor(z) {
+  const par = lowPar(z), k = par.join(","); let c = OVL.lowSets.get(k); if (c) return c;
+  c = CUR.sk ? shared("lm|" + k + "|" + CUR.sk, () => hlCentres(CUR.G, CUR.D, CUR.md, par, true)) : hlCentres(CUR.G, CUR.D, CUR.md, par, true); OVL.lowSets.set(k, c); return c;
+}
+function drawLowDots(g, W, H, zz) {   // core + member dots; returns the members in view (screen px)
+  const Lw = OVL.lows, vis = []; if (!Lw) return vis;
+  const ppd = 512 * Math.pow(2, zz) / 360, offs = [0, -360 * ppd, 360 * ppd];
+  g.save(); g.fillStyle = (CUR.P && CUR.P.core && CUR.P.core.color) || "#0a1442";
+  for (const [lo, la, dlo, dla] of Lw.core) { const p = map.project([lo, la]), w = dlo * ppd + 0.6, h = dla * ppd / Math.max(0.2, Math.cos(la * D2R)) + 0.6;
+    for (const o of offs) { const x = p.x + o; if (x < -w || x > W + w || p.y < -h || p.y > H + h) continue; g.fillRect(x - w / 2 - 0.5, p.y - h / 2 - 0.5, w + 1, h + 1); } }
+  for (const m of Lw.mem) { const p = map.project([m.lo, m.la]);
+    for (const o of offs) { const x = p.x + o; if (x >= 0 && x <= W && p.y >= 0 && p.y <= H) vis.push({ mem: m.mem, num: m.num, mb: m.mb, x, y: p.y }); } }
+  const r = Math.max(2.5, 3.5 * PXPT); g.lineWidth = Math.max(0.8, 0.8 * PXPT); g.strokeStyle = "#ffffff";
+  for (const m of vis.slice().sort((a, b) => b.mb - a.mb)) { g.beginPath(); g.arc(m.x, m.y, r, 0, 2 * Math.PI); g.fillStyle = dotCol(m.mb); g.fill(); g.stroke(); }
+  g.restore(); return vis;
+}
+function drawLowPanel(g, W, H, vis, means, mboxes) {   // list / key cards + the ringed strongest low
+  const Lw = OVL.lows, ph = !frame && W < 700, ui = [];
+  const byMem = pick => { const M = new Map(); for (const o of vis) { const q = M.get(o.mem); if (!q || pick(o.mb, q.mb)) M.set(o.mem, o); } return [...M.values()]; };
+  const strong = byMem((a, b) => a < b).sort((a, b) => a.mb - b.mb).slice(0, 10), weak = byMem((a, b) => a > b).sort((a, b) => b.mb - a.mb).slice(0, 10);
+  const mv = means.map(m => m[2]).sort((a, b) => a - b).slice(0, 4);
+  const top = vis.length ? vis.reduce((a, b) => b.mb < a.mb ? b : a) : null;
+  g.save(); g.textAlign = "left"; g.textBaseline = "top"; g.lineJoin = "round";
+  const T = (x, y, s, wt, sz, col) => { g.font = wt + " " + sz + "px Montserrat"; g.fillStyle = col || "#1b1d22"; g.fillText(s, x, y); };
+  const dotAtP = (x, y, r, mb) => { g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.fillStyle = dotCol(mb); g.fill(); g.lineWidth = 0.7; g.strokeStyle = "#ffffff"; g.stroke(); };
+  const keyCard = (x0, y0, w, h, cols) => {   // "Member low (mb)" colour key (cream card, like viewer.js paintLowPanel's)
+    g.globalAlpha = 0.93; g.fillStyle = "#ffffff"; g.fillRect(x0, y0, w, h); g.globalAlpha = 1; g.strokeStyle = "#c9c4b8"; g.lineWidth = 1; g.strokeRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1); ui.push([x0, y0, x0 + w, y0 + h]);
+    const hs = ph ? 6.6 : 8.4, fs = ph ? 6.2 : 8.2, rh = ph ? 8 : 12, rr = ph ? 2.0 : 2.9, n = DOT_LABELS.length, per = Math.ceil(n / cols);
+    T(x0 + 5, y0 + 3, "Member low (mb)", 700, hs);
+    DOT_LABELS.forEach((s, k) => { const cx = x0 + 5 + Math.floor(k / per) * ((w - 8) / cols), yy = y0 + 3 + hs * 1.3 + (k % per) * rh + rh / 2;
+      dotAtP(cx + rr, yy, rr, [850, 935, 960, 975, 984, 992, 1000, 1010][k]); g.textBaseline = "middle"; T(cx + rr * 2 + 4, yy + 0.5, s, 500, fs); g.textBaseline = "top"; });
+  };
+  if (frame) {   // Studio frames: the Studio cards (studio.js lowKey / topLowsPanel): dark 50 % card flush right, Top 10 above the colour key
+    const k = frame === "916" ? "v" : "h", fs = k === "v" ? 25 : 21, rh = Math.round(fs * 1.45), rr = k === "v" ? 9 : 8, pd = k === "v" ? 18 : 15, KI = window.__keyInfo || {};
+    const head = ["Member low", "pressure (mb)"]; g.font = "700 " + fs + "px Montserrat";
+    const lw = Math.max(...DOT_LABELS.map(t => g.measureText(t).width)), hw = Math.max(...head.map(t => g.measureText(t).width)), keyW = Math.max(hw, rr * 2 + 12 + lw);
+    const rows = strong; g.font = "800 " + fs + "px Montserrat"; let listW = g.measureText("Top 10 strongest lows").width;
+    g.font = "700 " + fs + "px Montserrat"; for (const o of rows) listW = Math.max(listW, rr * 2 + 14 + g.measureText((o.num != null ? Math.round(o.mb) + " mb  Mem " + o.num : Math.round(o.mb) + " mb")).width + 8);
+    if (!rows.length) { g.font = "600 " + fs + "px Montserrat"; listW = Math.max(listW, g.measureText("none in view").width); }
+    const w = Math.max(keyW, listW), x0 = W - w - pd, keyHH = fs * 2.5 + 8, keyTot = keyHH + DOT_COLS.length * rh;
+    const cbY = KI.cbY || (k === "v" ? H - 330 : H - 150 + 72 - 150), cbS = KI.cbS || (k === "v" ? 28 : 24);
+    const keyY0 = k === "v" ? cbY - cbS * 1.6 - 22 - keyTot - pd : H - 150 - keyTot - 2 * pd, gap = k === "v" ? 12 : 10, listY1 = keyY0 - gap, listHH = fs * 1.45 + 6;
+    let rh2 = Math.round(fs * 1.32), listTot = listHH + Math.max(rows.length, 1) * rh2, yMin = k === "v" ? 120 : 8, listY0 = listY1 - listTot;
+    if (listY0 < yMin) { rh2 = Math.max(Math.floor((listY1 - yMin - listHH) / Math.max(rows.length, 1)), Math.round(fs * 0.95)); listTot = listHH + Math.max(rows.length, 1) * rh2; listY0 = listY1 - listTot; }
+    const card = (y0, tot, fn) => { g.fillStyle = "rgba(15,17,21,0.5)"; g.beginPath(); g.roundRect ? g.roundRect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.4, [14, 0, 0, 14]) : g.rect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.4); g.fill(); ui.push([x0 - pd, y0 - pd * 0.6, W, y0 + tot + pd * 0.8]); fn(); };
+    g.textBaseline = "alphabetic";
+    card(listY0, listTot, () => { g.font = "800 " + fs + "px Montserrat"; g.fillStyle = "#e9ecf1"; g.fillText("Top 10 strongest lows", x0, listY0 + fs); g.textBaseline = "middle";
+      if (!rows.length) { g.font = "600 " + fs + "px Montserrat"; g.fillStyle = "#c9ced8"; g.fillText("none in view", x0, listY0 + listHH + rh2 / 2); }
+      rows.forEach((o, i) => { const yy = listY0 + listHH + i * rh2 + rh2 / 2, cx = x0 + rr + 1; g.beginPath(); g.arc(cx, yy, rr, 0, 2 * Math.PI); g.fillStyle = dotCol(o.mb); g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
+        g.font = "700 " + fs + "px Montserrat"; g.fillStyle = "#fff"; const p = Math.round(o.mb) + " mb"; g.fillText(p, cx + rr + 11, yy + 1);
+        if (o.num != null) { const pw = g.measureText(p).width; g.font = "600 " + Math.round(fs * 0.92) + "px Montserrat"; g.fillStyle = "#d6dee8"; g.fillText("Mem " + o.num, cx + rr + 11 + pw + 12, yy + 1); } });
+      g.textBaseline = "alphabetic"; });
+    card(keyY0, keyTot, () => { g.font = "700 " + fs + "px Montserrat"; g.fillStyle = "#e9ecf1"; head.forEach((t, i) => g.fillText(t, x0, keyY0 + fs + i * fs * 1.2));
+      g.font = "600 " + fs + "px Montserrat"; g.textBaseline = "middle";
+      DOT_LABELS.forEach((s, i) => { const yy = keyY0 + keyHH + i * rh + rh / 2, cx = x0 + rr + 1; g.beginPath(); g.arc(cx, yy, rr, 0, 2 * Math.PI); g.fillStyle = DOT_COLS[i]; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke(); g.fillStyle = "#fff"; g.fillText(s, cx + rr + 11, yy + 1); });
+      g.textBaseline = "alphabetic"; });
+    g.textBaseline = "top";
+  } else if (ph) {   // phone: one narrow top-right card (mean L + the 10 strongest) and a two-column colour key under it, clear of the zoom buttons
+    const PW = 104, x0 = W - PW - 5, y0 = 5, lh = 9.4, rows = strong, nrow = Math.max(rows.length, 1), hh = 21 + (mv.length ? 9 : 0), h = 5 + hh + nrow * lh + 4;
+    g.globalAlpha = 0.95; g.fillStyle = "#f6f3ec"; g.strokeStyle = "#c9c4b8"; g.lineWidth = 1; g.fillRect(x0, y0, PW, h); g.strokeRect(x0 + 0.5, y0 + 0.5, PW - 1, h - 1); g.globalAlpha = 1; ui.push([x0, y0, x0 + PW, y0 + h]);
+    let y = y0 + 4; T(x0 + 5, y, "Lows in view (mb)", 800, 8.2); y += 10; T(x0 + 5, y, "10 strongest of " + Lw.n + " mem.", 500, 6.4, "#5b5e66"); y += 8;
+    if (mv.length) { T(x0 + 5, y, "Mean L", 800, 6.8); mv.slice(0, 3).forEach((v, i) => T(x0 + 33 + i * 22, y - 0.5, String(Math.round(v)), 900, 7.4, "#d7191c")); y += 9; }
+    y += 2; if (!rows.length) T(x0 + 5, y, "none in view", 500, 6.8, "#5b5e66");
+    rows.forEach(o => { dotAtP(x0 + 8, y + lh / 2 - 0.5, 2.1, o.mb); g.textBaseline = "middle"; T(x0 + 14, y + lh / 2, String(Math.round(o.mb)), 800, 7.2); if (o.num != null) T(x0 + 34, y + lh / 2, "Mem " + o.num, 700, 6.6, "#2b2e35"); g.textBaseline = "top"; y += lh; });
+    keyCard(x0, y0 + h + 3, PW, 5 + 8 * 1.3 + 4 * 8 + 4, 2);
+  } else {   // desktop / tablet: the viewer's list (Lows, Mean, 10 strongest, 10 weakest) with the dot key under it, right edge
+    const PW = 140, x0 = W - PW - 8, y0 = 8, kh = 12 * 9 + 8, mrows = Math.max(1, Math.ceil(mv.length / 2));
+    const need = 1.2 + 1.4 + (Lw.hasNum ? 0 : 0.6) + 1.05 + 1.2 * mrows + 0.4 + 2 * (1.05 + 10) + 0.5, lh = Math.max(8.5, Math.min(15, (H - 8 - 8 - 6 - kh - 80) / need)), h = need * lh + 4;
+    g.globalAlpha = 0.95; g.fillStyle = "#f6f3ec"; g.strokeStyle = "#c9c4b8"; g.lineWidth = 1; g.fillRect(x0, y0, PW, h); g.strokeRect(x0 + 0.5, y0 + 0.5, PW - 1, h - 1); g.globalAlpha = 1; ui.push([x0, y0, x0 + PW, y0 + h]);
+    const xl = x0 + 8, cw = (PW - 16) / 2, f = lh / 15; let y = y0 + 0.3 * lh + 2;
+    T(xl, y, "Lows (mb)", 800, 13.6 * f); y += lh * 1.2; T(xl, y, "in view \u00b7 " + Lw.n + " mem.", 500, 10 * f, "#5b5e66"); y += lh * 1.4;
+    if (!Lw.hasNum) { T(xl, y - lh * 0.35, "member # n/a (older run)", 500, 7.6 * f, "#8a8d94"); y += lh * 0.6; }
+    T(xl, y, "Mean (red L)", 800, 12 * f); y += lh * 1.05;
+    if (!mv.length) { T(xl, y, "none", 500, 11 * f, "#5b5e66"); y += lh; }
+    mv.forEach((v, i) => { T(xl + (i % 2) * cw, y, String(Math.round(v)), 900, 15 * f, "#d7191c"); if (i % 2 === 1 || i === mv.length - 1) y += lh * 1.2; });
+    y += lh * 0.4;
+    for (const [hd, rows] of [["10 strongest", strong], ["10 weakest", weak]]) {
+      T(xl, y, hd, 800, 12 * f); y += lh * 1.05; if (!rows.length) { T(xl, y, "none", 500, 11 * f, "#5b5e66"); y += lh; }
+      for (const o of rows) { dotAtP(xl + 4, y + 0.42 * lh, Math.max(2.4, 3.2 * f), o.mb); g.textBaseline = "middle"; T(xl + 12, y + 0.42 * lh, String(Math.round(o.mb)), 800, 11.7 * f); if (o.num != null) T(xl + 46, y + 0.42 * lh, "Mem " + o.num, 700, 10.6 * f, "#2b2e35"); g.textBaseline = "top"; y += lh; }
+      y += lh * 0.5; }
+    keyCard(x0 + (PW - 104) / 2, y0 + h + 6, 104, kh, 1);
+  }
+  // strongest member low in view: ring + "956 mb · Mem 13" (white, dark halo), on the side that is clear of the cards, mean L's and the map edge (viewer.js paintStrongLow)
+  if (top && Lw.hasNum && top.num) {
+    const rr = Math.max(4.5, 6.2 * PXPT); g.beginPath(); g.arc(top.x, top.y, rr, 0, 2 * Math.PI); g.lineWidth = Math.max(1.2, 1.6 * PXPT); g.strokeStyle = "#ffffff"; g.stroke(); g.lineWidth = Math.max(0.7, 0.9 * PXPT); g.strokeStyle = "#0b0d12"; g.stroke();
+    const s = Math.round(top.mb) + " mb \u00b7 Mem " + top.num, fs = Math.max(6.4, 10.5 * PXPT); g.font = "800 " + fs + "px Montserrat"; const tw = g.measureText(s).width, gap = rr + 3, hh = fs * 0.75;
+    const obst = ui.concat(mboxes || []), ov2 = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1])), cands = [];
+    for (const k of [1, 1.9, 2.8]) for (const [sx, dy] of [[1, -1], [-1, -1], [1, 1], [-1, 1], [1, 0], [-1, 0]]) cands.push([sx > 0 ? top.x + gap * k : top.x - gap * k - tw, top.y + dy * fs * 0.9 * k]);
+    let best = null;
+    for (const [xa, yc] of cands) { const R = [xa - 2, yc - hh - 2, xa + tw + 2, yc + hh + 2], out = R[0] < 3 || R[2] > W - 3 || R[1] < 3 || R[3] > H - 3, cost = (out ? 1e9 : 0) + obst.reduce((a, o) => a + ov2(R, o), 0);
+      if (!best || cost < best[2]) best = [xa, yc, cost]; if (cost === 0) break; }
+    g.textBaseline = "middle"; g.lineWidth = Math.max(1.8, 2.6 * PXPT); g.strokeStyle = "#0b0d12"; g.strokeText(s, best[0], best[1]); g.fillStyle = "#ffffff"; g.fillText(s, best[0], best[1]);
+    window.__memLab = { s, cost: best[2] };
+  }
+  g.restore(); LOWUI = ui;
+}
 function drawOverlays() {
   const c = map.getContainer(), W = c.clientWidth, H = c.clientHeight, dpr = devicePixelRatio || 1;
   if (ov.width !== Math.round(W * dpr) || ov.height !== Math.round(H * dpr)) { ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr); }
   const g = ov.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ov.width, ov.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (!GL.ready || !CUR.P) { window.__ovInfo = { barbs: 0, hl: 0 }; return; }
+  if (!GL.ready || !CUR.P) { LOWUI = []; window.__ovInfo = { barbs: 0, hl: 0 }; return; }
+  let lowVis = null; LOWUI = [];
   let nb = 0, nh = 0; const zz = map.getZoom();
   const B = OVL.barbs;
   if (B) {   // regular grid in world pixels at a half-zoom step: barbs pan with the map, and keep the canvas map's on-screen spacing within 1.4x while zooming
@@ -569,8 +699,10 @@ function drawOverlays() {
     for (const [X, Y, u, v, sp] of items) { if (arrows) { if (sp >= (B.B.min || 0)) arrowGlyph(g, X, Y, u / sp, v / sp, B.B.fixed ? Lp * 0.9 : Lp * (0.55 + 0.75 * Math.min(1, sp / (B.B.ref || sp)))); } else barbGlyph(g, X, Y, u, v, sp, Lp); }
     g.restore(); nb = items.length;
   }
-  if (OVL.hl && CUR.G) {   // viewer.js paintHL: H blue / L red, isobar-label font (700 10 pt Montserrat, 3.2 pt white halo), number under the letter; stronger centre wins an overlap
-    const pts = hlFor(zz), f = 10 * PXPT, boxes = [], mg = 16 * PXPT;
+  if (OVL.lows && CUR.G) lowVis = drawLowDots(g, W, H, zz);
+  const meanDrawn = [], meanBoxes = [];
+  if ((OVL.hl || OVL.lows) && CUR.G) {   // viewer.js paintHL: H blue / L red, isobar-label font (700 10 pt Montserrat, 3.2 pt white halo), number under the letter; stronger centre wins an overlap
+    const pts = OVL.lows ? lowMeansFor(zz) : hlFor(zz), f = 10 * PXPT, boxes = meanBoxes, mg = 16 * PXPT;
     const ord = pts.flatMap(q => { const out = []; for (const dl of [0, -360, 360]) { const p = map.project([q[0] + dl, q[1]]); if (p.x > -W && p.x < 2 * W) out.push([p.x, p.y, q[2], q[3]]); } return out; })   // 12-11 AM: wrapped world copies.filter(q => q[0] > mg && q[1] > mg && q[0] < W - mg && q[1] < H - mg)
       .sort((a, b) => Math.abs(b[2] - 1013) - Math.abs(a[2] - 1013));
     g.save(); g.font = `700 ${f}px Montserrat`; g.lineJoin = "round"; g.textAlign = "center";
@@ -579,11 +711,12 @@ function drawOverlays() {
       if (boxes.some(o => bx[0] < o[2] && bx[2] > o[0] && bx[1] < o[3] && bx[3] > o[1])) continue; boxes.push(bx);
       const col = hi ? "#1747c9" : "#d7191c"; g.strokeStyle = "#ffffff"; g.lineWidth = 3.2 * PXPT; g.fillStyle = col;
       g.textBaseline = "middle"; g.strokeText(hi ? "H" : "L", X, Y); g.fillText(hi ? "H" : "L", X, Y);
-      g.textBaseline = "top"; g.strokeText(n, X, Y + 6.5 * PXPT); g.fillText(n, X, Y + 6.5 * PXPT); nh++;
+      g.textBaseline = "top"; g.strokeText(n, X, Y + 6.5 * PXPT); g.fillText(n, X, Y + 6.5 * PXPT); nh++; if (X >= 0 && X <= W && Y >= 0 && Y <= H) meanDrawn.push([X, Y, v]);   // the list counts only mean lows on screen
     }
     g.restore();
   }
-  window.__ovInfo = { barbs: nb, hl: nh, pxpt: +PXPT.toFixed(3) };
+  if (lowVis) drawLowPanel(g, W, H, lowVis, meanDrawn, meanBoxes);
+  window.__ovInfo = { barbs: nb, hl: nh, pxpt: +PXPT.toFixed(3), lows: lowVis ? lowVis.length : 0, core: OVL.lows ? OVL.lows.core.length : 0 };
 }
 map.on("render", drawOverlays);
 window.__zoomSet = z => apply(z);
@@ -1002,12 +1135,12 @@ setInterval(readUI, 1000); addEventListener("resize", readUI); setTimeout(readUI
 function codeOf(t, z) { return (t.lowCode && z < 4.6 - 1e-6) ? t.lowCode : t.code; }
 function placeTowns() {
   const c = map.getContainer(); tzW = c.clientWidth; tzH = c.clientHeight; const z = map.getZoom(), PADE = 4, V = [], taken = [];
-  const UIR0 = UIR; if (KEYTOWN.length) UIR = UIR.concat(KEYTOWN.map(r => ({ l: r[0], t: r[1], r: r[2], b: r[3] })));   // the on-map key: labels slide clear of it
+  const UIR0 = UIR; if (KEYTOWN.length || LOWUI.length) UIR = UIR.concat(KEYTOWN.concat(LOWUI).map(r => ({ l: r[0], t: r[1], r: r[2], b: r[3] })));   // the on-map key: labels slide clear of it
   for (const t of TLP) {
     let show = false;
     if (!t.hide && z >= (t.lowZ ?? t.minZ) - 1e-6 && !(t.pz && z < t.pz - 1e-6)) {
       const p = map.project([t.lon, t.lat]);
-      if (KEYTOWN.some(r => p.x >= r[0] && p.x <= r[2] && p.y >= r[1] + 4 && p.y <= r[3])) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the on-map key is not drawn (the Studio frames stop towns above the key)
+      if (KEYTOWN.some(r => p.x >= r[0] && p.x <= r[2] && p.y >= r[1] + 4 && p.y <= r[3]) || LOWUI.some(r => p.x >= r[0] - 3 && p.x <= r[2] && p.y >= r[1] - 3 && p.y <= r[3] + 3)) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the on-map key is not drawn (the Studio frames stop towns above the key)
       if (HDR && p.x >= HDR.l && p.x <= HDR.r && p.y >= HDR.t && p.y <= HDR.b) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the title block is not drawn (outside Studio)
       if (p.x >= 0 && p.x <= tzW && p.y >= 0 && p.y <= tzH) {
         if (!t.el) { mkTown(t); t.nv.textContent = t.val || ""; t.txt = t.val; }
