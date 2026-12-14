@@ -3781,8 +3781,7 @@ function zoomState() {
   const R_ = S.runs[S.run], st = R_ && R_.steps && R_.steps[S.i]; if (!st) return null; const P = PRODS()[S.prod] || {};
   return { run: S.run, rk: rk(S.run), pid: S.prod, f: st.f, i: S.i, valid: st.valid, valid_line: st.valid_line, runline: R_.runline, mem: S.mem,
     title: prodTitle(S.prod, P.title), vtitle: prodValid(S.prod, P.title, st.valid_line), playing: !!S.timer, dragging: !!S.dragging,
-    smooth: !!(S.smooth && SMOOTH_PIDS.test(S.prod)), barbs: !!S.barbs,   // 12-09: Smoothing / Barbs toggles redraw the zoomable map too
-    vlabel: (() => { try { return (VIEWS()[S.view] || {}).label || ""; } catch (e) { return ""; } })() };   // 12-09: the base view's label for the Zoomable key's source line
+    smooth: !!(S.smooth && SMOOTH_PIDS.test(S.prod)), barbs: !!S.barbs };   // 12-09: Smoothing / Barbs toggles redraw the zoomable map too. 12-13 (Benjamin): no base-sector label (vlabel) for Zoomable any more; its source line shows only the model and run
 }
 function zoomSync() {   // returns a promise that resolves when every frame has switched to this hour (all layers together)
   const z = zoomState(); if (!z) return Promise.resolve(); const ps = [];

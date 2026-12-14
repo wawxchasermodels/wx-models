@@ -872,7 +872,8 @@ function keyCreditLines() {
   const z = CUR.z || {}; let dl = [];
   try { dl = [].concat(...API.credit(CUR.pid, CUR.P || {}).map(l => l.replace("  Basemap: Natural Earth.", "").split("  "))).filter(Boolean); } catch (e) { dl = []; }
   dl = dl.filter(l => !/public domain/i.test(l) && !/^Places:/i.test(l));   // 12-09 PM (Benjamin): public-domain credits are never shown; the GeoNames credit moves into the small corner line
-  const src = `${(z.runline || "").split(" run ")[0]}${z.vlabel ? "  \u00b7  " + z.vlabel : ""}`;
+  // 12-13 (Benjamin): the Zoomable source line is only the model and run; the leftover base-sector label (z.vlabel, e.g. "NE WA mountains") is no longer added
+  const src = `${(z.runline || "").split(" run ")[0]}`;
   return { src, dl };
 }
 // ---- 12-11 (Benjamin t3964u): outside Studio the key is a small corner key in CSS px (phone + desktop): title + thin bar + small ticks, then the credit
