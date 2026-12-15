@@ -45,7 +45,7 @@ function gridOf(md, w, h) {
   return null;
 }
 function catMode(m, pid) { const sm = API.smooth(pid) && !API.ptraw();   // same rule as viewer.js render() smp0
-  return /^(ifs|ifs9)$/.test(m) || (sm && /^(hrrr|rrfs|gfs)/.test(m)) ? 1 : /^(hrrr|rrfs)/.test(m) && !API.ptraw() ? 2 : 0; }
+  return /^(ifs|ifs9|aifs)$/.test(m) || (sm && /^(hrrr|rrfs|gfs)/.test(m)) ? 1 : /^(hrrr|rrfs)/.test(m) && !API.ptraw() ? 2 : 0; }
 function sampleCat(G, F, la, lo, mode) {
   const [fi, fj] = G.ij(la, lo); if (!(fi >= -0.5 && fj >= -0.5 && fi <= G.h - 0.5 && fj <= G.w - 0.5)) return NaN;
   const r = Math.max(0, Math.min(G.h - 2, Math.floor(fi))), c = Math.max(0, Math.min(G.w - 2, Math.floor(fj))), ty = Math.min(1, Math.max(0, fi - r)), tx = Math.min(1, Math.max(0, fj - c)), w = G.w;
