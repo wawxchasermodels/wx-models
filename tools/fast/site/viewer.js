@@ -1845,7 +1845,7 @@ async function render(lite) {
   if (!V) return;
   const ctx = sizeMap(cv, V, lite), [LW, LH] = V.fig, rs = cv._rs; ctx.fillStyle = S.man.style.BG; ctx.fillRect(0, 0, LW, LH);
   // 1. color fill: value -> bin color, exactly the site's bins (contourf + BoundaryNorm)
-  const smp0 = P.fill === "prt" ? (/^(ifs|ifs9)$/.test(run.split("/")[0]) || (S.smooth && SMOOTH_PIDS.test(pid) && /^(hrrr|rrfs|gfs)/.test(run.split("/")[0]) && !Q.get("ptraw")) ? sampleType : /^(hrrr|rrfs)/.test(run.split("/")[0]) && !Q.get("ptraw") ? sampleTypeNN : sampleNN) : (P.mask_edge || pid === "ssta" || pid === "ssha") && P.min_show !== undefined ? (st_, F_, k_) => sampleMask(st_, F_, k_, P.min_show) : sample;
+  const smp0 = P.fill === "prt" ? (/^(ifs|ifs9|aifs)$/.test(run.split("/")[0]) || (S.smooth && SMOOTH_PIDS.test(pid) && /^(hrrr|rrfs|gfs)/.test(run.split("/")[0]) && !Q.get("ptraw")) ? sampleType : /^(hrrr|rrfs)/.test(run.split("/")[0]) && !Q.get("ptraw") ? sampleTypeNN : sampleNN) : (P.mask_edge || pid === "ssta" || pid === "ssha") && P.min_show !== undefined ? (st_, F_, k_) => sampleMask(st_, F_, k_, P.min_show) : sample;
   let GF = null; try { GF = await gfP; } catch (e) { GF = null; }
   if (GF && (GF.st.W !== st.W || GF.st.H !== st.H)) GF = null;
   S.gapfill = !!GF;
@@ -3784,7 +3784,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261214zm22";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261216ap23";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
