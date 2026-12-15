@@ -64,9 +64,29 @@ const IW = (im) => im.naturalWidth || im.width, IH = (im) => im.naturalHeight ||
 const key = (k) => `studio:${k}:${MG.on ? MG.kind : S.view}`;
 const getFr = (k) => {
   if (CLEAN && k === OUTQ && (SQ.has("dx") || SQ.has("dy") || SQ.has("zoom"))) return { dx: +SQ.get("dx") || 0, dy: +SQ.get("dy") || 0, zoom: +SQ.get("zoom") || 1 };
-  try { return Object.assign({ dx: 0, dy: 0, zoom: 1 }, JSON.parse(localStorage.getItem(key(k)) || "{}")); } catch (e) { return { dx: 0, dy: 0, zoom: 1 }; }
+  return Object.assign({ dx: 0, dy: 0, zoom: 1 }, tabFr(key(k)));
 };
-const setFr = (k, fr) => { if (!CLEAN) localStorage.setItem(key(k), JSON.stringify(fr)); };
+// 12-15 (Benjamin t4116u "if I adjust the view on one tab, that it doesn't change for any other tabs"): framing is still saved per
+// frame and view in localStorage (a new tab / new window starts from the last saved framing), but each tab keeps its own live copy:
+// in memory and in this tab's sessionStorage (kept across a refresh). getFr used to re-read the shared localStorage on every redraw,
+// so the next redraw of another open Studio tab (satellite / obs refresh, hour step, resize) picked up this tab's framing.
+const TABFR = {};
+function tabFr(kk) {
+  if (kk in TABFR) return TABFR[kk];
+  let raw = null; try { raw = sessionStorage.getItem(kk); } catch (e) { /* private mode */ }
+  if (raw == null) { try { raw = localStorage.getItem(kk); } catch (e) { /* private mode */ } }
+  let o = {}; try { o = JSON.parse(raw || "{}") || {}; } catch (e) { o = {}; }
+  // pin this tab's starting framing (even the default) so a refresh of this tab keeps it, not another tab's later save
+  if (!CLEAN) try { if (sessionStorage.getItem(kk) == null) sessionStorage.setItem(kk, JSON.stringify(o)); } catch (e) { /* private mode */ }
+  TABFR[kk] = o; return o;
+}
+function tabFrSave(kk, fr) {
+  let o = {}; try { o = JSON.parse(JSON.stringify(fr)) || {}; } catch (e) { o = Object.assign({}, fr); }
+  TABFR[kk] = o;
+  if (!CLEAN) try { sessionStorage.setItem(kk, JSON.stringify(o)); } catch (e) { /* private mode */ }
+  if (!CLEAN) try { localStorage.setItem(kk, JSON.stringify(fr)); } catch (e) { /* private mode */ }
+}
+const setFr = (k, fr) => { tabFrSave(key(k), fr); };
 window.__studioQA = () => ({ mode: MG.on ? MG.kind : (typeof S !== "undefined" ? S.view : "map"), fr: { v: getFr("v"), h: getFr("h") } });
 let last = null;   // {cv, cur, step}
 const fmtTick = (v, P) => { if (P.snow84 && P.ticklabels) { const i = (P.ticks || []).findIndex((t) => Math.abs(t - v) < 1e-6); if (i >= 0 && P.ticklabels[i] != null) return String(P.ticklabels[i]); }   // 11-21 snow key: "0.1 1 2 ... 84+" (same as viewer keyTickText)
@@ -219,7 +239,7 @@ const obsMapPending = () => !(last && last.cur && last.cur.V);
 function obsStashKey(S_) { const f = mapFrOf("h", S.view); return `${S.view}|${f.dx},${f.dy},${f.zoom}|${S_.w}x${S_.h}`; }
 function obsStashSave(S_, v) { try { localStorage.setItem(OBS_VIEW_KEY, JSON.stringify({ key: obsStashKey(S_), v })); } catch (e) { /* private */ } }
 function obsStashLoad(S_) { try { const o = JSON.parse(localStorage.getItem(OBS_VIEW_KEY) || "null"); return o && o.key === obsStashKey(S_) ? o.v : null; } catch (e) { return null; } }
-function mapFrOf(k, vid) { try { return Object.assign({ dx: 0, dy: 0, zoom: 1 }, JSON.parse(localStorage.getItem(`studio:${k}:${vid}`) || "{}")); } catch (e) { return { dx: 0, dy: 0, zoom: 1 }; } }
+function mapFrOf(k, vid) { return Object.assign({ dx: 0, dy: 0, zoom: 1 }, tabFr(`studio:${k}:${vid}`)); }   // 12-15 t4116u: this tab's own Map framing
 function obsMatchCam(k, M) {   // this frame's obs camera (css px per km, centre in projected km, y down) = Map's frame for M's view
   const f = F[k], frM = mapFrOf(k, M.vid), r = mapCrop(k, frM, M.V, mapBase(k, M.V, M.run), 1);
   const [px, py, pw, ph] = M.V.panel, [x0, x1, y0, y1] = M.g.e;
