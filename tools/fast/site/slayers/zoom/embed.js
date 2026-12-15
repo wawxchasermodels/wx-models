@@ -11,7 +11,7 @@ const API = await new Promise(ok => { const t = () => { try { const a = parent !
 // 12-10 (Benjamin: roads / towns / model data "refuse to load sometimes in Studio"): every data fetch retries with backoff and a timeout, so one slow or dropped
 // request can never leave a frame empty. (A request that hangs used to stall the whole module; the map's load event could also fire before its listener existed.)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const RDV = "?v=20261212r5";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
+const RDV = "?v=20261215r6";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
 async function fj(url, o = {}) {
   const tries = o.tries || 7, tmo = o.timeout || 15000; let last;
   for (let i = 0; i < tries; i++) {
