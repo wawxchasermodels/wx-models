@@ -31,9 +31,12 @@ const $ = id => document.getElementById(id);
   const v = h.get("v"); if (v) q.set("view", V[v] || v); q.set("valid", h.get("e") || new Date().toISOString());   // old default: the first frame that is current
   history.replaceState(null, "", "?" + q);
 })();
-// 11-04 (t2283u): index.html opened with no map in the URL (bookmark, home-screen app) comes back on the last model / product / view / hour
-try { const q0 = new URLSearchParams(location.search), sv0 = localStorage.getItem("viewer:last");
-  if (sv0 && !/studio\.html$/.test(location.pathname) && !location.hash && !["run", "model", "prod", "view", "f", "valid", "obs", "mg", "embed", "id", "slim", "studio"].some(k => q0.has(k))) history.replaceState(null, "", location.pathname + sv0); } catch (e) { /* private mode */ }
+// 11-04 (t2283u): index.html opened with no map in the URL (bookmark, home-screen app) came back on the last model / product / view / hour -- replaced 12-16-26 below
+// 12-16-26 (Benjamin t4146u "Make it so when I open the website it opens to zoomable first thing"): a fresh open of index.html with no URL
+// params / hash opens the Zoomable view (default model and product), even when this browser remembers another last view. Links that carry a
+// map in the URL (?view=, ?prod=, ?run=, ?obs=, ?mg=, old-site #hash, embeds, Studio) still open exactly what they name.
+try { const q0 = new URLSearchParams(location.search);
+  if (!/studio\.html$/.test(location.pathname) && !location.hash && !["run", "model", "prod", "view", "f", "valid", "obs", "mg", "embed", "id", "slim", "studio", "clean", "make", "cmpstudio"].some(k => q0.has(k))) history.replaceState(null, "", location.pathname + "?view=zoomable"); } catch (e) { /* private mode */ }
 const Q = new URLSearchParams(location.search);
 const DAILY_M = ["oisst", "sla"];   // one-map-a-day ocean models (a "run" = the newest 14 daily maps)
 // 11-26-26 (Benjamin t3417u): wind barbs on the model gust maps. Toggle is ON by default; ?barbs=0 turns it off for a page, and the
@@ -3784,7 +3787,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261216zk25";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261216dz26";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
