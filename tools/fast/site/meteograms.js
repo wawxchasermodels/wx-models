@@ -1037,7 +1037,7 @@ async function render_(tok, sec) {
     const G = cv.__hover; if (!G || !G.pans || !G.pans.length || !G.t || !G.t.length) return null;
     const y0 = G.pans[0].box.t, y1 = G.pans[G.pans.length - 1].box.b;
     if (x < G.L || x > G.R || y < y0 - 8 || y > y1 + 8) return null;
-    const t0 = G.t[0], t1 = G.t[G.t.length - 1], tm = t0 + (x - G.L) / Math.max(1, G.R - G.L) * (t1 - t0); let i = 0;
+    const [t0, t1] = hoverSpan(G), tm = t0 + (x - G.L) / Math.max(1, G.R - G.L) * (t1 - t0); let i = 0;
     G.t.forEach((t, j) => { if (Math.abs(t - tm) < Math.abs(G.t[i] - tm)) i = j; });
     const info = chartRows(G, i); if (!info || info.rows.length < 2) return null;
     const figX = G.L + (info.t - t0) / Math.max(1, t1 - t0) * (G.R - G.L);
@@ -1052,6 +1052,13 @@ async function render_(tok, sec) {
 }
 // 12-05 (Benjamin t3636u): one shared vertical crosshair across every panel. Mouse = hover; touch = drag
 // horizontally without blocking vertical page scroll. The line and tip are DOM overlays, so Download image stays clean.
+// 12-16 (Benjamin t4124u): the panels' x axis runs from the drawn limits (x0..x1: data range plus the 5% margins, and half a
+// bar past each end), not from the first to the last data time. Map the cursor through those limits so the readout and the
+// snapped line land on the step actually under the cursor.
+function hoverSpan(G) {
+  const p = (G.pans || []).find((q) => Number.isFinite(q.x0) && Number.isFinite(q.x1) && q.x1 > q.x0);
+  return p ? [p.x0, p.x1] : [G.t[0], G.t[G.t.length - 1]];
+}
 function chartRows(G, i) {
   const t = G.t[i], has = (k) => G.pans.some((p) => p.kind === k);
   const last = (a) => { if (!a) return null; for (let j = i; j >= 0; j--) if (fin(a[j])) return a[j]; return null; };
@@ -1113,7 +1120,7 @@ function bindChartReadout(img) {
     const x = (e.clientX - b.left) / sx, y = (e.clientY - b.top) / sy;
     const y0 = G.pans[0].box.t, y1 = G.pans[G.pans.length - 1].box.b;
     if (x < G.L || x > G.R || y < y0 - 8 || y > y1 + 8) { hide(); return false; }
-    const t0 = G.t[0], t1 = G.t[G.t.length - 1], tm = t0 + (x - G.L) / Math.max(1, G.R - G.L) * (t1 - t0); let i = 0;
+    const [t0, t1] = hoverSpan(G), tm = t0 + (x - G.L) / Math.max(1, G.R - G.L) * (t1 - t0); let i = 0;
     G.t.forEach((t, j) => { if (Math.abs(t - tm) < Math.abs(G.t[i] - tm)) i = j; });
     const info = chartRows(G, i); if (!info || info.rows.length < 2) { hide(); return false; }
     const X = (t) => G.L + (t - t0) / Math.max(1, t1 - t0) * (G.R - G.L);
