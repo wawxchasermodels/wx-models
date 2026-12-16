@@ -187,7 +187,7 @@ METEO_LCC_IJ = {
 }
 MEM_SCALE = {"2t": 10, "tp": 100, "sf": 10, "10fg": 1, "mx2t": 1, "mn2t": 1, "t850": 10, "gh": 1, "msl": 10, "mucape": 1, "tcc": 1, "pwat": 100,
              "kr": 10}   # stored as ints (value * scale)
-# 12-14-26 (Benjamin t4069u, EPS Kuchera snow on the meteograms page): ECMWF ENS member Kuchera ratio "kr" at MEM_POINTS, every step.
+# 12-14-26 (Benjamin t4069u, EPS Kuchera snow on the meteograms page): ECMWF ENS member Kuchera ratio "kr" at MEM_POINTS, 6-hourly steps only.
 # Tmax = warmest of 2 m T and T at these levels that are above the member's ground (level pressure < its surface pressure sp);
 # ratio = 12 + 2 (271.16 - Tmax) if Tmax > 271.16 K, else 12 + (271.16 - Tmax), floored at 0 (Kuchera 2006; same as the KSEA EPS
 # Kuchera plume of 12-14). The browser multiplies each step's member snow water (sf increment) by the ratio at the end of the step.
@@ -266,7 +266,7 @@ class EpsReader:
                     # 11-01: a low's stack index k -> real ECMWF member number (ens json "mnum"; the site shows "Mem N"); sorted since 11-02
                     self.lows_num = [int(x.get("number") or 0) for x in xs]
                 del st
-            if MP and kind == "eps" and ku:
+            if MP and kind == "eps" and ku and s % 6 == 0:   # 12-16: 6-hourly steps only (saves EPS time); the page uses the next stored ratio for a 3 h step
                 try: self._kuchera(mem, fetch, decode, ex, MP, num_, ku)
                 except Exception as e: print(f"{kind} f{s:03d} members kr: {str(e)[:100]}", flush=True)
         if gh_members: self.spag = self._spag(np.stack(gh_members)); del gh_members
