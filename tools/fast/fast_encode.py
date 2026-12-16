@@ -629,7 +629,8 @@ PRT_EDGES = (0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.4)   # in/h rate bins 1..8 (bi
 def _prt(R, m):
     """Precip type + rate in one categorical byte: 0 = none, type * 16 + rate bin (1-8); types 0 rain, 1 snow, 2 sleet / mix,
     3 freezing rain. ECMWF: ptype + tprate. NOAA: categorical CRAIN/CSNOW/CICEP/CFRZR + PRATE. (old site: MSLP + precip type)"""
-    if m in ("aifs", "nbm", "eps", "aens"): raise KeyError("prt")
+    if m == "aifs": return _prt_aifs(R, m)
+    if m in ("nbm", "eps", "aens"): raise KeyError("prt")
     rate = np.asarray(R.f("prate")[2], float) * 3600 / 25.4   # kg m-2 s-1 -> in/h
     if m in NOAA:
         g = lambda k: np.asarray(R._idx(M_NO(k), R.url)[2], float) > 0.5
@@ -637,6 +638,23 @@ def _prt(R, m):
     else:   # ECMWF ptype: 1 rain, 3 freezing rain, 5 snow, 6 wet snow, 7 rain/snow mix, 8 ice pellets, 12 freezing drizzle
         p = np.rint(np.asarray(R.f("ptype")[2], float))
         typ = np.select([np.isin(p, (3, 12)), np.isin(p, (7, 8)), np.isin(p, (5, 6))], [3, 2, 1], 0)
+    b = np.digitize(rate, PRT_EDGES) + 1
+    return np.where(rate >= PRT_EDGES[0], typ * 16 + b, 0).astype(float)
+def _prt_aifs(R, m):
+    """AIFS precip type + rate, same coding as _prt. ECMWF AIFS open data has NO ptype and no precipitation-rate field (checked 12-15-26 on the
+    00-12Z index: tp, cp, sf only), so the type is derived the way the site's ECMWF MSLP + precipitation (qpf) product already does it for AIFS:
+    the snowfall share of the 6 h period ending at the valid time, sf / tp (>= 70 % snow, 30-70 % mix, else rain). Rate = the 6 h mean of tp
+    (in/h). Not available from AIFS, so never drawn: freezing rain / ice (that needs the instantaneous ptype). tp and sf are kg m-2 (mm)."""
+    import temp_maps as TM, house_style as HS
+    s0 = _prev_step(m, R.c, R.s); per = max(1, R.s - s0)
+    tp1 = np.asarray(R.st.field("tp")[2], float); sf1 = np.asarray(R.st.field("sf")[2], float)
+    if s0 > 0:
+        st0 = TM.Step(getattr(R, "m", m), R.c, s0); tp0 = np.asarray(st0.field("tp")[2], float); sf0 = np.asarray(st0.field("sf")[2], float)
+    else: tp0 = sf0 = 0.0
+    dtp = np.clip(tp1 - tp0, 0, None); dsf = np.clip(sf1 - sf0, 0, None)
+    share = np.where(dtp > 1e-3, np.clip(dsf / np.maximum(dtp, 1e-9), 0, 1), 0.0)
+    rate = dtp / 25.4 / per
+    typ = np.where(share >= HS.SNOW_SHARE, 1, np.where(share >= HS.MIX_SHARE, 2, 0))
     b = np.digitize(rate, PRT_EDGES) + 1
     return np.where(rate >= PRT_EDGES[0], typ * 16 + b, 0).astype(float)
 def M_NO(k):
@@ -1609,6 +1627,11 @@ def static(m, out, views_only=None, x2_only=False):
                       extra="precip type and rate at the valid time  \u00b7  isobars every 4 mb", pct=[0, 100], towns="names", ticklabels=["Rain", "Snow", "Sleet / mix", "Freezing rain"],
                       only=("hrrr", "rrfs", "gfs", "ifs")),
     }
+    if m == "aifs":   # 12-15 (Benjamin t4108u): AIFS has no ptype field; type derived from the 6 h snowfall share (see _prt_aifs), 3 classes, no freezing rain
+        n3 = PT_L.index(40.5) + 1
+        cm3 = HS.cmap(PT_C[:n3 - 1], PT_C[0], PT_C[n3 - 2])   # own colormap for 3 types, so every bin keeps its color
+        prods["ptype"] = dict(prods["ptype"], **table(PT_L[:n3], cm3, "neither"), _cm=cm3, ticks=[4.5, 20.5, 36.5], ticklabels=["Rain", "Snow", "Sleet / mix"],
+                              extra="AIFS has no precip type: type from the 6 h snowfall share, rate is the 6 h mean  \u00b7  isobars every 4 mb", only=("aifs",))
     # Overnight 10-30 (go-live audit gap 5): the old site's period variants. All browser-side sums / maxima of fields every run
     # already stores (snow water, Kuchera and freezing-rain increments, gust), so no new R2 data per run; only keys are added.
     SNOW_T = {6: [0.1, 1, 3, 6, 10, 15, 24], 12: [0.1, 1, 3, 6, 10, 15, 24], 24: [0.1, 1, 3, 6, 10, 15, 24, 36], 48: [0.1, 1, 3, 6, 10, 15, 24, 36, 48]}
