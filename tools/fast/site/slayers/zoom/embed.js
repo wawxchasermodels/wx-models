@@ -804,7 +804,7 @@ for (const t of TWN) {
   else if (t.n === "Bremerton") Object.assign(t, { req: true, fz: 0, side: "l" });
   else if (t.n === "Centralia") Object.assign(t, { req: true, fz: 0, side: "a" });
   else if (t.n === "Chehalis") t.side = "b";
-  else if (t.pop >= 100000 && t.fz > 0 && t.fz <= 6.6) { t.fz = 0; t.main = true; }
+  else if (t.pop >= 100000 && t.fz <= 6.6) { t.fz = 0; t.main = true; }   // 12-16: also the 100,000+ towns that were already fz 0 (Tacoma, Everett, Olympia, Surrey, Victoria, Vancouver WA ...), which the old "fz > 0" test skipped
 }
 TWN.splice(TWN.findIndex(t => t.n === "Tri-Cities"), 1);
 // 12-09 11:15 AM (Benjamin): mountain passes (the regular WA maps' 12 italic plum passes) and major peaks (the alert maps' WA_PEAKS), placed AFTER
@@ -826,7 +826,9 @@ const MAJOR = t => !t.poi && !t.sm && (t.fz === 0 && (/^(Seattle|Portland|Spokan
 // 12-12 (Benjamin, zoomed far out: peak and pass names "pile on top of each other"): peaks and the main passes only from about state zoom (ZTOWN + 0.4),
 // the smaller passes from regional zoom (ZTOWN + 1.3), and they are never forced onto the map over other labels (collision decides, like the towns)
 const POI_MAJOR = /^(Snoqualmie|Stevens|White|Chinook|Blewett) Pass$/;
-for (const t of TWN) if (t.poi === "pass" || t.poi === "peak") t.pz = t.poi === "peak" || POI_MAJOR.test(t.n) ? ZTOWN + 0.4 : ZTOWN + 1.3;
+// 12-16 (Benjamin): the named passes show from the state view (ZTOWN, where the WA towns come in and Kelowna / Pendleton / Salem are on screen), not ZTOWN + 0.4 / + 1.3
+const POI_NAMED = /^(Snoqualmie|Stevens|White|Chinook|Blewett|Wash\/Rainy|Loup Loup|Sherman) Pass$/;
+for (const t of TWN) if (t.poi === "pass" || t.poi === "peak") t.pz = POI_NAMED.test(t.n) ? ZTOWN : t.poi === "peak" || POI_MAJOR.test(t.n) ? ZTOWN + 0.4 : ZTOWN + 1.3;
 for (const t of TWN) { if (t.poi === "pass" || t.poi === "peak") t.fz = t.pz; else if (!t.poi && !t.sm && !t.us && !MAJOR(t)) t.fz = Math.max(t.fz || 0, ZTOWN); }
 const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 try { await Promise.race([Promise.all([document.fonts.load("600 12px Montserrat"), document.fonts.load("800 12px Montserrat")]), sleep(2500)]); } catch (e) {}   // 12-10: never wait on the font network forever
@@ -851,13 +853,17 @@ function layoutTowns() {
   const dotAt = (t, sc) => { const x = t.m.x * sc, y = t.m.y * sc, d = t.hb; return [x - d, y - d, x + d, y + d]; };
   const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   let placed = [], forced = false; const zForce = map.getZoom();
-  const TL1 = TL.filter(t => !t.sm && !t.poi), TLP_ = TL.filter(t => t.poi), TL2 = TL.filter(t => t.sm), forcedBy = new Map();   // 3 passes: towns (as before the passes / peaks existed), then passes / peaks / beaches / parks, then the extra tiers
-  for (const cur of [TL1, TLP_, TL2]) for (let z = 4.6; z <= 12.51; z += 0.1) {   // unchanged from the town-number version: same placement at the Pacific NW views
+  const byPop = (a, b) => (b.pop || 0) - (a.pop || 0);   // 12-16 (Benjamin): labels placed biggest population first, so the bigger town wins any collision
+  // 12-16 (Benjamin: passes on Zoomable at the state view): the named passes are laid out right after the 100,000+ towns and before the smaller towns,
+  // so at the state view a pass is not crowded out by small towns; smaller towns / other passes / peaks follow as before.
+  const TL1 = TL.filter(t => !t.sm && !t.poi).sort(byPop), TLB = TL1.filter(t => (t.pop || 0) >= 100000), TLS = TL1.filter(t => !((t.pop || 0) >= 100000));
+  const TPN = TL.filter(t => t.poi === "pass" && POI_NAMED.test(t.n)), TLP_ = TL.filter(t => t.poi && !TPN.includes(t)), TL2 = TL.filter(t => t.sm).sort(byPop), forcedBy = new Map();   // 3 passes: towns (as before the passes / peaks existed), then passes / peaks / beaches / parks, then the extra tiers
+  for (const cur of [TLB, TPN, TLS, TLP_, TL2]) for (let z = 4.6; z <= 12.51; z += 0.1) {   // unchanged from the town-number version: same placement at the Pacific NW views
     // spatial hash of everything placed so far, at this zoom and at two higher ones (a label must stay clear while zooming in)
     const H = steps.map(k => { const sc = SC(z + k), g = new Map(), add = (b, o) => { for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const key = gx * 100003 + gy; (g.get(key) || g.set(key, []).get(key)).push(b); } };
       for (const t of placed) { add(boxAt(t, t.code, sc)); add(dotAt(t, sc)); } return { sc, g, add }; });
     const near = (h, b) => { for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const l = h.g.get(gx * 100003 + gy); if (l) for (const o of l) if (hit(b, o)) return true; } return false; };
-    const zF = cur === TLP_ ? ZTOWN : zForce, forceNow = cur !== TL2 && !forcedBy.get(cur) && z >= zF - 0.09 - 1e-6; if (forceNow) forcedBy.set(cur, true);
+    const zF = cur === TLP_ || cur === TPN ? ZTOWN : zForce, forceNow = cur !== TL2 && !forcedBy.get(cur) && z >= zF - 0.09 - 1e-6; if (forceNow) forcedBy.set(cur, true);
     for (const t of cur) {
       if (t.code || t.fz > z + 1e-6) continue;
       const pref = t.side && ORDER.includes(t.side) ? t.side : "r", order = [pref, ...ORDER.filter(c => c !== pref)];
@@ -904,6 +910,9 @@ function layoutTowns() {
   }
 }
 layoutTowns();
+// 12-16 (Benjamin: Snoqualmie Pass on Zoomable at the state view): Snoqualmie sits between the Seattle / Bellevue / Kent labels, so collision kept it off until zoom 6.3.
+// From the state view (ZTOWN) it shows with the other passes.
+for (const t of TL) if (t.poi === "pass" && t.n === "Snoqualmie Pass" && t.minZ > ZTOWN + 1e-6) { t.code = "a"; t.minZ = ZTOWN; t.lowZ = Math.min(t.lowZ ?? ZTOWN, ZTOWN); }
 // 12-10 (Benjamin: Pasco at the WA view on main and both Studio frames, Richland and Centralia on Studio vertical): the reference-town forcing is tied to the zoom when the
 // layout runs, which can be more zoomed in than the WA view, and the ZTOWN floor can push a reference town's first sweep step past that one forcing step. These three reference towns
 // (never the extra-tier duplicates) therefore show from the state-sized switch ZTOWN, the same zoom the other WA towns come in at, so they stay off the regional view.
