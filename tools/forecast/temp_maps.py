@@ -122,9 +122,17 @@ OPEN_DATA_MIRRORS = ("https://storage.googleapis.com/ecmwf-open-data", "https://
                      "https://data.ecmwf.int/forecasts")
 
 
+# 12-16-26 (Benjamin t4140u "get 12z ECMWF and the other runs sooner"): every open-data URL now goes to Google FIRST, whichever mirror it
+# was written with. The model URLs all name data.ecmwf.int, so the 12-04 order only reached Google after an error, and data.ecmwf.int does
+# not error during the release rush, it slows down: measured 12-16 12:00 PM PT from the box, a 30 MB range of 12Z f048 took 47 s there vs
+# 0.46 s on Google (20 MB EPS range 28 s vs 0.39 s). On the runners that made the 12Z IFS steps f039-f060 take 250-940 s each (12-15 and
+# 12-16) instead of ~90 s, so the full 12Z run finished ~1:10 PM PT. Same files on every mirror (md5 of .index and a 1 MB range matched again
+# 12-16 for oper and enfo). Google posts the .index ~3 s before the .grib2; a 404 there still moves on to the other mirrors as before.
 def _mirror_urls(url):
-    for i, m in enumerate(OPEN_DATA_MIRRORS):
-        if url.startswith(m + "/"): return [url] + [o + url[len(m):] for j, o in enumerate(OPEN_DATA_MIRRORS) if j != i]
+    for m in OPEN_DATA_MIRRORS:
+        if url.startswith(m + "/"):
+            rest = url[len(m):]
+            return [o + rest for o in OPEN_DATA_MIRRORS]
     return [url]
 
 
@@ -132,7 +140,7 @@ def _get(url, rng=None):
     h = {"User-Agent": "wx-models (personal, not scheduled)"}
     if rng: h["Range"] = "bytes=%d-%d" % rng
     urls = _mirror_urls(url); rounds = 4 if len(urls) == 1 else 5
-    last = None
+    last = nf = None
     for k in range(rounds):   # open data servers drop the odd connection; retry with a short backoff
         transient = missing = False
         for u in urls:
@@ -142,12 +150,13 @@ def _get(url, rng=None):
             except urllib.error.HTTPError as e:
                 if e.code < 500:
                     if e.code != 404: raise
-                    missing = True; last = e   # 404: another mirror may already have the file
+                    missing = True; last = nf = e   # 404: another mirror may already have the file
                 else: last = e; transient = True
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
                 last = e; transient = True
         # a 404 from any mirror = the file is not out yet (the AWS mirror answers 503 SlowDown even for missing keys): no backoff
-        if missing or k == rounds - 1: raise last
+        if missing: raise nf   # 12-16: report the 404 itself (not a later mirror's 503 / dropped connection), so "not out yet" reads as 404
+        if k == rounds - 1: raise last
         __import__("time").sleep(5 * (k + 1))
 
 
