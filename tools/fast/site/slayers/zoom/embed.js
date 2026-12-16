@@ -968,19 +968,20 @@ function studioColorbar(c, P, x, y, w, h, size) {
   };
   if (gustPlace === "on" || gustPlace === "above") gustNums();
   else {
-  c.font = `600 ${size}px Montserrat`; c.fillStyle = "#e9ecf1"; c.textAlign = "center";
+  const tsz = P._ts || size;   // 12-16: zoomable corner key may use slightly smaller tick numbers (temperature keys)
+  c.font = `600 ${tsz}px Montserrat`; c.fillStyle = "#e9ecf1"; c.textAlign = "center";
   // ticks: skip any whose label would touch the previous drawn one (precip keys bunch 0.01-0.5 into a few bins)
   // 11-01 8:55 AM (Benjamin t1992u "add a couple more numbers to the scale, maybe every 5 feet"): the max wave bars (5 ft numbers 40-85, one per bin)
   // allow a 0.3 em gap between numbers instead of 0.6 em, so 45 / 55 / 65 / 75 show; every other bar unchanged
   const tgap = P._kg != null ? P._kg : /^Max wave/.test(P.key || "") ? 0.3 : 0.6;
   let lastR = -1e9; (P.ticks || []).filter((t) => t >= lo && t <= hi).forEach((t) => { const tx = X(t), s_ = API.tickText(t, P), tw = c.measureText(s_).width;
-    if (tx - tw / 2 < lastR + size * tgap) {
+    if (tx - tw / 2 < lastR + tsz * tgap) {
       // 11-01 8:30 AM (Benjamin: "Yes fix the tick label"): the top tick (e.g. 85 on max wave height) sits on the bar's right end and got
       // skipped next to 80; draw it left-aligned from the end (hanging just past the bar) when that clears the previous label
-      const lx = tx + size * 0.2; if (Math.abs(t - hi) > 1e-9 || lx < lastR + size * 0.3) return;
-      c.fillRect(tx - 2, y + h, 2, size * 0.35); c.textAlign = "left"; c.fillText(s_, lx, y + h + size * 1.35); c.textAlign = "center"; lastR = lx + tw; return;
+      const lx = tx + tsz * 0.2; if (Math.abs(t - hi) > 1e-9 || lx < lastR + tsz * 0.3) return;
+      c.fillRect(tx - 2, y + h, 2, tsz * 0.35); c.textAlign = "left"; c.fillText(s_, lx, y + h + tsz * 1.35); c.textAlign = "center"; lastR = lx + tw; return;
     }
-    lastR = tx + tw / 2; c.fillRect(tx - 1, y + h, 2, size * 0.35); c.fillText(s_, tx, y + h + size * 1.35); });
+    lastR = tx + tw / 2; c.fillRect(tx - 1, y + h, 2, tsz * 0.35); c.fillText(s_, tx, y + h + tsz * 1.35); });
   }
   if (coreW) {
     const lab = `within ${P.core.km || 25} km`;
@@ -1020,10 +1021,82 @@ function keyCreditLines() {
   const src = `${(z.runline || "").split(" run ")[0]}`;
   return { src, dl };
 }
+// ---- 12-16 (Benjamin t4122u "add more numbers to all keys on zoomable"): tick numbers for the wider corner key outside Studio.
+// Candidates = the product's own ticks + "nice" steps (1-2-2.5-5 x 10^k) across the scale, placed with the bar's own bin positions (P.kw).
+// The kept set is the one with the most labels that all fit with a small gap (0.35 em; gust numbers on the bar 0.45 em), so labels never overlap.
+// Precip-type keys (names) keep their labels. Studio frames are not changed.
+function zoomDenseTicks(P, c, cbW, cbS, barH) {
+  const L = P.levels || [], tk = (P.ticks || []).slice();
+  if (L.length < 2 || P.fill === "prt" || !tk.length) return P;
+  if (P.ticklabels && P.ticklabels.some(t => /[A-Za-z]/.test(String(t).replace(/^[\d.+-]+\+?$/, "")))) return P;
+  const lo = L[0], hi = L[L.length - 1], n = L.length - 1;
+  const KW = Array.isArray(P.kw) && P.kw.length === n ? P.kw : null, CW = [0]; for (let i = 0; i < n; i++) CW.push(CW[i] + (KW ? KW[i] : 1));
+  let barW = cbW; if (P.core && P.core.color) barW = cbW * (0.872 - 0.150) / (0.976 - 0.150);
+  const X = v => { let i = 0; while (i < n - 1 && v > L[i + 1]) i++; const fr = Math.min(1, Math.max(0, (v - L[i]) / ((L[i + 1] - L[i]) || 1))); return (CW[i] + fr * (CW[i + 1] - CW[i])) / CW[n] * barW; };
+  const gust = /gust/i.test(P.key || "") && /mph/i.test(P.key || "");
+  const fs0 = gust ? Math.round(Math.min(barH * 0.68, cbS * 0.78)) : cbS;
+  const temp = /°[CF]/.test(P.key || "");
+  // label text: the product's own tick label when it has one (snow "84+"), else keyTickText on a copy with the candidate ticks
+  const lab = new Map(); if (P.ticklabels) tk.forEach((t, i) => { if (P.ticklabels[i] != null) lab.set(+t, String(P.ticklabels[i])); });
+  const txt = (t, Q) => lab.has(+t) ? lab.get(+t) : API.tickText(t, Q);
+  const fits = (T, Q, fs) => { const gap = fs * (gust ? 0.45 : 0.3);
+    let lastR = -1e9; for (const t of T) { const tx = X(t), tw = c.measureText(txt(t, Q)).width;
+      if (tx - tw / 2 < lastR + gap) {
+        if (gust) return false;
+        const lx = tx + fs * 0.2; if (Math.abs(t - hi) > 1e-9 || lx < lastR + fs * 0.3) return false;   // top tick may hang past the right end
+        lastR = lx + tw; continue; }
+      lastR = tx + tw / 2; } return true; };
+  const base = tk.filter(t => t >= lo - 1e-9 && t <= hi + 1e-9);
+  const mk = (T, fs) => { const Q = Object.assign({}, P, { ticks: T, _kg: 0.3 }); if (fs < fs0) Q._ts = fs; if (P.ticklabels) Q.ticklabels = T.map(t => lab.has(+t) ? lab.get(+t) : null); return Q; };
+  const nice = []; for (let e = -3; e <= 4; e++) for (const m of [1, 2, 2.5, 5]) nice.push(+(m * Math.pow(10, e)).toPrecision(6));
+  nice.sort((a, b) => a - b);
+  // linear scale? (equal value span per equal-width bin). Nonlinear keys (precip, snow, waves ...) keep the product's own tick spacing pattern.
+  const d0 = [], d1 = []; for (let i = 0; i < n; i++) { if (KW && KW[i] !== KW[0]) { d1.push(1); break; } d0.push(L[i + 1] - L[i]); }
+  const linear = !d1.length && Math.max(...d0) - Math.min(...d0) < 1e-6 * Math.max(1, Math.abs(hi - lo));
+  const cands = [base];
+  if (linear) {
+    for (const st of nice) {
+      const gen = []; for (let k = Math.ceil(lo / st - 1e-9); k * st <= hi + 1e-9; k++) gen.push(+(k * st).toPrecision(10));
+      if (gen.length < 2) continue;
+      cands.push(gen);
+      const pre = base.filter(t => t < gen[0] - 1e-9);
+      for (let k = pre.length; k >= 1; k--) cands.push([...pre.slice(pre.length - k), ...gen]);
+    }
+  } else {
+    // nonlinear (precip, snow, waves ...): start from the product's own ticks and add level edges in the gaps, widest gap first, while every label still fits
+    let T = base.slice();
+    const edges = L.filter(v => v >= lo - 1e-9 && v <= hi + 1e-9).map(v => +(+v).toPrecision(10));
+    for (let guard = 0; guard < 80; guard++) {
+      let bestT = null, bestGap = -1;
+      for (const v of edges) {
+        if (T.some(t => Math.abs(t - v) < 1e-9)) continue;
+        const C = [...T, v].sort((x, y) => x - y), k = C.indexOf(v);
+        const gl = k > 0 ? X(v) - X(C[k - 1]) : 1e9, gr = k < C.length - 1 ? X(C[k + 1]) - X(v) : 1e9, g = Math.min(gl, gr);
+        if (g > bestGap && fits(C, mk(C, fs0), fs0)) { bestGap = g; bestT = C; }
+      }
+      if (!bestT) break;
+      T = bestT;
+    }
+    cands.push(T);
+  }
+  // full size first; temperature keys may use slightly smaller numbers (down to 0.75x, >= 7 px) when that allows every 2 degrees (or every 5 F)
+  const sizes = [fs0]; if (temp && !gust) for (const f of [0.9, 0.8, 0.75]) { const v = Math.max(7, +(fs0 * f).toFixed(2)); if (v < sizes[sizes.length - 1]) sizes.push(v); }
+  let best = base, bestFs = fs0;
+  for (const fs of sizes) {
+    c.font = (gust ? "800 " : "600 ") + fs + "px Montserrat";
+    let b = best, bfs = bestFs; for (const T of cands) { if (T.length <= b.length) continue; if (fits(T, mk(T, fs), fs)) { b = T; bfs = fs; } }
+    if (fs === fs0) { best = b; bestFs = bfs; continue; }
+    if (b.length > best.length) { best = b; bestFs = bfs; break; }   // smaller numbers only when they add labels
+  }
+  return mk(best, bestFs);
+}
 // ---- 12-11 (Benjamin t3964u): outside Studio the key is a small corner key in CSS px (phone + desktop): title + thin bar + small ticks, then the credit
 // lines stacked underneath it at the bottom-left, so nothing can overlap the numbers. Studio frames keep the Studio-size key (drawStudioKey below).
 function drawCompactKey(kc, W, H, dpr) {
-  const P = CUR.P, ph = W < 700, pad = ph ? 8 : 14, cbS = ph ? 8.5 : 10, cbW = ph ? Math.min(168, W * 0.46) : 260;
+  const P = CUR.P, ph = W < 700, pad = ph ? 8 : 14, cbS = ph ? 8.5 : 10;
+  // 12-16 (Benjamin t4122u/t4123u "Stretch out the key to about where the cursor is and add more numbers to all keys on zoomable"):
+  // the corner key is about twice as wide: desktop 260 -> 520, phone 168 -> up to 320; never past the zoom buttons (bottom-right, ~46 px + margin)
+  const room = W - pad - 58, cbW = Math.max(ph ? Math.min(168, W * 0.46) : 200, Math.min(ph ? 320 : 520, room));
   const gust = /gust/i.test(P.key || "") && /mph/i.test(P.key || ""), barH = gust ? (ph ? 11 : 13) : (ph ? 6 : 8);
   const { src, dl } = keyCreditLines();
   const c = KEYOV.getContext("2d"); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, KEYOV.width, KEYOV.height); c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1048,7 +1121,7 @@ function drawCompactKey(kc, W, H, dpr) {
   // 12-13 (Benjamin): phone view - the key sits just above the credit lines (gust numbers are on the bar, other keys have tick numbers under it)
   const cbY = ph ? Math.round(topY - 4 - barH - (gust ? 0 : cbS * 1.35 + 2)) : Math.round(topY - 6 - barH - cbS * 1.35 - 3);
   const ZT = [-40, -20, -10, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 120], tk = P.ticks || [];
-  const PK_ = tk.includes(-40) && tk.includes(120) && tk.includes(0) ? Object.assign({}, P, { ticks: tk.filter(t => ZT.includes(t)), _kg: 0.3 }) : P;
+  const PK_ = zoomDenseTicks(P, c, cbW, cbS, barH);   // 12-16: denser numbers on the wider corner key (was: the ZT every-10 F filter)
   studioColorbar(c, PK_, pad, cbY, cbW, barH, cbS);
   const hc = KEYHALO.getContext("2d"); hc.setTransform(1, 0, 0, 1, 0, 0); hc.globalCompositeOperation = "source-over"; hc.clearRect(0, 0, KEYHALO.width, KEYHALO.height);
   hc.shadowColor = "rgba(0,0,0,0.5)"; hc.shadowBlur = 2 * dpr; hc.shadowOffsetY = 0.3 * dpr; hc.drawImage(KEYOV, 0, 0); hc.shadowColor = "rgba(0,0,0,0)"; hc.shadowBlur = 0; hc.shadowOffsetY = 0;
