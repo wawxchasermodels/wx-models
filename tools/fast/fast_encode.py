@@ -239,7 +239,7 @@ class EpsReader:
                 if par == "2t": a["c"] += v <= 273.15
                 if par == "gh" and crop: gh_members.append(self._crop(v).astype(np.float32))
                 if MP: memo(par, self._crop(v * (1.8 if par == "2t" else 1.0) - (459.67 if par == "2t" else 0.0)), num_(x))   # 2 m temp in deg F
-                if MP and kind == "eps" and par == "2t": ku.setdefault(num_(x), {})["2t"] = _pts_k(self._crop(v), MP)   # Kuchera (12-14)
+                if MP and kind in ("eps", "aens") and par == "2t": ku.setdefault(num_(x), {})["2t"] = _pts_k(self._crop(v), MP)   # Kuchera (12-14)
             if len(acc) < 2 or min(a["n"] for a in acc.values()) < 40: raise RuntimeError(f"eps f{s}: only {[(k, a['n']) for k, a in acc.items()]} members")
             self.n = acc["2t"]["n"]; self.A = acc
             if not crop: return
@@ -256,7 +256,7 @@ class EpsReader:
                 if name == "tcc" and float(np.nanmax(st)) <= 1.01: st = st * 100.0   # fraction -> %
                 if MP and name in MEM_SCALE:
                     for a_, x_ in zip(st, xs): memo(name, a_, num_(x_))
-                if MP and kind == "eps" and name == "t850":
+                if MP and kind in ("eps", "aens") and name == "t850":
                     for a_, x_ in zip(st, xs): ku.setdefault(num_(x_), {})["t850"] = _pts_k(a_ - off, MP)
                 self.X[name] = st.mean(0)
                 if kind_ == "p90": self.X[name + "90"] = np.percentile(st, 90, axis=0)
@@ -266,7 +266,8 @@ class EpsReader:
                     # 11-01: a low's stack index k -> real ECMWF member number (ens json "mnum"; the site shows "Mem N"); sorted since 11-02
                     self.lows_num = [int(x.get("number") or 0) for x in xs]
                 del st
-            if MP and kind == "eps" and ku and s % 6 == 0:   # 12-16: 6-hourly steps only (saves EPS time); the page uses the next stored ratio for a 3 h step
+            # 12-16 (Benjamin t4166u): AIFS ENS too (its open data has sp + T at all KU_LEVS for every member; 6-hourly steps already)
+            if MP and kind in ("eps", "aens") and ku and s % 6 == 0:   # 12-16: 6-hourly steps only (saves EPS time); the page uses the next stored ratio for a 3 h step
                 try: self._kuchera(mem, fetch, decode, ex, MP, num_, ku)
                 except Exception as e: print(f"{kind} f{s:03d} members kr: {str(e)[:100]}", flush=True)
         if gh_members: self.spag = self._spag(np.stack(gh_members)); del gh_members
@@ -447,8 +448,9 @@ def _inc(R, m, what):
         now = np.asarray(R.acc0("APCP:surface")[2], float) / 25.4
         prev = 0.0 if s0 == 0 else np.asarray(M.Reader(getattr(R, "m", m), R.c, s0).acc0("APCP:surface")[2], float) / 25.4
     else:
-        now = np.asarray(R.st.field(what)[2], float) * 39.3701
-        prev = 0.0 if s0 == 0 else np.asarray(TM.Step(R.m, R.c, s0).field(what)[2], float) * 39.3701
+        uf = 1 / 25.4 if m == "aifs" else 39.3701   # 12-16: AIFS open-data tp / sf come in kg/m2 (mm water), IFS in m
+        now = np.asarray(R.st.field(what)[2], float) * uf
+        prev = 0.0 if s0 == 0 else np.asarray(TM.Step(R.m, R.c, s0).field(what)[2], float) * uf
     R.cache[k] = r = np.clip(now - prev, 0, None); return r
 def _tmax_col(R, m):   # warmest of 2 m, 925, 850, 700 and 500 mb (K), for the Kuchera ratio
     t = np.asarray(R.f("t2m")[2], float)
@@ -458,8 +460,10 @@ def _kinc(R, m):
     """Kuchera snowfall (in) in this output interval: snow water x ratio, ratio = 12 + (271.16 - Tmax) (x2 below 271.16 K), Tmax =
     warmest of 2 m / 925 / 850 / 700 / 500 mb. Snow water: ECMWF sf; NOAA precip where the categorical snow flag is set.
     (old site: Kuchera snow; Benjamin: Kuchera for the Cascade passes)"""
-    if m not in ("hrrr", "rrfs", "gfs", "ifs"): raise KeyError("kinc")
-    if m == "ifs": swe = _inc(R, m, "sf")
+    # 12-16 (Benjamin t4166u "Yes", Kuchera for AIFS): + aifs, same formula as IFS; AIFS open data has sf + 2 m / 925 / 850 / 700 / 500 mb T
+    # (6-hourly steps, so each increment is the 6 h snow water x the ratio at the end of the step).
+    if m not in ("hrrr", "rrfs", "gfs", "ifs", "aifs"): raise KeyError("kinc")
+    if m in ("ifs", "aifs"): swe = _inc(R, m, "sf")
     else: swe = _inc(R, m, "tp") * (np.asarray(R._idx(M_NO("csnow"), R.url)[2], float) > 0.5)
     tm = _tmax_col(R, m); d = 271.16 - tm
     ratio = np.clip(np.where(d > 0, 12 + 2 * d, 12 + d), 0, 40)
@@ -1517,11 +1521,11 @@ def static(m, out, views_only=None, x2_only=False):
         "kuchera": dict(title="Snowfall Total (Kuchera)", fields=["kinc"], window=9999, sofar=True, wsum=True, wfield="kinc", fill="window", key="Snow (in)",
                         ticks=[0.1, 1, 3, 6, 10, 15, 24, 36, 48], tickfmt=True, **table(M.SNOW_LEVELS, CM["snow"], "max"),
                         extra="snow water x Kuchera ratio (warmest of 2 m to 500 mb)  \u00b7  since the run started  \u00b7  max {hi} in in view",
-                        pct=[0, 100], dec=1, fmt="in1", only=("hrrr", "rrfs", "gfs", "ifs")),
+                        pct=[0, 100], dec=1, fmt="in1", only=("hrrr", "rrfs", "gfs", "ifs", "aifs")),
         "kuch24": dict(title="24 h Snowfall (Kuchera)", fields=["kinc"], window=24, wsum=True, wfield="kinc", fill="window", key="Snow (in)",
                        ticks=[0.1, 1, 3, 6, 10, 15, 24], tickfmt=True, **table(M.SNOW_LEVELS, CM["snow"], "max"),
                        extra="Kuchera snow in the 24 h ending at the valid time  \u00b7  max {hi} in in view", pct=[0, 100], dec=1, fmt="in1",
-                       only=("hrrr", "rrfs", "gfs", "ifs")),
+                       only=("hrrr", "rrfs", "gfs", "ifs", "aifs")),
         "fzra": dict(title="Freezing Rain Total", fields=["fzinc"], window=9999, sofar=True, wsum=True, wfield="fzinc", fill="window", key="Ice (in, liquid)",
                      ticks=[0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1], tickfmt=True, **table(FZ_L, CM["fzra"], "max"),
                      extra="precip that fell as freezing rain / drizzle since the run started (liquid amount)  \u00b7  max {hi} in in view",
