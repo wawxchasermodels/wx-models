@@ -430,6 +430,44 @@ function pill(c, x, y, txt, size, bg, fg) {
   c.fillStyle = bg; c.beginPath(); c.roundRect ? c.roundRect(x, y, w, h, h / 2) : c.rect(x, y, w, h); c.fill();
   c.fillStyle = fg; c.textBaseline = "middle"; c.fillText(txt, x + size * 0.45, y + h / 2 + 1); c.textBaseline = "alphabetic"; return w;
 }
+// ---- 12-17 (Benjamin t4174u "make sure the keys on products actually have numbers so it is actually useful"): the precip type key
+// ("Precip type (light to heavy)") only named the types (Rain / Snow / Sleet / mix / Freezing rain), and Studio labeled the raw codes
+// (4.5, 20.5 ...). Each type's 8 color bins are rate bins of the encoded prt byte (fast_encode _prt: bin = digitize(rate, PRT_EDGES) + 1,
+// PRT_EDGES = 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.4 in/h), so the key now shows the rate boundaries 0.01, 0.05, 0.2 in/h (0.02 / 0.1 / 0.4
+// added where they fit) as small outlined numbers on the bar inside every type's block, the type names stay under the block centers, and the
+// title becomes "Precip type (in/h)" (the longer "(in/h, light to heavy)" ran into the bar on the regular maps). Bin b of type t is code t*16 + b and spans level t*16 + b - 0.5 .. t*16 + b + 0.5.
+function prtRateLabels(P, X, x, barW, c, ns, gapF) {
+  const L = P.levels || [], hi = L[L.length - 1], out = [];
+  const sets = [[[2.5, "0.01"], [4.5, "0.05"], [6.5, "0.2"]], [[2.5, "0.01"], [3.5, "0.02"], [4.5, "0.05"], [5.5, "0.1"], [6.5, "0.2"], [7.5, "0.4"]]];
+  c.save(); c.font = `800 ${ns}px Montserrat`;
+  for (let t = 0; t < 4; t++) {
+    if (t * 16 + 8.5 > hi + 1e-9) break;   // AIFS: 3 types
+    const x0 = X(t * 16 + 0.5), x1 = X(t * 16 + 8.5);
+    let best = [];
+    for (const S of sets) {
+      const items = S.map(([o, s]) => ({ s, tx: X(t * 16 + o), tw: c.measureText(s).width }));
+      let ok = true, lastR = -1e9;
+      for (const it of items) { if (it.tx - it.tw / 2 < Math.max(lastR + ns * gapF, x0 + 1) || it.tx + it.tw / 2 > x1 - 1) { ok = false; break; } lastR = it.tx + it.tw / 2; }
+      if (ok && items.length > best.length) best = items;
+    }
+    out.push(...best);
+  }
+  c.restore();
+  return out;
+}
+function prtKeyTitle(P) { const k = P.key || ""; return /in\/h/.test(k) ? k : k.replace(/\(light to heavy\)/, "(in/h)"); }
+function prtKeyNums(c, P, X, x, y, barW, h, size) {   // 12-17 t4174u: outlined rate numbers on the bar + the type names under it (was the raw codes 4.5, 20.5 ...)
+  const ns = Math.max(6, Math.round(Math.min(h * 0.74, size * 0.85)));
+  const items = prtRateLabels(P, X, x, barW, c, ns, 0.35);
+  c.save(); const shS = c.shadowColor; c.shadowColor = "rgba(0,0,0,0)"; c.font = `800 ${ns}px Montserrat`; c.textAlign = "center"; c.textBaseline = "middle"; c.lineJoin = "round"; c.miterLimit = 2;
+  for (const it of items) { c.lineWidth = Math.max(2, ns * 0.24); c.strokeStyle = "rgba(8,10,14,0.92)"; c.strokeText(it.s, it.tx, y + h / 2); c.fillStyle = "#fff"; c.fillText(it.s, it.tx, y + h / 2); }
+  c.shadowColor = shS;
+  const L = P.levels || [], hi = L[L.length - 1];
+  c.font = `600 ${size}px Montserrat`; c.fillStyle = "#e9ecf1"; c.textBaseline = "alphabetic";
+  (P.ticks || []).forEach((t, i) => { if (t < L[0] || t > hi) return; const nm = P.ticklabels && P.ticklabels[i] != null ? String(P.ticklabels[i]) : fmtTick(t, P);
+    c.fillRect(X(t) - 1, y + h, 2, size * 0.35); c.fillText(nm, X(t), y + h + size * 1.35); });
+  c.restore();
+}
 function colorbar(c, P, x, y, w, h, size) {
   const L = P.levels, C = P.colors; if (!L || !C || L.length < 2) return false;
   // t2848u: ensemble low-centers share the website's P.core swatch (navy/black "within 25 km" = 100% core). Same fractions as viewer.js keyBox / drawViewerKey.
@@ -486,7 +524,8 @@ function colorbar(c, P, x, y, w, h, size) {
     c.shadowColor = sh2[0]; c.shadowBlur = sh2[1]; c.shadowOffsetX = sh2[2]; c.shadowOffsetY = sh2[3];
     c.textBaseline = "alphabetic";
   };
-  if (gustPlace === "on" || gustPlace === "above") gustNums();
+  if (P.fill === "prt") prtKeyNums(c, P, X, x, y, barW, h, size);
+  else if (gustPlace === "on" || gustPlace === "above") gustNums();
   else {
   c.font = `600 ${size}px Montserrat`; c.fillStyle = "#e9ecf1"; c.textAlign = "center";
   // ticks: skip any whose label would touch the previous drawn one (precip keys bunch 0.01-0.5 into a few bins)
@@ -510,7 +549,7 @@ function colorbar(c, P, x, y, w, h, size) {
   }
   c.textAlign = "left"; c.font = `700 ${size}px Montserrat`;
   const keyY = gustPlace === "above" ? y - Math.round(size * 0.85) - size * 0.9 : y - size * 0.55;
-  c.fillText(P.key || "", x, keyY);
+  c.fillText(P.fill === "prt" ? prtKeyTitle(P) : (P.key || ""), x, keyY);
   return true;
 }
 // ---- branding (10-31 3:49 PM, Benjamin: "Yes to 3"): a title card at the start of a video and a lower third on every frame

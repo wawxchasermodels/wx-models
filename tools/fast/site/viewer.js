@@ -2674,6 +2674,39 @@ function keyTickText(v, P) {
   const a = P.ticks || [], dec = a.some(t => Math.abs(t - Math.round(t)) > 1e-6) ? (a.some(t => Math.abs(t * 10 - Math.round(t * 10)) > 1e-6) ? 2 : 1) : 0;
   return Number(v).toFixed(dec);
 }
+// ---- 12-17 (Benjamin t4174u "make sure the keys on products actually have numbers so it is actually useful"): the precip type key
+// ("Precip type (light to heavy)") only named the types (Rain / Snow / Sleet / mix / Freezing rain), and Studio labeled the raw codes
+// (4.5, 20.5 ...). Each type's 8 color bins are rate bins of the encoded prt byte (fast_encode _prt: bin = digitize(rate, PRT_EDGES) + 1,
+// PRT_EDGES = 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.4 in/h), so the key now shows the rate boundaries 0.01, 0.05, 0.2 in/h (0.02 / 0.1 / 0.4
+// added where they fit) as small outlined numbers on the bar inside every type's block, the type names stay under the block centers, and the
+// title becomes "Precip type (in/h)" (the longer "(in/h, light to heavy)" ran into the bar on the regular maps). Bin b of type t is code t*16 + b and spans level t*16 + b - 0.5 .. t*16 + b + 0.5.
+function prtRateLabels(P, X, x, barW, c, ns, gapF) {
+  const L = P.levels || [], hi = L[L.length - 1], out = [];
+  const sets = [[[2.5, "0.01"], [4.5, "0.05"], [6.5, "0.2"]], [[2.5, "0.01"], [3.5, "0.02"], [4.5, "0.05"], [5.5, "0.1"], [6.5, "0.2"], [7.5, "0.4"]]];
+  c.save(); c.font = `800 ${ns}px Montserrat`;
+  for (let t = 0; t < 4; t++) {
+    if (t * 16 + 8.5 > hi + 1e-9) break;   // AIFS: 3 types
+    const x0 = X(t * 16 + 0.5), x1 = X(t * 16 + 8.5);
+    let best = [];
+    for (const S of sets) {
+      const items = S.map(([o, s]) => ({ s, tx: X(t * 16 + o), tw: c.measureText(s).width }));
+      let ok = true, lastR = -1e9;
+      for (const it of items) { if (it.tx - it.tw / 2 < Math.max(lastR + ns * gapF, x0 + 1) || it.tx + it.tw / 2 > x1 - 1) { ok = false; break; } lastR = it.tx + it.tw / 2; }
+      if (ok && items.length > best.length) best = items;
+    }
+    out.push(...best);
+  }
+  c.restore();
+  return out;
+}
+function prtKeyTitle(P) { const k = P.key || ""; return /in\/h/.test(k) ? k : k.replace(/\(light to heavy\)/, "(in/h)"); }
+function prtKeyNums(ctx, P, X, box, size) {   // 12-17 t4174u: outlined rate numbers on the bar, type names stay under it
+  const ns = Math.max(pt(7), Math.min(box.h * 0.74, size * 0.9));
+  const items = prtRateLabels(P, X, box.x, box.w, ctx, ns, 0.35);
+  ctx.save(); ctx.font = `800 ${ns}px Montserrat`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round"; ctx.miterLimit = 2;
+  for (const it of items) { ctx.lineWidth = Math.max(1.5, ns * 0.24); ctx.strokeStyle = "rgba(8,10,14,0.92)"; ctx.strokeText(it.s, it.tx, box.y + box.h / 2); ctx.fillStyle = "#fff"; ctx.fillText(it.s, it.tx, box.y + box.h / 2); }
+  ctx.restore();
+}
 function drawViewerKey(ctx, P, box) {
   const L = P && P.levels, C = P && P.colors; if (!box || !L || !C || L.length < 2) return false;
   const n = L.length - 1, lo = L[0], hi = L[n];
@@ -2688,6 +2721,7 @@ function drawViewerKey(ctx, P, box) {
   const size = pt(tickPt), tgap = /^Max wave/.test(P.key || "") ? 0.3 : 0.55;
   ctx.font = `700 ${size}px Montserrat`; ctx.fillStyle = (S.man.style && S.man.style.INK) || "#f4f2ee"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
   let lastR = -1e9;
+  if (P.fill === "prt") prtKeyNums(ctx, P, X, box, size);
   (P.ticks || []).filter(t => t >= lo - 1e-9 && t <= hi + 1e-9).forEach(t => {
     const tx = X(t), s = keyTickText(t, P), tw = ctx.measureText(s).width;
     if (tx - tw / 2 < lastR + size * tgap) {
@@ -2696,7 +2730,7 @@ function drawViewerKey(ctx, P, box) {
     }
     lastR = tx + tw / 2; ctx.fillRect(tx - pt(0.4), box.y + box.h, pt(0.8), size * 0.28); ctx.fillText(s, tx, box.y + box.h + size * 1.05);
   });
-  const title = P.key || ""; let z = 13.5; const room = Math.max(20, box.x - box.titleX - pt(6));
+  const title = P.fill === "prt" ? prtKeyTitle(P) : (P.key || ""); let z = 13.5; const room = Math.max(20, box.x - box.titleX - pt(6));
   ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillStyle = (S.man.style && S.man.style.INK) || "#f4f2ee";
   for (; z > 9.5; z -= 0.5) { ctx.font = `700 ${pt(z)}px Montserrat`; if (ctx.measureText(title).width <= room) break; }
   ctx.fillText(title, box.titleX, box.y + box.h / 2);
@@ -3793,7 +3827,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261216ship26";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261217keynums";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
