@@ -3424,8 +3424,13 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
   const pvArr = a => a ? pvMs.map((ms, k) => [ms, a[k]]).filter(([ms, v]) => v != null && ms >= t0 && ms <= t1) : [];
   const pvRun = cum => { if (!cum) return []; let base = 0; pvMs.forEach((ms, k) => { if (ms <= t0 && cum[k] != null) base = cum[k]; });
     return pvMs.map((ms, k) => [ms, cum[k] == null ? null : Math.max(0, cum[k] - base)]).filter(([ms, v]) => v != null && ms >= t0 && ms <= t1); };
-  const cumP = pv ? (() => { const pc = pv.pcp6 && !pv.pcp ? null : pv.pcp, p6 = pv.pcp6 || null; return pc ? pc.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : p6 ? (() => { let q = 0; return p6.map((v, k) => pv.f[k] % 6 === 0 ? (q += v || 0) : null); })() : null; })() : null;
-  const cumS = pv ? (() => { const sn = pv.snow || null, sn6 = pv.snow6 || null; return sn ? sn.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : sn6 ? (() => { let q = 0; return sn6.map((v, k) => pv.f[k] % 6 === 0 ? (q += v || 0) : null); })() : null; })() : null;
+  // 12-16 (Benjamin t4167u): NBM has 1 h precip (nq1) only to F+36 and 6 h precip / snow (nq6 / ns6) at 6 h steps. Running totals
+  // carry the last total through the steps in between (never null, which broke the snow line into invisible single points), and
+  // after F+36 add the 6 h precip amount at each 6 h step (the 1 h series is blanked there, so the line used to go flat).
+  const nbmP = (TT, pc, p6) => { let q = 0; return TT.f.map((f, k) => { if (f <= 36) q += pc[k] || 0; else if (f % 6 === 0) q += p6[k] || 0; return q; }); };
+  const nbmMix = (TT, pc, p6) => !!(pc && p6 && pc.some((v, k) => TT.f[k] > 36 && v == null) && p6.some((v, k) => TT.f[k] > 36 && TT.f[k] % 6 === 0 && v != null));
+  const cumP = pv ? (() => { const pc = pv.pcp6 && !pv.pcp ? null : pv.pcp, p6 = pv.pcp6 || null; return pc ? (nbmMix(pv, pc, p6) ? nbmP(pv, pc, p6) : pc.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), [])) : p6 ? (() => { let q = 0; return p6.map((v, k) => pv.f[k] % 6 === 0 ? (q += v || 0) : q); })() : null; })() : null;
+  const cumS = pv ? (() => { const sn = pv.snow || null, sn6 = pv.snow6 || null; return sn ? sn.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : sn6 ? (() => { let q = 0; return sn6.map((v, k) => pv.f[k] % 6 === 0 ? (q += v || 0) : q); })() : null; })() : null;
   const pvFrz = pv ? pvArr(pv.frz || pv.frzp) : [], pvSnowRun = pvRun(cumS), pvPcpRun = pvRun(cumP);
   c.font = `800 ${small ? 14 : 17}px Montserrat`; c.fillStyle = "#f4f2ee"; c.textBaseline = "top";
   c.fillText(`${MG.town}${T.P.k === "pass" ? (MG.town === "Mt. Baker Ski Area" ? " (ski area base)" : " (pass)") : ""} \u2013 ${site} ${cv.id === "studio_h" ? MG.run.split("/")[1].slice(8) + "Z" : mgCycLabel(MG.run.split("/")[1])}`, L, 8);   // Studio export keeps its old title and header rows
@@ -3523,11 +3528,12 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
     } else if (kind === "pcp") {
       const pc = T.pcp6 && !T.pcp ? null : T.pcp, sn = T.snow || null, sn6 = T.snow6 || null, p6 = T.pcp6 || null;
       const hiP = Math.max(0.1, ...(pc || []).filter(v => v != null), ...(p6 || []).filter(v => v != null));
-      const runS = sn ? sn.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : sn6 ? (() => { let q = 0; return sn6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : null); })() : [];
+      const runS = sn ? sn.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : sn6 ? (() => { let q = 0; return sn6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : q); })() : [];
       const anySnow = (sn || sn6 || []).some(v => v > 0.05), hiS = Math.max(1, ...runS.filter(v => v != null), ...pvSnowRun.map(q => q[1])), topS = niceStep(hiS) * Math.ceil(hiS / niceStep(hiS)), scS = scale(0, topS);
       stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
-      const tot = pc ? pc.reduce((a, v) => a + (v || 0), 0) : sum6(T, p6, -1, 1e9) || 0;
-      const runP = pc ? pc.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : p6 ? (() => { let q = 0; return p6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : null); })() : [];
+      const mix = nbmMix(T, pc, p6);
+      const tot = mix ? nbmP(T, pc, p6).slice(-1)[0] : pc ? pc.reduce((a, v) => a + (v || 0), 0) : sum6(T, p6, -1, 1e9) || 0;
+      const runP = mix ? nbmP(T, pc, p6) : pc ? pc.reduce((acc, v, k) => (acc.push((acc[k - 1] || 0) + (v || 0)), acc), []) : p6 ? (() => { let q = 0; return p6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : q); })() : [];
       hPinc = pc || (p6 && p6.map((v, k) => T.f[k] % 6 === 0 ? v : null)); hPrun = runP; hPstep = pc ? (T.f[1] - T.f[0] || 1) : 6;
       const pFloor = T.P && T.P.k === "pass" ? MG_FLOORS.passPrecipIn : 0;   /* 12-05: auto-scale to period max; 0.5 in minimum on passes (was a fixed 3 in) */
       const pTop = Math.max(pFloor, niceStep(hiP) * Math.ceil(hiP / niceStep(hiP)));
@@ -3548,7 +3554,7 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
     } else if (kind === "snow") {   // pass Snow panel: 6 h snowfall bars (each spans its 6 h window, ending at the step) + running total line
       const sn = T.snow || null, sn6 = T.snow6 || null;
       const s6 = T.f.map((f, k) => f % 6 !== 0 ? null : sn ? sumWin(T, sn, f - 6, f) : sn6[k]);
-      let q = 0; const runS = sn ? sn.map(v => (q += v || 0)) : sn6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : null), tot = q;
+      let q = 0; const runS = sn ? sn.map(v => (q += v || 0)) : sn6.map((v, k) => T.f[k] % 6 === 0 ? (q += v || 0) : q), tot = q;
       const hiB = Math.max(MG_FLOORS.passSnow6In, ...s6.filter(v => v != null))   /* t2305u: pass snow per 6 h axis at least 12 in */, topB = niceStep(hiB) * Math.ceil(hiB / niceStep(hiB)), scB = scale(0, topB);
       axisSnow = topB;
       hS6 = s6; hSrun = runS;
