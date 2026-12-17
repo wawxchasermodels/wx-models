@@ -827,12 +827,20 @@ const MAJOR = t => !t.poi && !t.sm && (t.fz === 0 && (/^(Seattle|Portland|Spokan
 // the smaller passes from regional zoom (ZTOWN + 1.3), and they are never forced onto the map over other labels (collision decides, like the towns)
 const POI_MAJOR = /^(Snoqualmie|Stevens|White|Chinook|Blewett) Pass$/;
 // 12-16 (Benjamin): the named passes show from the state view (ZTOWN, where the WA towns come in and Kelowna / Pendleton / Salem are on screen), not ZTOWN + 0.4 / + 1.3
+// 12-17 (Benjamin, phone: "On the phone I need to zoom it this far for a pass to show up"): on a phone the whole-state opening view is at a much
+// lower zoom number than ZTOWN (portrait about 4.8, landscape about 4.4, vs ZTOWN 7.9 / 7.5), so the named passes start at the whole-state view
+// itself: min(ZTOWN, ZFULL). Desktop / Studio unchanged (there ZFULL >= ZTOWN, so ZPASS = ZTOWN).
+const ZPASS = Math.min(ZTOWN, ZFULL);
 const POI_NAMED = /^(Snoqualmie|Stevens|White|Chinook|Blewett|Wash\/Rainy|Loup Loup|Sherman) Pass$/;
-for (const t of TWN) if (t.poi === "pass" || t.poi === "peak") t.pz = POI_NAMED.test(t.n) ? ZTOWN : t.poi === "peak" || POI_MAJOR.test(t.n) ? ZTOWN + 0.4 : ZTOWN + 1.3;
+for (const t of TWN) if (t.poi === "pass" || t.poi === "peak") t.pz = POI_NAMED.test(t.n) ? ZPASS : t.poi === "peak" || POI_MAJOR.test(t.n) ? ZTOWN + 0.4 : ZTOWN + 1.3;
 for (const t of TWN) { if (t.poi === "pass" || t.poi === "peak") t.fz = t.pz; else if (!t.poi && !t.sm && !t.us && !MAJOR(t)) t.fz = Math.max(t.fz || 0, ZTOWN); }
 const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 try { await Promise.race([Promise.all([document.fonts.load("600 12px Montserrat"), document.fonts.load("800 12px Montserrat")]), sleep(2500)]); } catch (e) {}   // 12-10: never wait on the font network forever
 const TFS = 12.5 * TXT * PH, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
+// 12-17 (Benjamin, phone): a phone held sideways is wider than 700 px, so it draws desktop-size labels on a map strip only ~195 px tall, and the 8 named
+// passes cannot all fit there clear of the towns. There the pass labels only (towns unchanged) use the phone label size, like phone portrait.
+const PSL = !frame && PH === 1 && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && screen.width > screen.height ? 0.62 : 1;
+const THP = PSL < 1 ? Math.round(TH * PSL) : TH;
 tOv.style.setProperty("--tfs", TFS + "px"); tOv.style.setProperty("--th", TH + "px");
 const mctx = document.createElement("canvas").getContext("2d");
 // 12-09 1:40 PM (Benjamin): passes / peaks = the regular maps' plum triangle (marker 4.6 pt, white edge 0.9 pt, in the same pt scale as the town name 9.5 pt = TFS)
@@ -843,11 +851,11 @@ tOv.style.setProperty("--upt", UPT + "px");
 const SMK = 0.88;   // the extra tiers' labels are a bit smaller than a town name
 for (const t of TL) { t.o = (t.sm ? 5 : 6) * PH; t.hb = (t.sm ? 3.6 : 4.5) * PH; const pk = t.poi && PK[t.poi]; if (pk) { if (pk.tri) { const tri = 4.6 * UPT; t.o = Math.round((tri / 2 + 0.45 * UPT + 3) * 10) / 10; t.hb = tri / 2 + 0.9; } else { t.o = 6 * PH; t.hb = 3.6 * PH; } } }
 const tw = (txt, wt) => { mctx.font = `${wt} ${TFS}px Montserrat, system-ui, sans-serif`; return mctx.measureText(txt).width; };
-const ANCH = { r: (w, o = 6) => [o, -TH / 2], l: (w, o = 6) => [-o - w, -TH / 2], a: (w, o = 6) => [-w / 2, -(o - 1) - TH], b: (w, o = 6) => [-w / 2, o - 1], ar: (w, o = 6) => [o - 2, -3 - TH], al: (w, o = 6) => [-(o - 2) - w, -3 - TH], br: (w, o = 6) => [o - 2, 3], bl: (w, o = 6) => [-(o - 2) - w, 3] };
+const ANCH = { r: (w, o = 6) => [o, -TH / 2], l: (w, o = 6) => [-o - w, -TH / 2], a: (w, o = 6) => [-w / 2, -(o - 1) - TH], b: (w, o = 6) => [-w / 2, o - 1], ar: (w, o = 6) => [o - 2, -3 - TH], al: (w, o = 6) => [-(o - 2) - w, -3 - TH], br: (w, o = 6) => [o - 2, 3], bl: (w, o = 6) => [-(o - 2) - w, 3], a2: (w, o = 6) => [-w / 2, -(o - 1) - 2 * TH - 2], b2: (w, o = 6) => [-w / 2, o - 1 + TH + 2], a2r: (w, o = 6) => [o - 2, -3 - 2 * TH - 2], a2l: (w, o = 6) => [-(o - 2) - w, -3 - 2 * TH - 2], b2r: (w, o = 6) => [o - 2, 3 + TH + 2], b2l: (w, o = 6) => [-(o - 2) - w, 3 + TH + 2] };
 const ORDER = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
 function layoutTowns() {
   const nw = tw("888", 800) * 0.85 + 4;
-  for (const t of TL) { const pk = t.poi && PK[t.poi]; t.w = pk ? Math.ceil(tw(t.n, pk.wt) * pk.k + 4 + (pk.num ? nw * pk.k : 0)) : t.sm ? Math.ceil((tw(t.n, 600) + 4 + nw) * (t.k || SMK)) : Math.ceil(tw(t.n, 600) + 4 + nw); t.code = null; t.minZ = Infinity; }
+  for (const t of TL) { const pk = t.poi && PK[t.poi]; t.w = pk ? Math.ceil((tw(t.n, pk.wt) * pk.k + 4 + (pk.num ? nw * pk.k : 0)) * (t.poi === "pass" && POI_NAMED.test(t.n) ? PSL : 1)) : t.sm ? Math.ceil((tw(t.n, 600) + 4 + nw) * (t.k || SMK)) : Math.ceil(tw(t.n, 600) + 4 + nw); t.code = null; t.minZ = Infinity; }
   const SC = z => 512 * Math.pow(2, z), PAD = PH < 1 ? 4.5 : 2.5, steps = [0, 0.5, 1];
   const boxAt = (t, code, sc) => { const [dx, dy] = ANCH[code](t.w, t.o); const x = t.m.x * sc, y = t.m.y * sc; return [x + dx - PAD, y + dy - PAD, x + dx + t.w + PAD, y + dy + TH + PAD]; };
   const dotAt = (t, sc) => { const x = t.m.x * sc, y = t.m.y * sc, d = t.hb; return [x - d, y - d, x + d, y + d]; };
@@ -913,6 +921,73 @@ layoutTowns();
 // 12-16 (Benjamin: Snoqualmie Pass on Zoomable at the state view): Snoqualmie sits between the Seattle / Bellevue / Kent labels, so collision kept it off until zoom 6.3.
 // From the state view (ZTOWN) it shows with the other passes.
 for (const t of TL) if (t.poi === "pass" && t.n === "Snoqualmie Pass" && t.minZ > ZTOWN + 1e-6) { t.code = "a"; t.minZ = ZTOWN; t.lowZ = Math.min(t.lowZ ?? ZTOWN, ZTOWN); }
+// 12-17 (Benjamin, phone): from the whole-state view (ZPASS) up to the zoom where each named pass already shows, give it a side of its marker that is
+// clear of the labels drawn at the state view (towns keep their placement: passes only take free room, towns are never moved or dropped for a pass).
+// A pass with no clear side takes the side touching the fewest drawn labels. Only frames whose whole-state view is below ZTOWN (phones) change;
+// the side used from the pass's normal zoom on is untouched.
+const PASSLOW = new Map();
+const codeOfLow = (o, z) => (o.lowCode && z < 4.6 - 1e-6) ? o.lowCode : o.code;
+const passLowCode = (t, z) => { const L = PASSLOW.get(t); if (!L) return null; for (const [z0, c] of L) if (z >= z0 - 1e-6) return c; return null; };
+if (ZPASS < ZTOWN - 1e-6) {
+  const PADL = PH < 1 ? 4.5 : 2.5, THL = TH;
+  const bx = (t, code, sc) => { const [dx, dy] = ANCH[code](t.w, t.o); const x = t.m.x * sc, y = t.m.y * sc; return [x + dx - PADL, y + dy - PADL, x + dx + t.w + PADL, y + dy + THL + PADL]; };
+  const dt = (t, sc) => { const x = t.m.x * sc, y = t.m.y * sc, d = t.hb; return [x - d, y - d, x + d, y + d]; };
+  const ov = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  const area = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const named = TL.filter(t => t.poi === "pass" && POI_NAMED.test(t.n));
+  const OB = [];   // title block, colour key, zoom buttons, low-centre cards (iframe px): a pass label under the title is not drawn, and one under the key is hard to read
+  { const o = map.getContainer().getBoundingClientRect();
+    const he = document.querySelector(".hd"); if (he && he.offsetParent !== null) { const r = he.getBoundingClientRect(); OB.push([r.left - o.left - 4, r.top - o.top - 4, r.right - o.left + 4, r.bottom - o.top + 4, 6]); }
+    for (const q of LOWUI) if (q && q[2] > q[0]) OB.push([q[0], q[1], q[2], q[3], 4]);
+    const zb = document.querySelector(".maplibregl-ctrl-group"); if (zb && zb.offsetParent !== null) { const r = zb.getBoundingClientRect(); OB.push([r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top, 3]); }
+    const cv = map.getContainer(); OB.push([-1e4, -1e4, 1e4, 2, 3], [-1e4, cv.clientHeight - 2, 1e4, 1e4, 3], [-1e4, -1e4, 2, 1e4, 3], [cv.clientWidth - 2, -1e4, 1e4, 1e4, 3]); }
+  const startOf = t => t.code ? (t.lowZ ?? t.minZ) : Infinity;
+  const planTo = t => Math.max(startOf(t), ZTOWN);   // below ZTOWN every named pass is planned here (a pass already drawn at the state view, e.g. Sherman in landscape, gets a side too)
+  const drawn = (o, z) => o.code && z >= startOf(o) - 1e-6 && !(o.pz && z < o.pz - 1e-6);
+  const zEnd = Math.min(12.5, Math.max(ZPASS, ...named.map(t => Math.min(startOf(t), 12.5)).filter(v => isFinite(v))));
+  const zs = []; for (let z = Math.floor(zEnd * 10 + 1e-6) / 10; z >= ZPASS - 0.1 + 1e-6; z -= 0.1) zs.push(Math.max(+z.toFixed(2), ZPASS));
+  const chosen = new Map();
+  const ORDER2 = ORDER.concat(["a2", "b2", "a2r", "a2l", "b2r", "b2l"]);
+  // one zoom step: choose sides for all `todo` passes together (small exhaustive search, 8 passes) so they take free room;
+  // passes already drawn keep their side. Cost: overlap area with drawn labels / dots, 4x for towns (towns win), pass-pass overlaps count fully.
+  const solve = (todo, z, codes) => {
+    const sc = 512 * Math.pow(2, z), occ = [];
+    const wpt = (x, y) => { const ll = map.unproject([x, y]), m = mc(ll.lng, ll.lat); return [m.x * sc, m.y * sc]; };
+    const OBz = OB.map(q => { const a = wpt(q[0], q[1]), c = wpt(q[2], q[3]); return [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1]), q[4]]; });
+    for (const o of TL) if (!todo.includes(o) && drawn(o, z)) { let c = codeOfLow(o, z); if (o.poi === "pass" && PASSLOW.has(o) && z < startOf(o) - 1e-6) c = passLowCode(o, z) || c; if (c) occ.push([bx(o, c, sc), dt(o, sc), o.poi ? 1 : 4]); }
+    const cands = todo.map(t => { const pref = t.side && ORDER.includes(t.side) ? t.side : "r"; return [pref, ...ORDER.filter(c => c !== pref)]; });
+    const run = lists => {
+      let best = null, nodes = 0;
+      const boxes = [];
+      const selfCost = (k, c) => { const t = todo[k], b = bx(t, c, sc), d = dt(t, sc); let cc = 0;
+        for (const [q, qd, w] of occ) { if (ov(b, q)) cc += w * area(b, q) + 40 * w; if (ov(b, qd)) cc += 60; if (ov(d, q)) cc += 10; }
+        for (const q of OBz) if (ov(b, q)) cc += q[4] * area(b, q) + 80 * q[4];
+        for (let m = 0; m < boxes.length; m++) { const [q, qd] = boxes[m]; if (ov(b, q)) cc += area(b, q) + 40; if (ov(b, qd)) cc += 60; if (ov(d, q)) cc += 60; }
+        // keep the label inside the frame
+        return cc; };
+      const rec = (k, cost) => {
+        if (best && cost >= best.cost) return;
+        if (++nodes > 400000) return;
+        if (k === todo.length) { best = { cost, pick: boxes.map(x => x[2]) }; return; }
+        const t = todo[k];
+        const scored = lists[k].map(c => [selfCost(k, c), c]).sort((x, y) => x[0] - y[0]);
+        for (const [cc, c] of scored) { boxes.push([bx(t, c, sc), dt(t, sc), c]); rec(k + 1, cost + cc); boxes.pop(); if (best && best.cost === 0) return; }
+      };
+      rec(0, 0);
+      return best;
+    };
+    let best = run(cands);
+    if (!best || best.cost > 0) { const b2 = run(cands.map(l => l.concat(ORDER2.slice(8)))); if (b2 && (!best || b2.cost < best.cost)) best = b2; }
+    return best ? best.pick : todo.map(() => "r");
+  };
+  for (const z of zs) {
+    const todo = named.filter(t => planTo(t) > z + 1e-6);
+    if (!todo.length) continue;
+    const picks = solve(todo, z);
+    todo.forEach((t, k) => { const L = PASSLOW.get(t) || []; L.push([z, picks[k]]); PASSLOW.set(t, L); });
+  }
+  for (const t of named) if (PASSLOW.has(t)) { t.passFrom = planTo(t); if (!t.code) { t.code = PASSLOW.get(t)[0][1]; t.minZ = Infinity; } t.lowZ = Math.min(t.lowZ ?? Infinity, ZPASS); }
+}
 // 12-10 (Benjamin: Pasco at the WA view on main and both Studio frames, Richland and Centralia on Studio vertical): the reference-town forcing is tied to the zoom when the
 // layout runs, which can be more zoomed in than the WA view, and the ZTOWN floor can push a reference town's first sweep step past that one forcing step. These three reference towns
 // (never the extra-tier duplicates) therefore show from the state-sized switch ZTOWN, the same zoom the other WA towns come in at, so they stay off the regional view.
@@ -1244,6 +1319,7 @@ const TLP = TL.filter(t => t.code);
 function mkTown(t) {
   const e = document.createElement("div"); e.className = "tw";
   const lab = document.createElement("div"); lab.className = "lab"; lab.style.height = TH + "px";
+  if (PSL < 1 && t.poi === "pass" && POI_NAMED.test(t.n)) { lab.style.height = THP + "px"; lab.style.fontSize = (TFS * 0.842 * PSL).toFixed(2) + "px"; lab.style.lineHeight = THP + "px"; }
   lab.innerHTML = `<span class="nm"></span><b class="nv"></b>`; lab.firstChild.textContent = t.n;
   let dot = document.createElement("i"); dot.className = "dot"; if (t.sm) { e.classList.add("sm"); if (t.k) e.style.setProperty("--sk", t.k); }
   if (t.poi) { e.classList.add("poi", "poi-" + t.poi);
@@ -1267,7 +1343,7 @@ function setTownNumbers() {
 let tzW = 0, tzH = 0, UIR = [], HDR = null;   // HDR: the title block (outside Studio) - no town dot is drawn under it
 function readUI() { const o = map.getContainer().getBoundingClientRect(); { const he = document.querySelector(".hd"); if (!frame && he && he.offsetParent !== null) { const r = he.getBoundingClientRect(); const nh = { l: r.left - o.left - 4, r: r.right - o.left + 4, t: r.top - o.top - 4, b: r.bottom - o.top + 4 }; if (!HDR || Math.abs(HDR.r - nh.r) > 1 || Math.abs(HDR.b - nh.b) > 1) { HDR = nh; try { map.triggerRepaint(); } catch (e) {} } } else HDR = null; } UIR = [".hd", ".maplibregl-ctrl-group"].map(q => document.querySelector(q)).filter(e => e && e.offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }); }
 setInterval(readUI, 1000); addEventListener("resize", readUI); setTimeout(readUI, 0); addEventListener("resize", () => { try { drawStudioKey(); } catch (e) {} });
-function codeOf(t, z) { return (t.lowCode && z < 4.6 - 1e-6) ? t.lowCode : t.code; }
+function codeOf(t, z) { const rc = rtCode(t, z); if (rc) return rc; if (t.passFrom != null && z < t.passFrom - 1e-6) { const pc = passLowCode(t, z); if (pc) return pc; } return (t.lowCode && z < 4.6 - 1e-6) ? t.lowCode : t.code; }
 function placeTowns() {
   const c = map.getContainer(); tzW = c.clientWidth; tzH = c.clientHeight; const z = map.getZoom(), PADE = 4, V = [], taken = [];
   const UIR0 = UIR; if (KEYTOWN.length || LOWUI.length) UIR = UIR.concat(KEYTOWN.concat(LOWUI).map(r => ({ l: r[0], t: r[1], r: r[2], b: r[3] })));   // the on-map key: labels slide clear of it
@@ -1279,8 +1355,8 @@ function placeTowns() {
       if (HDR && p.x >= HDR.l && p.x <= HDR.r && p.y >= HDR.t && p.y <= HDR.b) { if (t.el && t.on) { t.el.classList.remove("on"); t.on = false; t.el.style.transform = "translate3d(-9999px,0,0)"; } continue; }   // a town under the title block is not drawn (outside Studio)
       if (p.x >= 0 && p.x <= tzW && p.y >= 0 && p.y <= tzH) {
         if (!t.el) { mkTown(t); t.nv.textContent = t.val || ""; t.txt = t.val; }
-        const code = codeOf(t, z); if (t.curCode !== code) { t.curCode = code; const [ax, ay] = ANCH[code](t.w, t.o), lf = code === "l" || code === "al" || code === "bl", ct = code === "a" || code === "b";
-          t.lab.style.top = ay + "px"; t.lab.style.left = lf ? "" : (ct ? "0px" : ax + "px"); t.lab.style.right = lf ? (-(ax + t.w)) + "px" : ""; t.lab.style.setProperty("--cx", ct ? "-50%" : "0%"); }
+        const code = codeOf(t, z); if (t.curCode !== code) { t.curCode = code; const [ax, ay] = ANCH[code](t.w, t.o), lf = code === "l" || code === "al" || code === "bl" || code === "a2l" || code === "b2l", ct = code === "a" || code === "b" || code === "a2" || code === "b2";
+          t.lab.style.top = (ay + adjY(code, hOf(t))) + "px"; t.lab.style.left = lf ? "" : (ct ? "0px" : ax + "px"); t.lab.style.right = lf ? (-(ax + t.w)) + "px" : ""; t.lab.style.setProperty("--cx", ct ? "-50%" : "0%"); }
         const [dx, dy] = ANCH[code](t.w, t.o); let sx = 0, sy = 0;   // keep the whole label inside the frame: shift it (name and number together) instead of clipping it
         const x0 = p.x + dx, x1 = x0 + t.w, y0 = p.y + dy, y1 = y0 + TH;
         if (x0 < PADE) sx = PADE - x0; else if (x1 > tzW - PADE) sx = tzW - PADE - x1;
@@ -1312,17 +1388,131 @@ function placeTowns() {
   // Labels shifted at a frame edge can land on a neighbour: nudge them up / down by a line (still attached to their dot) before they would overlap.
   const hitR = (a, b) => a.x0 < b.x0 + b.t.w + 2 && b.x0 < a.x0 + a.t.w + 2 && a.y0 < b.y0 + TH + 1 && b.y0 < a.y0 + TH + 1;
   for (const v of V) {
-    if (taken.some(o => hitR(v, o))) {
+    if (taken.some(o => hitR(v, o)) && !(RT.sides && RT.sides.has(v.t) && map.getZoom() < ZPASS + 0.3)) {   // 12-17 phone: a pass placed by phonePassFix already has a checked side; do not nudge it onto a neighbour
       const y00 = v.y0, base = v.sy;
       for (const k of [1, -1, 2, -2, 3, -3]) { const ny = y00 + k * (TH + 2); if (ny < PADE || ny + TH > tzH - PADE || UIR.some(R => v.x0 < R.r + 2 && v.x0 + v.t.w > R.l - 2 && ny < R.b + 2 && ny + TH > R.t - 2)) continue; v.y0 = ny; if (!taken.some(o => hitR(v, o))) { v.sy = base + k * (TH + 2); break; } v.y0 = y00; }
     }
     taken.push(v);
     const t = v.t; t.el.style.transform = `translate3d(${v.p.x.toFixed(1)}px,${v.p.y.toFixed(1)}px,0)`;
+    if (RT.off && RT.sides && RT.sides.has(v.t) && map.getZoom() < ZPASS + 0.3) { const f = RT.off.get(v.t); if (f) { v.sx += f[0]; v.sy += f[1]; } }   // 12-17 landscape phone: small slide chosen by phonePassFix
     if (v.sx !== t.sx || v.sy !== t.sy) { t.lab.style.setProperty("--dx", v.sx + "px"); t.lab.style.setProperty("--dy", v.sy + "px"); t.sx = v.sx; t.sy = v.sy; }
   }
   UIR = UIR0;
 }
-map.on("render", placeTowns);
+// 12-17 (Benjamin, phone): final pass-label placement at the whole-state view, done on screen (CSS px) once the title block and colour key are laid out,
+// because the title block has no size yet when the label layout runs. Picks a side for each of the 8 named passes together: free of the drawn town labels,
+// each other, the title block, the colour key and the zoom buttons; towns are never moved. Uses the farther stacked positions only if needed.
+// vertical placement of a label of height h instead of TH: side labels stay centred on the marker, labels above keep their bottom edge, labels below their top edge
+const hOf = t => PSL < 1 && t.poi === "pass" && POI_NAMED.test(t.n) ? THP : TH;
+const adjY = (code, h) => h === TH ? 0 : /^(r|l)$/.test(code) ? (TH - h) / 2 : /^(a|ar|al|a2|a2r|a2l)$/.test(code) ? TH - h : 0;
+const RT = { done: false, sides: null, tries: 0, redos: 0, sig: null };
+const ORDER_RT = ORDER.concat(["a2", "b2", "a2r", "a2l", "b2r", "b2l"]);
+function phonePassFix() {
+  if ((RT.done && !RT.sides) || !(ZPASS < ZTOWN - 1e-6)) return;
+  const z = map.getZoom();
+  if (Math.abs(z - ZPASS) > 0.05 || !HDR || ++RT.tries > 600) { if (RT.tries > 600) RT.done = true; return; }
+  const named = TL.filter(t => t.poi === "pass" && POI_NAMED.test(t.n));
+  if (RT.sides && Math.abs(z - ZPASS) <= 0.05) {
+    // the title block / key can still grow after the first placement (web font, product title): redo it when they change
+    const sig = [HDR.l, HDR.t, HDR.r, HDR.b].concat(KEYTOWN.flat()).map(v => Math.round(v)).join(",");
+    if (sig !== RT.sig && ++RT.redos < 6) { RT.done = false; RT.sides = null; } else return;
+  } else if (RT.done) return;
+  if (!named.every(t => t.el || t.code)) return;
+  for (const t of named) if (!t.el && t.code) mkTown(t);
+  const o = map.getContainer().getBoundingClientRect(), W = map.getContainer().clientWidth, H = map.getContainer().clientHeight;
+  const labBox = e => { const r = e.querySelector(".lab").getBoundingClientRect(); return [r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top]; };
+  const towns = [];
+  for (const t of TL) if (!named.includes(t) && t.el && t.on) towns.push(labBox(t.el));
+  const ui = [[HDR.l, HDR.t, HDR.r, HDR.b]];
+  for (const q of KEYTOWN.concat(LOWUI)) if (q && q[2] > q[0]) ui.push([q[0], q[1], q[2], q[3]]);
+  const zb = document.querySelector(".maplibregl-ctrl-group"); if (zb && zb.offsetParent !== null) { const r = zb.getBoundingClientRect(); ui.push([r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top]); }
+  const inFrame = named.filter(t => { const p = map.project([t.lon, t.lat]); return p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H; });
+  const PADB = 1.5;
+  const box = (t, q) => { const c = q.c !== undefined ? q.c : q; const ox = q.ox || 0, oy = q.oy || 0; const p = map.project([t.lon, t.lat]); const [dx, dy] = ANCH[c](t.w, t.o); const h = hOf(t), y0 = p.y + dy + adjY(c, h) + oy; return [p.x + dx + ox - PADB, y0 - PADB, p.x + dx + ox + t.w + PADB, y0 + h + PADB]; };
+  // landscape phone: a pass label may also slide a little away from its side position to find free room
+  const SH = PSL < 1 ? [[0, 0]] : [[0, 0]];
+  if (PSL < 1) for (const ox of [-24, -18, -12, -6, 0, 6, 12, 18, 24]) for (const oy of [-15, -10, -5, 0, 5, 10, 15]) if (ox || oy) SH.push([ox, oy]);
+  const ov = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  const area = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const markers = inFrame.map(t => { const p = map.project([t.lon, t.lat]); return [p.x - 3, p.y - 3, p.x + 3, p.y + 3]; });
+  const townDots = [];
+  for (const t of TL) if (!named.includes(t) && t.el && t.on) { const p = map.project([t.lon, t.lat]); townDots.push([p.x - 4, p.y - 4, p.x + 4, p.y + 4]); }
+  const solve = list => {
+    let best = null, nodes = 0; const placed = [];
+    const self = (t, c, k) => { const b = box(t, c); let cc = PSL < 1 && c.ox !== undefined ? 0.02 * (Math.abs(c.ox) + Math.abs(c.oy)) : 0;
+      for (const q of towns) if (ov(b, q)) cc += 6 * area(b, q) + 400;
+      for (const q of townDots) if (ov(b, q)) cc += 200;
+      for (const q of ui) if (ov(b, q)) cc += 5 * area(b, q) + 500;
+      if (b[0] < 2 || b[1] < 2 || b[2] > W - 2 || b[3] > H - 2) cc += 800;
+      for (const q of placed) if (ov(b, q)) cc += area(b, q) + 150;
+      markers.forEach((m, j) => { if (j !== k && ov(b, m)) cc += 80; });
+      return cc; };
+    const rec = (k, cost) => {
+      if (best && cost >= best.cost) return;
+      if (++nodes > 300000) return;
+      if (k === inFrame.length) { best = { cost, pick: placed.slice() .map(x => x.c) }; return; }
+      const t = inFrame[k];
+      const scored = list.map(c => [self(t, c, k), c]).sort((a, b) => a[0] - b[0]);
+      for (const [cc, c] of scored) { placed.push(Object.assign(box(t, c), { c })); rec(k + 1, cost + cc); placed.pop(); if (best && best.cost < 0.5) return; }
+    };
+    rec(0, 0); return best;
+  };
+  const withSh = list => { const out = []; for (const [ox, oy] of SH) for (const c of list) out.push({ c, ox, oy }); return out; };
+  let best;
+  if (PSL < 1) {
+    // landscape phone: 8 passes x ~900 candidate positions (sides + small slides). Greedy seed (most constrained pass first), then depth-first
+    // repair that only branches on the passes involved in a clash; bounded so it never stalls the map.
+    const all = withSh(ORDER_RT), N = inFrame.length;
+    const boxes = inFrame.map(t => all.map(q => Object.assign(box(t, q), { c: q })));
+    const statCost = (k, b) => { let cc = 0.02 * (Math.abs(b.c.ox) + Math.abs(b.c.oy));
+      for (const q of towns) if (ov(b, q)) cc += 6 * area(b, q) + 400;
+      for (const q of townDots) if (ov(b, q)) cc += 200;
+      for (const q of ui) if (ov(b, q)) cc += 5 * area(b, q) + 500;
+      if (b[0] < 2 || b[1] < 2 || b[2] > W - 2 || b[3] > H - 2) cc += 800;
+      markers.forEach((m, j) => { if (j !== k && ov(b, m)) cc += 80; });
+      return cc; };
+    const SC = boxes.map((bs, k) => bs.map(b => statCost(k, b)));
+    const pick = new Array(N).fill(0);
+    const pairCost = (k, i, j, m) => ov(boxes[k][i], boxes[j][m]) ? area(boxes[k][i], boxes[j][m]) + 150 : 0;
+    const total = () => { let cc = 0; for (let k = 0; k < N; k++) { cc += SC[k][pick[k]]; for (let j = 0; j < k; j++) cc += pairCost(k, pick[k], j, pick[j]); } return cc; };
+    const clash = k => { if (SC[k][pick[k]] >= 0.5) return true; for (let j = 0; j < N; j++) if (j !== k && pairCost(k, pick[k], j, pick[j])) return true; return false; };
+    // greedy seed
+    const left = new Set(inFrame.map((_, k) => k));
+    while (left.size) { let bk = -1, bi = 0, bc = Infinity, bn = Infinity;
+      for (const k of left) { let lk = Infinity, li = 0, cnt = 0;
+        for (let i = 0; i < all.length; i++) { let cc = SC[k][i]; for (let j = 0; j < N; j++) if (!left.has(j) && j !== k) cc += pairCost(k, i, j, pick[j]); if (cc < 0.5) cnt++; if (cc < lk) { lk = cc; li = i; } }
+        if (cnt < bn || (cnt === bn && lk < bc)) { bn = cnt; bc = lk; bk = k; bi = li; } }
+      pick[bk] = bi; left.delete(bk); }
+    let bestPick = pick.slice(), bestCost = total(), steps = 0;
+    const dfs = (depth = 0) => {
+      if (depth > 7) return;
+      if (bestCost < 0.5 || ++steps > 60000) return;
+      let k = -1; for (let q = 0; q < N; q++) if (clash(q)) { k = q; break; }
+      if (k < 0) { const c = total(); if (c < bestCost) { bestCost = c; bestPick = pick.slice(); } return; }
+      const old = pick[k], opts = [];
+      for (let i = 0; i < all.length; i++) { let cc = SC[k][i]; for (let j = 0; j < N; j++) if (j !== k) cc += pairCost(k, i, j, pick[j]); opts.push([cc, i]); }
+      opts.sort((x, y) => x[0] - y[0]);
+      const c0 = total();
+      for (const [cc, i] of opts.slice(0, 40)) { if (i === old) continue; pick[k] = i; const c = total(); if (c < bestCost) { bestCost = c; bestPick = pick.slice(); } if (c < c0 + 0.5) dfs(depth + 1); if (bestCost < 0.5 || steps > 60000) break; }
+      pick[k] = old;
+    };
+    if (bestCost >= 0.5) dfs();
+    best = { cost: bestCost, pick: bestPick.map(i => all[i]) };
+  } else {
+    best = solve(withSh(ORDER));
+    if (!best || best.cost >= 0.5) { const b2 = solve(withSh(ORDER_RT)); if (b2 && (!best || b2.cost < best.cost)) best = b2; }
+  }
+  RT.done = true;
+  RT.sig = [HDR.l, HDR.t, HDR.r, HDR.b].concat(KEYTOWN.flat()).map(v => Math.round(v)).join(",");
+  if (!best) return;
+  RT.sides = new Map(inFrame.map((t, k) => [t, best.pick[k].c]));
+  RT.off = new Map(inFrame.map((t, k) => [t, [best.pick[k].ox || 0, best.pick[k].oy || 0]]));
+  RT.cost = best.cost;
+  for (const t of inFrame) { t.curCode = null; if (t.passFrom == null) t.passFrom = ZTOWN; if (!t.code) t.code = best.pick[inFrame.indexOf(t)]; t.lowZ = Math.min(t.lowZ ?? Infinity, ZPASS); }
+  map.triggerRepaint();
+}
+const rtCode = (t, z) => RT.sides && z < ZPASS + 0.3 ? RT.sides.get(t) : null;
+map.on("render", () => { placeTowns(); try { phonePassFix(); } catch (e) { RT.done = true; } });
 window.__townsMissing = () => TL.filter(t => t.req && !t.on && map.getBounds().contains([t.lon, t.lat])).map(t => t.n + (t.code ? " (minZ " + t.minZ.toFixed(1) + ")" : " (never placed)"));
 window.__townInfo = n => TL.filter(t => t.n === n).map(t => ({ n: t.n, code: t.code, minZ: t.minZ, hide: t.hide, fz: t.fz, el: !!t.el, on: t.on, forced: t.forced }));   // test hook
 window.__moreState = () => TL.filter(t => t.sm).map(t => ({ n: t.n, on: !!t.on, minZ: t.code ? +t.minZ.toFixed(2) : null, fz: t.fz, lat: t.lat, lon: t.lon }));   // test hook
