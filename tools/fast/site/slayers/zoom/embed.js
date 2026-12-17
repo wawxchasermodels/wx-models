@@ -943,6 +943,8 @@ function prtRateLabels(P, X, x, barW, c, ns, gapF) {
   c.restore();
   return out;
 }
+// 12-17 (Benjamin pt4181u "Change sleet/mixed on precipitation type keys to just mixed"): the precip type key names the sleet / mix block "Mixed" (manifest ticklabels still say "Sleet / mix").
+function prtTypeName(s) { return /^\s*sleet\s*\/\s*mix(ed)?\s*$/i.test(String(s)) ? "Mixed" : s; }
 function prtKeyTitle(P) { const k = P.key || ""; return /in\/h/.test(k) ? k : k.replace(/\(light to heavy\)/, "(in/h)"); }
 function prtKeyNums(c, P, X, x, y, barW, h, size) {
   const ns = Math.max(6, Math.round(Math.min(h * 0.74, size * 0.85)));
@@ -953,7 +955,7 @@ function prtKeyNums(c, P, X, x, y, barW, h, size) {
   // type names under the block centers (P.ticks / P.ticklabels), same size and place as the other keys' tick numbers
   const tsz = P._ts || size; c.font = `600 ${tsz}px Montserrat`; c.fillStyle = "#e9ecf1"; c.textBaseline = "alphabetic";
   const L = P.levels || [], hi = L[L.length - 1];
-  (P.ticks || []).forEach((t, i) => { if (t < L[0] || t > hi) return; const nm = P.ticklabels && P.ticklabels[i] != null ? String(P.ticklabels[i]) : API.tickText(t, P);
+  (P.ticks || []).forEach((t, i) => { if (t < L[0] || t > hi) return; const nm = P.ticklabels && P.ticklabels[i] != null ? (P.fill === "prt" ? prtTypeName(P.ticklabels[i]) : String(P.ticklabels[i])) : API.tickText(t, P);
     c.fillRect(X(t) - 1, y + h, 2, tsz * 0.35); c.fillText(nm, X(t), y + h + tsz * 1.35); });
   c.restore();
 }

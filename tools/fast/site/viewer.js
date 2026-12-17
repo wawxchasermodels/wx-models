@@ -2669,7 +2669,7 @@ function viewerKeyBox(V, P) {
   return { x: 0.150 * LW, y: (1 - (keyY + hf)) * LH, w: (x1 - 0.150) * LW, h: hf * LH, titleX: 0.024 * LW, coreX: 0.888 * LW, coreW: 0.088 * LW, LW };
 }
 function keyTickText(v, P) {
-  if (P.ticklabels) { const i = (P.ticks || []).findIndex(t => Math.abs(t - v) < 1e-6); if (i >= 0 && P.ticklabels[i] != null) return String(P.ticklabels[i]); }
+  if (P.ticklabels) { const i = (P.ticks || []).findIndex(t => Math.abs(t - v) < 1e-6); if (i >= 0 && P.ticklabels[i] != null) return P.fill === "prt" ? prtTypeName(P.ticklabels[i]) : String(P.ticklabels[i]); }
   if (P.levels && P.levels[0] === 0.01 && [12, 18].includes(P.levels[P.levels.length - 1]) && Math.abs(v - Math.round(v)) < 1e-6) return String(Math.round(v));
   const a = P.ticks || [], dec = a.some(t => Math.abs(t - Math.round(t)) > 1e-6) ? (a.some(t => Math.abs(t * 10 - Math.round(t * 10)) > 1e-6) ? 2 : 1) : 0;
   return Number(v).toFixed(dec);
@@ -2699,6 +2699,8 @@ function prtRateLabels(P, X, x, barW, c, ns, gapF) {
   c.restore();
   return out;
 }
+// 12-17 (Benjamin pt4181u "Change sleet/mixed on precipitation type keys to just mixed"): the precip type key names the sleet / mix block "Mixed" (manifest ticklabels still say "Sleet / mix").
+function prtTypeName(s) { return /^\s*sleet\s*\/\s*mix(ed)?\s*$/i.test(String(s)) ? "Mixed" : s; }
 function prtKeyTitle(P) { const k = P.key || ""; return /in\/h/.test(k) ? k : k.replace(/\(light to heavy\)/, "(in/h)"); }
 function prtKeyNums(ctx, P, X, box, size) {   // 12-17 t4174u: outlined rate numbers on the bar, type names stay under it
   const ns = Math.max(pt(7), Math.min(box.h * 0.74, size * 0.9));
@@ -3827,7 +3829,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261217keynums";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261217keynums2";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
