@@ -53,7 +53,8 @@ const ens = (m) => [
   [`${m}_snow24_members`, "Member View & Mean: 24-Hour Snow", "lines_sf24"],
   [`${m}_snow_members`, "Member View & Mean: Total Snow", "snowens"],
   // 12-14 (Benjamin t4069u): EPS member snow at the Kuchera ratio (encoder "kr" per member and step), next to the 10:1 chart
-  ...(m === "eps" ? [[`${m}_snowk_members`, "Member View & Mean: Total Snow (Kuchera)", "snowensk"]] : []),
+  // 12-16 (Benjamin t4166u): AIFS ENS too (encoder 93e487b stores its member "kr" the same way)
+  ...(m === "eps" || m === "aens" ? [[`${m}_snowk_members`, "Member View & Mean: Total Snow (Kuchera)", "snowensk"]] : []),
   [`${m}_tcc_members`, "Member View & Mean: Cloud Cover", "lines_tcc"],
   [`${m}_gust_members`, "Member View & Mean: 6-hr Max Gust", "grid_gust"],
   [`${m}_mucape_members`, "Member View & Mean: MUCAPE", "lines_cape"],
@@ -906,7 +907,7 @@ async function build(sec, prod, town) {
   if (k === "snowensk") {   // 12-14: Kuchera = each step's member snow water (sf increment) x that member's Kuchera ratio at the end of the step
     const S0 = get("sf", id, SNOW_HOURS), KR = get("kr", id, SNOW_HOURS);
     if (!S0) return memEmpty(sec, "Kuchera snow totals by member");
-    if (!KR) return { empty: ["Not generated yet", "Kuchera snow totals need each member's Kuchera ratio at each town. They are stored from the first EPS run encoded after the 12-14 Kuchera update; this run was encoded before it. Check back after the next 00Z or 12Z EPS run."] };
+    if (!KR) return { empty: ["Not generated yet", `Kuchera snow totals need each member's Kuchera ratio at each town. They are stored from the first ${sec.label} run encoded after its Kuchera update (${sec.id === "aens" ? "12-16" : "12-14"}); this run was encoded before it. Check back after the next ${sec.label} run.`] };
     const A = withZero(kuchSeries(S0, KR), c);
     return Object.assign(base, { fig: "snowens", g: { title: `${name}  ·  Snow Totals by Member (Kuchera)`, sub: `${run}  ·  0-${A.f[A.f.length - 1]} h`, credit, x: A.x, f: A.f, A: A.m,
       desc: "Run-total snow at the Kuchera ratio from each member's snowfall and its warmest level (2 m to 500 mb, above ground), inches, every 12 h",
