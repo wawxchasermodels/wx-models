@@ -107,7 +107,12 @@ const NA_MINZ = (() => { const st = $("stage"), w = st.clientWidth || innerWidth
 // town block for the continental label rule (big cities near the Pacific NW only, never out on the basemap's state / country names)
 const p0 = mc(-136, 56), p1 = mc(-66, 24);   // 12-10: the continental city block now spans the lower 48
 const CAMK = "zoom:cam:" + (frame || "web");
-let cam = null; try { cam = JSON.parse(localStorage.getItem(CAMK) || "null"); } catch (e) { cam = null; }
+// 12-15 (Benjamin t4116u): the camera is kept per tab in sessionStorage (survives a refresh of this tab); localStorage is only the
+// starting camera for a new tab, so another tab's pan / zoom never moves this one (e.g. when the Zoomable frame reloads).
+let cam = null, camTab = null; try { camTab = sessionStorage.getItem(CAMK); } catch (e) { camTab = null; }
+try { cam = JSON.parse((camTab != null ? camTab : localStorage.getItem(CAMK)) || "null"); } catch (e) { cam = null; }
+// pin this tab's starting camera (null = the default full view) so a refresh keeps it, not another tab's later pan / zoom
+if (camTab == null) try { sessionStorage.setItem(CAMK, JSON.stringify(cam)); } catch (e) { /* private mode */ }
 const map = new maplibregl.Map({ container: "map", style, minZoom: NA_MINZ, maxZoom: 12.5, attributionControl: false, fadeDuration: 180, renderWorldCopies: true, dragRotate: false, pitchWithRotate: false,
   canvasContextAttributes: { preserveDrawingBuffer: true }, // Save image reads the map canvas
   ...(cam && isFinite(cam.z) ? { center: cam.c, zoom: cam.z } : { bounds: frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3], fitBoundsOptions: { padding: 10 } }) });
@@ -117,10 +122,10 @@ const ZFULL = (() => { try { return map.cameraForBounds(FULLB, { padding: 10 }).
 window.__zfull = ZFULL;
 map.touchZoomRotate.disableRotation();
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-map.on("moveend", () => { try { const c = map.getCenter(); localStorage.setItem(CAMK, JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom() })); } catch (e) { /* private mode */ } });
+map.on("moveend", () => { try { const c = map.getCenter(), v = JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom() }); sessionStorage.setItem(CAMK, v); localStorage.setItem(CAMK, v); } catch (e) { /* private mode */ } });
 window.__map = map;
 let mapIsLoaded = false; map.once("load", () => { mapIsLoaded = true; });   // 12-10: the load event used to be missed when it fired before the (late) listener below was attached
-window.__zoomReset = () => { try { localStorage.removeItem(CAMK); } catch (e) {} map.fitBounds(frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3], { padding: 10, duration: 0 }); };
+window.__zoomReset = () => { try { localStorage.removeItem(CAMK); sessionStorage.removeItem(CAMK); } catch (e) {} map.fitBounds(frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3], { padding: 10, duration: 0 }); };
 
 // ---- WebGL2 layer: main grid + optional RRFS NA grid underneath, both projected per pixel; colored with the product's stepped levels
 const VS = `#version 300 es
