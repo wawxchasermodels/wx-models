@@ -90,7 +90,7 @@ const Obs = (() => {
   const findView = (id) => (CUSTOM && id === CUSTOM.id ? CUSTOM : VIEWS.find((x) => x.id === id));
   const S = { base: null, P: null, pathCache: {}, st: [], placed: [], cities: [], regionsShown: [], view: "pnw", cx: 0, cy: 0, k: 1, w: 0, h: 0, dpr: 1,
     loaded: 0, loading: null, timer: 0, counts: null, inited: false, shown: false, raf: 0,
-    raw: [], on: new Set(["plot"]), dayCA: new Map(), dayCAfeat: new Map(), dayCAloaded: 0, dayCAloading: null, dayCAstate: "", iso: null, hooks: { under: [], credit: [], mount: [] } };
+    raw: [], on: new Set(["plot"]), dayCA: new Map(), dayCAfeat: new Map(), dayCAloaded: 0, dayCAloading: null, dayCAstate: "", iso: null, hooks: { under: [], credit: [], mount: [], over: [] } };
   const $ = (id) => document.getElementById(id);
 
   /* ---- basemap (Path2D in projected km, cached per projection) ---- */
@@ -510,6 +510,8 @@ const Obs = (() => {
     g.setTransform(d, 0, 0, d, 0, 0);
     layout(g, PP);
     paint(g);
+    // 12-17 (Benjamin t4191u): "over" hooks draw on top of everything (screen px, dpr transform), e.g. the precip-type radar key
+    for (const fn of S.hooks.over || []) { g.save(); try { g.setTransform(d, 0, 0, d, 0, 0); fn(g, S); } catch (e) { /* an overlay never breaks the map */ } g.restore(); }
     status();
   }
 
@@ -1014,6 +1016,6 @@ const Obs = (() => {
   // downloaded image's credit strip; hook("mount", fn(rootEl)) runs once the markup exists (at once if already mounted)
   // 11-21: Studio "Same as map" (v = null clears it; the next region / Full view click leaves it as before)
   function setCustomView(v) { CUSTOM = v ? Object.assign({ id: "map", label: "Same as map" }, v) : null; if (CUSTOM) setView(CUSTOM.id); else if (S.view === "map") setView("pnw"); }
-  function hook(kind, fn) { S.hooks[kind].push(fn); if (kind === "mount" && S.inited && S.root) fn(S.root); }
+  function hook(kind, fn) { (S.hooks[kind] = S.hooks[kind] || []).push(fn); if (kind === "mount" && S.inited && S.root) fn(S.root); }
   return { mount, show, hide, setView, resetView, viewId, load, setLayers, layers, hook, redraw: req, drawNow: draw, setCustomView, setProj, _state: S, _testBarb, _makeProjE: makeProjE };
 })();

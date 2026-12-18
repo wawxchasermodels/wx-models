@@ -21,6 +21,14 @@
      around them, and the NOAA logo + time bar are cut off (our own coastlines / borders draw on top). PNW sector (1200 px, every 5 min)
      over the West US sector (1000 px = 2 km, every 10 min) over the full disk (1808 px = 6 km, every 10 min, fills the rest). The CDN lists ~10 days of frames, so the full loop is there on first open.
    11-12 GeoColor / Clean IR line removal must only follow thin bright map strokes seeded from the fitted ref points; a global isolated-bright or red-minus-green test also matches cloud highlights and the fill turns them into tiles.
+   12-17 (Benjamin t4191u "Make precip type radar be available on our observations map") "Precip type" button next to Radar:
+     the same MRMS base reflectivity frames / loop, recoloured by precipitation type with the chase overlay's precip-type colours
+     (rain greens -> yellow / red, snow blues, Mixed pinks / purples; light -> heavy). Type = NOAA/NWS NCEP MRMS precipitation type
+     WMS https://opengeo.ncep.noaa.gov/geoserver/conus/conus_pcpn_typ/ows (every 2 min, ~2 h kept, CORS "*"), fetched for the same box,
+     size and time as each reflectivity frame (nearestValue picks the closest type scan). Cool stratiform (cyan) = Mixed, as on the
+     chase overlay. The recolour is a WebGL pass (reflectivity colour -> intensity level via a lookup texture built from the MRMS
+     colour scale, type colour -> rain / snow / Mixed), so no per-pixel CPU work. A frame whose type image is missing, late or empty is
+     drawn as plain reflectivity. Radar and Precip type are two views of one radar loop (never both on).
    11-03 (t2226u) "Hide menu" button: collapses the view / layer / satellite chips (choice kept in localStorage obsMenuMin). */
 "use strict";
 const ObsImg = (() => {
@@ -48,7 +56,8 @@ const ObsImg = (() => {
       credit: "Satellite: NOAA GOES-West and GOES-East Mid-Level Water Vapor (band 9), NOAA/NESDIS/STAR" },
   };
   const PILL = { radar: "Radar", ir: "Satellite Clean IR (band 13)", gc: "Satellite GeoColor", wv: "Satellite Mid-Level Water Vapor (band 9)" };
-  const ST = { radar: false, sat: "", frames: { radar: [], ir: [], gc: [], wv: [] }, img: new Map(), idx: -1, playing: true, timer: 0, last: 0,
+  const PT_WMS = "https://opengeo.ncep.noaa.gov/geoserver/conus/conus_pcpn_typ/ows";
+  const ST = { radar: false, ptype: false, sat: "", pt: new Map(), ptq: [], ptRun: 0, frames: { radar: [], ir: [], gc: [], wv: [] }, img: new Map(), idx: -1, playing: true, timer: 0, last: 0,
     timesAt: {}, hold: false, blank: new Set(), all: { radar: [], ir: [], gc: [], wv: [] }, gl: null, glFail: "", sig: 0, msg: "", obs: null };
   const tf = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" });
   const $ = (id) => document.getElementById(id);
@@ -124,6 +133,55 @@ const ObsImg = (() => {
     if (s.kind === "rad") return `${RAD_WMS}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${s.layer}&STYLES=&CRS=CRS:84&BBOX=${w},${so},${e},${n}&WIDTH=${W}&HEIGHT=${H}&FORMAT=${encodeURIComponent(s.fmt)}&TRANSPARENT=TRUE&TIME=${t}`;
     return `${GIBS_WMS}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${s.layer}&STYLES=&CRS=EPSG:4326&BBOX=${so},${w},${n},${e}&WIDTH=${W}&HEIGHT=${H}&FORMAT=${encodeURIComponent(s.fmt)}&TIME=${t}`;
   }
+  /* ---- 12-17 precip-type radar: MRMS precipitation type images paired with the reflectivity frames ---- */
+  function ptUrl(tile, t) {
+    const T = SRC.radar.tiles[tile], [w, so, e, n] = T.box, [W, H] = T.px;
+    return `${PT_WMS}?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=conus_pcpn_typ&STYLES=&CRS=CRS:84&BBOX=${w},${so},${e},${n}&WIDTH=${W}&HEIGHT=${H}&FORMAT=image%2Fpng&TRANSPARENT=TRUE&TIME=${t}`;
+  }
+  function ptGet(tile, t) {   // cached type image for one reflectivity frame; loads in the background (max 3 at a time), never blocks the radar loop
+    const key = tile + "|" + t; let r = ST.pt.get(key);
+    if (r) return r;
+    const im = new Image(); im.crossOrigin = "anonymous"; im.decoding = "async";
+    r = { im, ok: false, bad: false, tries: 0 }; ST.pt.set(key, r);
+    ST.ptq.push([key, r, tile, t]); ptPump();
+    return r;
+  }
+  function ptPump() {
+    while (ST.ptRun < 3 && ST.ptq.length) {
+      const [key, r, tile, t] = ST.ptq.shift(); if (ST.pt.get(key) !== r) continue;
+      ST.ptRun++;
+      const im = r.im;
+      let timer = 0, done = false;
+      const fin = (ok) => { if (done) return; done = true; clearTimeout(timer); ST.ptRun--;
+        if (ok) { r.ok = true; bump(); if (ST.obs && ST.ptype) Obs.redraw(); }
+        else if (r.tries < 2 && ST.pt.get(key) === r && ST.ptype) { r.tries++; setTimeout(() => { if (ST.pt.get(key) === r) { ST.ptq.push([key, r, tile, t]); ptPump(); } }, 2000); }
+        else r.bad = true;
+        ptPump(); };
+      im.onload = async () => { try { if (im.decode) await im.decode(); } catch (e) { /* draw uses whatever decoded */ }
+        // an empty type image (time outside the server's window) is no type: keep plain reflectivity
+        let empty = false; try { empty = ptEmpty(im); } catch (e) { empty = false; }
+        fin(!empty && ST.pt.get(key) === r); };
+      im.onerror = () => fin(false);
+      timer = setTimeout(() => { try { im.removeAttribute("src"); } catch (e) {} fin(false); }, 15000);   // slow type server: give up, plain reflectivity
+      im.src = ptUrl(tile, t) + (r.tries ? "&r=" + r.tries : "");
+    }
+  }
+  let ptC = null;
+  function ptEmpty(im) {
+    if (!ptC) { ptC = document.createElement("canvas"); ptC.width = 64; ptC.height = 40; }
+    const g = ptC.getContext("2d", { willReadFrequently: true }); g.clearRect(0, 0, 64, 40); g.drawImage(im, 0, 0, 64, 40);
+    const d = g.getImageData(0, 0, 64, 40).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 40) return false; return true;
+  }
+  function ptWant() {   // request type images for every radar frame / tile in the loop (newest first)
+    if (!ST.ptype || !ST.radar) return;
+    const ts = [...new Set([...(ST.frames.radar || []), ...(ST.all.radar || [])])].reverse();
+    for (const t of ts) for (const tl of ["detail", "wide"]) { const rr = ST.img.get("radar|" + tl + "|" + t); if (rr && rr.ok) ptGet(tl, t); }
+  }
+  function ptPrune() {
+    const keep = new Set(); for (const t of [...(ST.all.radar || []), ...(ST.frames.radar || [])]) for (const tl of ["detail", "wide"]) keep.add(tl + "|" + t);
+    for (const k of [...ST.pt.keys()]) if (!ST.radar || !keep.has(k)) { const r = ST.pt.get(k); try { r.im.src = ""; } catch (e) {} ST.pt.delete(k); }
+  }
+
   // Clean IR paints two GIBS images: detail (the east / center box) and wide (the only pixels west of 140W).
   // decoding stays async until decode() finishes, then the bitmap is copied into one canvas per size so the
   // GPU upload is the whole frame. A half-decoded wide JPEG used to land a frame later than the smaller detail image.
@@ -168,6 +226,7 @@ const ObsImg = (() => {
             try { im.decoding = "sync"; } catch (e) {}
             if (SRC[id].kind === "gibs") fullPx.add(im);
             r.ok = true; r.okAt = (typeof performance !== "undefined" ? performance.now() : Date.now()); done(im); bump();
+            if (id === "radar" && ST.ptype) ptGet(tile, t);   // 12-17: its precipitation type image (background)
             // do not paint a satellite frame until every layer of that time (west and east) has decoded
             if (ST.obs && layersReady(id, t)) Obs.redraw(); else uiTime();
           } catch (e) { if (!r.ok) { r.bad = true; done(null); } }
@@ -188,6 +247,7 @@ const ObsImg = (() => {
     if (ST.sat) for (const t of ST.all[ST.sat]) for (const [tl, u] of undersOf(ST.sat, listTile(ST.sat), t)) if (u) keep.add(ST.sat + "|" + tl + "|" + u);
     for (const id of Object.keys(SRC)) for (const t of ST.frames[id]) for (const tile of ["detail", "wide"]) keep.add(id + "|" + tile + "|" + t);   // radar scans picked to match the satellite clock   // frames drawn under the loop frames
     for (const k of [...ST.img.keys()]) if (!keep.has(k) || !on().includes(k.split("|")[0])) { const r = ST.img.get(k); r.im.src = ""; if (r.u) URL.revokeObjectURL(r.u); ST.img.delete(k); }
+    ptPrune();
   }
   const tileFor = (id) => { const S = ST.obs; if (!S) return "detail";
     const T = SRC[id].tiles.detail.box, kmpx = 1 / (S.k * Math.min(S.dpr || 1, 2));   // device-pixel scale
@@ -434,10 +494,10 @@ const ObsImg = (() => {
           if (SRC[id].kind === "star" || SRC[id].kind === "gibs") { ST.blank.add(id + "|" + t); pickFrames(id); } }   // newest real frame first; keep it on screen while the rest load
         if (SRC[id].kind === "star" && ST.wvMoved && !ST.frames[id].some((t) => { const r = ST.img.get(id + "|" + tile + "|" + t); return r && r.ok; })) ST.msg = SRC[id].label + " paused: NOAA moved its image sector, so it would not line up with this map";
       }
-      prune(); if (ST.idx < 0 || ST.idx >= len()) ST.idx = len() - 1;
+      prune(); ptWant(); if (ST.idx < 0 || ST.idx >= len()) ST.idx = len() - 1;
       ui(); bump(); Obs.redraw();   // newest ready still can show; the loop starts as soon as two frames are decoded
       await windowP;
-      dropFailed(); if (ST.idx < 0 || ST.idx >= len()) ST.idx = Math.max(0, len() - 1);
+      dropFailed(); ptWant(); if (ST.idx < 0 || ST.idx >= len()) ST.idx = Math.max(0, len() - 1);
       ui(); bump(); Obs.redraw();
     })().finally(() => { loading = null; });
     return loading;
@@ -479,7 +539,7 @@ const ObsImg = (() => {
 
   /* ---- WebGL reprojection (lat/lon image -> obs map Lambert conformal at the current zoom / pan) ---- */
   const VS = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
-  const FS = `precision highp float;uniform sampler2D tex;uniform vec2 sz;uniform float dpr,k,cx,cy,n,F,rho0,L0,alpha,geo,lim,pt,sub,fm;uniform vec4 box,gg,eg;uniform vec3 cut;
+  const FS = `precision highp float;uniform sampler2D tex;uniform sampler2D ptT,lutT;uniform float ptm;uniform vec2 sz;uniform float dpr,k,cx,cy,n,F,rho0,L0,alpha,geo,lim,pt,sub,fm;uniform vec4 box,gg,eg;uniform vec3 cut;
     const float R=6371.,D=0.017453292519943295,A=6378.137,E=0.0818191908426215,H=1.5707963267948966;
     float eV(float lat,float lon){   // 12-04 1 where GOES-East (GOES-19, sub-point 75.2 W) has a pixel for this lon / lat (on its disk and inside the kept crop), else 0
       float la=lat*D,lo=(lon+75.2)*D,lc=atan(.993305616*tan(la)),cl=cos(lc),rc=6356.75231414/sqrt(1.-.00669438*cl*cl);
@@ -487,6 +547,15 @@ const ObsImg = (() => {
       if(42164.16*(42164.16-sx)<sy*sy+1.006739501*sz*sz){return 0.;}
       vec2 u=vec2((asin(-sy/sqrt(sx*sx+sy*sy+sz*sz))-eg.x)/eg.z,(eg.y-atan(sz/sx))/eg.w);
       return (u.x<0.||u.x>1.||u.y<0.||u.y>1.)?0.:1.;}
+    // 12-17 precip-type radar: chase overlay ramps (light -> heavy, levels 0..14)
+    vec3 ramp(float k,float lv){
+      vec3 c0,c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13,c14;
+      if(k<.5){c0=vec3(47.,158.,91.);c1=vec3(47.,170.,95.);c2=vec3(53.,184.,102.);c3=vec3(34.,197.,94.);c4=vec3(22.,163.,74.);c5=vec3(21.,128.,61.);c6=vec3(250.,204.,21.);c7=vec3(251.,191.,36.);c8=vec3(245.,158.,11.);c9=vec3(249.,115.,22.);c10=vec3(239.,68.,68.);c11=vec3(220.,38.,38.);c12=vec3(185.,28.,28.);c13=vec3(232.,121.,249.);c14=vec3(255.);}
+      else if(k<1.5){c0=vec3(249.,168.,212.);c1=c0;c2=vec3(244.,114.,182.);c3=c2;c4=vec3(236.,72.,153.);c5=c4;c6=vec3(217.,70.,239.);c7=vec3(192.,38.,211.);c8=vec3(162.,28.,175.);c9=vec3(147.,51.,234.);c10=vec3(126.,34.,206.);c11=vec3(107.,33.,168.);c12=vec3(88.,28.,135.);c13=vec3(233.,213.,255.);c14=vec3(255.);}
+      else{c0=vec3(125.,211.,252.);c1=c0;c2=vec3(56.,189.,248.);c3=c2;c4=vec3(14.,165.,233.);c5=vec3(37.,99.,235.);c6=vec3(34.,211.,238.);c7=vec3(6.,182.,212.);c8=vec3(103.,232.,249.);c9=vec3(165.,243.,252.);c10=vec3(207.,250.,254.);c11=vec3(224.,242.,254.);c12=vec3(255.);c13=c12;c14=c12;}
+      vec3 o=c0;o=mix(o,c1,step(.5,lv));o=mix(o,c2,step(1.5,lv));o=mix(o,c3,step(2.5,lv));o=mix(o,c4,step(3.5,lv));o=mix(o,c5,step(4.5,lv));o=mix(o,c6,step(5.5,lv));o=mix(o,c7,step(6.5,lv));o=mix(o,c8,step(7.5,lv));o=mix(o,c9,step(8.5,lv));o=mix(o,c10,step(9.5,lv));o=mix(o,c11,step(10.5,lv));o=mix(o,c12,step(11.5,lv));o=mix(o,c13,step(12.5,lv));o=mix(o,c14,step(13.5,lv));
+      return o/255.;}
+    float d2(vec3 a,vec3 b){vec3 d=(a-b)*255.;return dot(d,d);}
     void main(){vec2 css=vec2(gl_FragCoord.x,sz.y-gl_FragCoord.y)/dpr;vec2 vp=sz/dpr;
       float x=(css.x-vp.x*.5)/k+cx, y=(css.y-vp.y*.5)/k+cy, yr=rho0+y, s=sign(n), lon, lat;
       if(pt<.5){float rho=s*sqrt(x*x+yr*yr), th=atan(s*x,s*yr); lon=(L0+th/n)/D; lat=(2.*atan(pow(R*F/rho,1./n))-H)/D;}
@@ -518,7 +587,33 @@ const ObsImg = (() => {
         else{fa*=1.-ev*smoothstep(-108.,-100.,lon);}
         if(fa<=0.){discard;}}
       vec4 c=texture2D(tex,uv);if(geo>.5&&c.r+c.g+c.b<.13){discard;}   // space / no-data black on the NOAA images
+      if(ptm>.5&&c.a>.03){   // 12-17 precip-type radar: intensity level from the reflectivity colour (lookup texture), type from the MRMS type image
+        vec3 q=floor(c.rgb*32.);q=clamp(q,0.,31.);
+        float lv=floor(texture2D(lutT,vec2((q.b*32.+q.r+.5)/1024.,(q.g+.5)/32.)).r*255./17.+.5);
+        vec4 p=texture2D(ptT,uv);bool flagged=p.a>.157;
+        if(!flagged&&lv<=1.){discard;}   // unflagged very light echo = clutter (same rule as the chase overlay)
+        float k=0.;
+        if(flagged){float ds=d2(p.rgb,vec3(200.,200.,200.)/255.),dm=d2(p.rgb,vec3(110.,255.,255.)/255.);
+          float dr=min(min(d2(p.rgb,vec3(4.,80.,164.)/255.),d2(p.rgb,vec3(255.,51.,51.)/255.)),min(d2(p.rgb,vec3(160.,0.,160.)/255.),min(d2(p.rgb,vec3(0.,255.,0.)/255.),d2(p.rgb,vec3(0.,140.,0.)/255.))));
+          if(ds<=dm&&ds<=dr){k=2.;}else if(dm<=dr){k=1.;}}   // snow grey -> snow, cool stratiform cyan -> Mixed, everything else -> rain
+        float a=min(1.,.66+.024*lv)*alpha;
+        vec3 o=ramp(k,lv);gl_FragColor=vec4(o*a,a);return;}
       gl_FragColor=vec4(c.rgb*c.a*alpha*fa,c.a*alpha*fa);}`;
+  /* 12-17 precip-type radar: reflectivity colour -> intensity level (0..14). The MRMS base reflectivity colour scale (legend
+     sampled every 0.2 dBZ from about -27 to +72 dBZ) is turned into a 32x32x32 lookup: cell (r, g, b) = level of the nearest scale
+     colour. Level = round((dBZ + 5) / 4), clamped, so level 0 is below about -3 dBZ and level 14 is 51 dBZ and up. Stored as a
+     1024 x 32 texture (x = blue * 32 + red, y = green), level * 17 in the red channel. */
+  const PT_PAL = [141,129,127,141,130,125,141,130,123,142,131,122,142,131,119,143,132,118,143,133,116,144,134,114,144,134,112,144,135,111,144,135,109,145,136,107,145,137,105,146,137,104,146,138,102,146,139,100,146,139,98,147,140,96,147,140,94,148,141,93,148,142,91,149,143,89,149,143,87,149,144,86,149,144,83,150,145,84,151,147,85,153,148,88,153,149,89,155,151,91,156,152,93,157,153,95,158,154,97,159,156,99,160,157,101,162,159,103,162,160,105,164,161,107,165,162,109,166,164,111,167,165,112,168,167,114,169,168,116,171,169,118,171,170,120,173,172,122,174,173,124,175,175,126,176,176,128,177,177,130,178,178,132,180,180,134,181,181,135,182,183,138,183,184,139,185,185,142,186,186,143,187,188,145,188,189,147,190,191,149,191,192,151,193,193,153,194,195,155,195,196,157,196,197,159,198,199,161,199,200,163,200,202,165,201,203,167,203,204,169,204,205,171,205,207,173,206,208,175,208,210,177,209,211,179,209,211,180,208,210,180,206,209,180,205,207,180,204,206,180,202,205,180,201,204,180,199,203,180,198,202,180,197,200,180,196,199,180,194,198,180,193,197,180,191,195,180,190,194,180,189,193,180,187,192,180,186,191,180,185,190,180,183,188,180,182,187,180,180,186,180,179,185,180,178,183,180,177,182,180,175,181,180,174,180,180,173,179,180,172,178,180,170,177,180,170,176,180,168,175,180,167,174,180,166,172,180,165,172,180,164,170,180,163,169,180,162,168,180,161,167,180,159,166,180,158,165,180,157,164,180,156,163,181,155,162,180,154,161,181,153,159,180,152,159,181,150,157,180,150,156,181,148,155,181,147,154,181,145,152,180,143,151,180,141,149,179,139,148,178,137,146,178,135,145,177,133,143,177,131,142,176,129,141,176,127,139,175,125,138,175,123,136,174,121,135,174,119,133,173,117,132,172,115,130,172,113,129,172,112,127,171,109,126,170,108,124,170,105,123,169,104,122,169,101,120,168,100,119,168,98,117,167,97,116,167,95,115,167,94,114,167,93,113,166,92,113,166,90,111,165,89,111,165,88,109,165,87,109,164,85,107,164,84,107,164,83,106,163,82,105,163,80,104,162,79,103,162,77,102,162,76,101,162,75,100,161,74,99,161,72,98,160,71,97,160,70,96,159,69,95,159,67,94,159,67,95,160,68,98,161,69,102,164,70,105,165,72,108,167,72,111,169,74,114,171,75,117,173,76,121,175,77,124,177,78,127,179,79,130,181,80,133,183,81,136,184,82,140,187,83,143,188,85,146,191,85,149,192,87,152,194,88,155,196,89,159,198,90,161,200,91,165,202,92,168,204,93,171,206,93,173,206,93,175,204,92,177,202,92,179,201,91,180,198,91,182,197,90,183,195,90,185,193,89,186,191,89,188,190,89,190,188,88,192,186,88,193,184,87,195,183,87,196,181,86,198,179,86,200,177,85,201,175,85,203,173,84,205,172,84,206,170,83,208,168,83,210,166,83,211,165,82,213,162,80,214,159,78,214,153,75,214,148,72,214,142,70,214,136,67,214,130,64,214,125,61,214,119,59,214,114,56,214,108,53,214,102,50,214,96,48,214,91,45,214,85,42,214,80,39,214,73,37,214,68,34,214,62,32,214,57,29,214,51,26,214,45,23,214,39,21,214,34,18,214,28,15,214,23,14,212,20,14,209,20,13,206,19,13,203,19,13,200,19,13,197,19,13,193,18,13,190,18,13,187,18,13,184,18,12,181,17,12,178,18,12,175,17,12,172,17,12,168,17,12,165,17,12,162,16,12,159,16,11,156,16,11,153,16,11,150,16,11,147,16,11,143,15,11,140,15,11,137,15,11,135,15,10,133,14,11,132,14,10,130,14,11,128,14,10,126,13,10,125,13,10,123,13,10,122,13,10,120,12,10,118,12,10,116,12,10,115,12,9,113,11,10,111,11,9,110,11,10,108,11,9,106,10,9,105,10,9,103,10,9,101,10,9,99,9,9,98,9,9,96,9,9,95,9,13,96,8,24,102,8,33,107,8,43,112,8,53,117,7,63,123,7,73,128,6,83,133,6,92,138,5,102,144,5,112,149,5,122,155,5,132,160,4,142,165,4,151,170,3,161,176,3,171,181,3,181,186,3,191,191,2,201,197,2,210,202,1,220,207,1,230,212,1,240,218,0,250,223,0,254,225,1,253,223,2,253,221,4,252,219,6,251,217,8,250,215,10,249,214,12,248,211,13,248,210,15,247,208,17,246,206,19,245,204,21,244,202,23,243,200,24,243,199,27,242,196,28,241,195,30,240,193,32,239,191,34,238,189,35,238,187,38,237,185,39,236,184,41,235,181,43,234,180,45,234,179,45,235,179,43,236,178,41,237,179,39,237,178,37,238,178,36,239,178,34,240,178,32,241,178,30,242,178,28,242,178,26,243,178,25,244,178,23,245,178,21,246,177,19,247,178,17,247,177,15,249,177,14,249,177,11,250,177,10,251,177,8,252,177,6,252,177,4,254,177,3,254,177,1,253,0,0,249,0,1,245,1,1,242,2,2,238,3,3,234,3,3,231,4,4,227,4,5,223,5,6,219,6,6,216,7,7,212,7,7,208,8,8,204,8,9,201,9,10,197,10,10,193,10,11,189,11,11,186,12,12,182,12,13,179,13,14,175,13,14,171,14,15,167,15,16,164,16,17,162,15,16,163,15,16,163,14,15,164,14,14,164,13,13,165,12,13,166,11,12,166,11,12,167,10,11,167,10,10,168,9,9,169,8,9,169,8,8,170,7,8,170,6,7,171,6,6,171,5,5,172,5,5,173,4,4,174,3,4,174,2,3,175,2,2,175,1,1,176,1,1,176,0,0,254,252,255,253,246,254,252,241,255,251,235,254,250,230,254,248,224,254,248,219,254,246,213,254,245,208,254,244,202,253,243,196,254,242,191,253,241,185,253,239,180,253,239,174,253,237,168,253,236,163,253,235,157,252,234,152,253,233,146,252,232,141,252,231,135,252,230,130,252,228,124,252,227,119,252,227,116,252,229,116,252,229,116,252,231,116,252,232,116,252,233,116,253,234,116,252,235,116,253,236,116,253,237,116,253,238,116,253,240,116,253,241,116,253,242,116,253,243,116,253,244,116,254,245,116,254,246,117,254,247,116,254,249,117,254,250,116,254,251,117,254,252,116,254,253,117,255,254,117,255,170,0,251,167,0,249,163,0,248,160,0,246,157,0,244,153,0,242,150,0,241,147,0,239,144,0,238,140,0,236,137,0,234,133,0,232,130,0,231,127,0,229,124,0,227,120,0,226,117,0,224,113,0,222,110,0,221,107,0,219,104,0,217,100,0,215,97,0,214,94,0,212,91,0,211];
+  function ptLut() {
+    const G = 32, out = new Uint8Array(1024 * 32 * 4), N = PT_PAL.length / 3;
+    for (let b = 0; b < G; b++) for (let g = 0; g < G; g++) for (let r = 0; r < G; r++) {
+      const cr = (r + 0.5) * 256 / G, cg = (g + 0.5) * 256 / G, cb = (b + 0.5) * 256 / G; let best = 0, bd = Infinity;
+      for (let i = 0; i < N; i++) { const d = (PT_PAL[i * 3] - cr) ** 2 + (PT_PAL[i * 3 + 1] - cg) ** 2 + (PT_PAL[i * 3 + 2] - cb) ** 2; if (d < bd) { bd = d; best = i; } }
+      const dbz = (best - 37) / 5 - 20, lv = Math.max(0, Math.min(14, Math.round((dbz + 5) / 4))), o = (g * 1024 + b * G + r) * 4;
+      out[o] = lv * 17; out[o + 3] = 255;
+    }
+    return out;
+  }
   function glInit() {
     if (ST.gl || ST.glFail) return ST.gl;
     const cv = document.createElement("canvas"), gl = cv.getContext("webgl", { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
@@ -528,12 +623,15 @@ const ObsImg = (() => {
       const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
       const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
       const loc = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-      const tex = [0, 1, 2, 3, 4].map((u) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t);
+      const tex = [0, 1, 2, 3, 4, 5, 6].map((u) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t);
+        if (u >= 5) { for (const [a, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, v);
+          if (u === 6) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1024, 32, 0, gl.RGBA, gl.UNSIGNED_BYTE, ptLut()); return t; }   // 12-17: 5 = type image (class colours, no blending), 6 = colour -> level lookup
         for (const [a, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, v);
         return t; });   // unit 0 = satellite, unit 1 = radar, unit 2 / 3 = water vapor West US / full disk under the main frame (each keeps its last frame), unit 4 = GOES-East full disk
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      const U = {}; for (const u of ["tex", "sz", "dpr", "k", "cx", "cy", "n", "F", "rho0", "L0", "alpha", "box", "geo", "gg", "cut", "lim", "pt", "sub", "fm", "eg"]) U[u] = gl.getUniformLocation(pr, u);
-      ST.gl = { cv, gl, U, tex, cur: [null, null, null, null, null] };
+      const U = {}; for (const u of ["ptT", "lutT", "ptm", "tex", "sz", "dpr", "k", "cx", "cy", "n", "F", "rho0", "L0", "alpha", "box", "geo", "gg", "cut", "lim", "pt", "sub", "fm", "eg"]) U[u] = gl.getUniformLocation(pr, u);
+      gl.uniform1i(U.ptT, 5); gl.uniform1i(U.lutT, 6);
+      ST.gl = { cv, gl, U, tex, cur: [null, null, null, null, null, null, null] };
     } catch (e) { ST.glFail = "Radar / satellite could not start (" + (e.message || e) + ")"; return null; }
     return ST.gl;
   }
@@ -591,7 +689,8 @@ const ObsImg = (() => {
     gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(U.sz, W, H); gl.uniform1f(U.dpr, S.dpr); gl.uniform1f(U.k, S.k); gl.uniform1f(U.cx, S.cx); gl.uniform1f(U.cy, S.cy);
     gl.uniform1f(U.n, J.n); gl.uniform1f(U.F, J.F); gl.uniform1f(U.rho0, J.rho0); gl.uniform1f(U.L0, J.L0); gl.uniform1f(U.pt, J.t || 0);     let drew = 0; ST.shown = {};
-    const draw1 = (u, im, setBox) => { try { const src = gpuSrc(im), token = (src && src._im) || src; gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, G.tex[u]); gl.uniform1i(U.tex, u);
+    gl.uniform1f(U.ptm, 0); ST.ptShown = false;
+    const draw1 = (u, im, setBox, pt) => { try { const src = gpuSrc(im), token = (src && src._im) || src; gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, G.tex[u]); gl.uniform1i(U.tex, u);
       if (G.cur[u] !== token) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         // 11-17: every loop step now swaps all three sector textures; same-size frames reuse the texture's storage (texSubImage2D)
         // instead of re-allocating it each step, which ran headless / low-memory GPUs out of memory and blanked the Studio frames
@@ -599,7 +698,13 @@ const ObsImg = (() => {
         if (sz[u] && sz[u][0] === w && sz[u][1] === h) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, src);
         else { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); sz[u] = [w, h]; }
         G.cur[u] = token; }
-      setBox(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); drew++; } catch (e) { ST.drawErr = (ST.drawErr || 0) + 1; G.cur[u] = null; if (G.sz) G.sz[u] = null; } };
+      setBox();
+      if (pt && pt.ok) {   // 12-17 precip-type radar: the type image of this same box / time on unit 5
+        gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, G.tex[5]);
+        if (G.cur[5] !== pt.im) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pt.im); G.cur[5] = pt.im; }
+        gl.uniform1f(U.ptm, 1); ST.ptShown = true;
+      } else gl.uniform1f(U.ptm, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); if (pt) gl.uniform1f(U.ptm, 0); drew++; } catch (e) { ST.drawErr = (ST.drawErr || 0) + 1; G.cur[u] = null; if (G.sz) G.sz[u] = null; } };
     const FEs = SEC.fe, feG = [FEs.g[0] + FEs.crop[0] * FEs.g[2], FEs.g[1] - FEs.crop[1] * FEs.g[3], FEs.g[2] * FEs.crop[2], FEs.g[3] * FEs.crop[3]];
     const geoBox = (sec, fm) => () => { const S_ = SEC[sec], q = S_.g, cr = S_.crop; gl.uniform1f(U.geo, 1); gl.uniform1f(U.lim, -2); gl.uniform1f(U.sub, S_.sub || -137); gl.uniform1f(U.fm, fm || 0); gl.uniform4f(U.eg, feG[0], feG[1], feG[2], feG[3]);
       if (cr) { gl.uniform4f(U.gg, q[0] + cr[0] * q[2], q[1] - cr[1] * q[3], q[2] * cr[2], q[3] * cr[3]); gl.uniform3f(U.cut, 9, -1, 9); }   // cropped full disk: no time bar / logo left to cut
@@ -623,7 +728,11 @@ const ObsImg = (() => {
       const underLyr = undersOf(id, f.tile, f.t);
       if (SRC[id].kind === "gibs" && underLyr.some(([tl, tu]) => !underOk(id, tl, tu))) continue;   // wide (west) not decoded: do not paint the detail box alone
       for (const [tl, tu] of underLyr) { const ru = underOk(id, tl, tu); if (ru) draw1(2, ru.im, () => { const b = SRC[id].tiles[tl].box; gl.uniform1f(U.geo, 0); gl.uniform1f(U.lim, SRC[id].kind === "gibs" ? 0.165 : -2); gl.uniform4f(U.box, b[0], b[1], b[2], b[3]); gl.uniform1f(U.alpha, SRC[id].alpha); }); }
-      draw1(u, f.im, () => { const b = SRC[id].tiles[f.tile].box; gl.uniform1f(U.geo, 0); gl.uniform1f(U.lim, SRC[id].kind === "gibs" ? 0.165 : -2); gl.uniform4f(U.box, b[0], b[1], b[2], b[3]); gl.uniform1f(U.alpha, SRC[id].alpha); });
+      let pt = null;
+      if (id === "radar" && ST.ptype) { const q = ST.pt.get(f.tile + "|" + f.t); if (q && q.ok) pt = q; else if (!q) ptGet(f.tile, f.t);
+        if (!pt) {   // this box's type image is not here yet: the other box of the same time, if it is (same picture, coarser / finer)
+          const o = f.tile === "detail" ? "wide" : "detail", q2 = ST.pt.get(o + "|" + f.t); if (q2 && q2.ok) pt = q2; } }
+      draw1(u, f.im, () => { const b = SRC[id].tiles[f.tile].box; gl.uniform1f(U.geo, 0); gl.uniform1f(U.lim, SRC[id].kind === "gibs" ? 0.165 : -2); gl.uniform4f(U.box, b[0], b[1], b[2], b[3]); gl.uniform1f(U.alpha, SRC[id].alpha); }, id === "radar" && ST.ptype ? (pt || { ok: false }) : null);
       ST.shown[id] = f.t; ST.drawn[id === "radar" ? "radar" : id + ":" + f.tile] = f.t;
     }
     if (drew) {
@@ -653,6 +762,7 @@ const ObsImg = (() => {
     const st = document.createElement("style"); st.textContent = CSS; document.head.appendChild(st);
     const bar = document.createElement("div"); bar.className = "obs-bar obs-img"; bar.id = "oimg"; bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "Radar and satellite (off by default)");
     bar.innerHTML = `<button type="button" id="oi-radar" aria-pressed="false" title="NWS radar mosaic (MRMS base reflectivity), last 2 hours">Radar</button>
+      <button type="button" id="oi-ptype" aria-pressed="false" title="Precip type radar: the same MRMS radar loop coloured by precipitation type (MRMS precipitation type): Rain green / yellow / red, Snow blue, Mixed pink / purple, light to heavy">Precip type</button>
       <span class="oi-sep"></span>
       <span class="oi-lab">Satellite:</span>
       <button type="button" id="oi-ir" aria-pressed="false" title="GOES-West Clean IR (band 13, 10.3 um): cloud-top temperature, day and night. Last 4 hours (2 hours zoomed in), about 40-60 min behind">Clean IR</button>
@@ -661,14 +771,15 @@ const ObsImg = (() => {
       <span class="oi-loop" id="oi-loop" hidden><span class="oi-sep"></span><button type="button" class="oi-play" id="oi-play" aria-label="Pause loop">&#10074;&#10074;</button>
       <input type="range" id="oi-slide" min="0" max="0" value="0" aria-label="Loop frame"><span class="oi-t" id="oi-t"></span><label class="oi-spd" title="Loop speed">Speed <input type="range" id="oi-speed" min="0.25" max="4" step="0.25" value="1" aria-label="Loop speed"><b id="oi-spdv">1x</b></label></span>`;
     const ly = root.querySelector("#olayers"); ly.after(bar);
-    $("oi-radar").onclick = () => set({ radar: !ST.radar });
+    $("oi-radar").onclick = () => set(ST.radar && !ST.ptype ? { radar: false } : { radar: true, ptype: false });
+    $("oi-ptype").onclick = () => set(ST.radar && ST.ptype ? { radar: false } : { radar: true, ptype: true });
     $("oi-ir").onclick = () => set({ sat: ST.sat === "ir" ? "" : "ir" });
     $("oi-gc").onclick = () => set({ sat: ST.sat === "gc" ? "" : "gc" });
     $("oi-wv").onclick = () => set({ sat: ST.sat === "wv" ? "" : "wv" });
     menuUi(root);
     const pc = root.querySelector(".obs-credit");
     if (pc && !$("oi-credit")) { const p = document.createElement("p"); p.className = "obs-credit"; p.id = "oi-credit";
-      p.innerHTML = `Radar: NOAA/NWS NCEP MRMS base reflectivity (public domain). Satellite: NOAA GOES-West (GOES-18) ABI, with NOAA GOES-East (GOES-19) ABI for the eastern US and Canada. Clean IR (band 13), GeoColor and mid-level water vapor (band 9) from <a href="https://www.star.nesdis.noaa.gov/GOES/">NOAA/NESDIS/STAR</a>; GeoColor imagery: NOAA/NESDIS/STAR, CIRA/NOAA. NOAA's map lines, logo and time bar are removed so the image sits under this map's own lines. Not an official NOAA or NASA product.`;
+      p.innerHTML = `Radar: NOAA/NWS NCEP MRMS base reflectivity (public domain). Precip type: the same radar coloured by NOAA/NWS NCEP MRMS precipitation type. Satellite: NOAA GOES-West (GOES-18) ABI, with NOAA GOES-East (GOES-19) ABI for the eastern US and Canada. Clean IR (band 13), GeoColor and mid-level water vapor (band 9) from <a href="https://www.star.nesdis.noaa.gov/GOES/">NOAA/NESDIS/STAR</a>; GeoColor imagery: NOAA/NESDIS/STAR, CIRA/NOAA. NOAA's map lines, logo and time bar are removed so the image sits under this map's own lines. Not an official NOAA or NASA product.`;
       pc.after(p); }
     $("oi-play").onclick = () => { ST.playing = !ST.playing; ui(); tick(); };
     { const sp = $("oi-speed"), sv = $("oi-spdv"); sp.value = String(spd()); sv.textContent = spd() + "x";
@@ -689,19 +800,21 @@ const ObsImg = (() => {
   }
   function ui() {
     if (!$("oimg")) return;
-    $("oi-radar").setAttribute("aria-pressed", String(ST.radar)); $("oi-ir").setAttribute("aria-pressed", String(ST.sat === "ir")); $("oi-gc").setAttribute("aria-pressed", String(ST.sat === "gc")); $("oi-wv").setAttribute("aria-pressed", String(ST.sat === "wv"));
+    $("oi-radar").setAttribute("aria-pressed", String(ST.radar && !ST.ptype)); if ($("oi-ptype")) $("oi-ptype").setAttribute("aria-pressed", String(ST.radar && ST.ptype)); $("oi-ir").setAttribute("aria-pressed", String(ST.sat === "ir")); $("oi-gc").setAttribute("aria-pressed", String(ST.sat === "gc")); $("oi-wv").setAttribute("aria-pressed", String(ST.sat === "wv"));
     $("oi-loop").hidden = !on().length; $("oi-play").innerHTML = ST.playing ? "&#10074;&#10074;" : "&#9654;"; $("oi-play").setAttribute("aria-label", ST.playing ? "Pause loop" : "Play loop");
     const sl = $("oi-slide"); sl.max = String(Math.max(0, len() - 1)); sl.value = String(Math.max(0, ST.idx)); uiTime();
   }
   function uiTime() {
     const el = $("oi-t"); if (!el) return;
-    const parts = on().map((id) => { const t = (ST.shown && ST.shown[id]) || tAt(id, Math.max(0, ST.idx)); return t ? `${id === "radar" ? "Radar" : SRC[id].label} ${tf.format(new Date(t))}` : ""; }).filter(Boolean);
+    const parts = on().map((id) => { const t = (ST.shown && ST.shown[id]) || tAt(id, Math.max(0, ST.idx)); return t ? `${id === "radar" ? (ST.ptype ? "Precip type" : "Radar") : SRC[id].label} ${tf.format(new Date(t))}` : ""; }).filter(Boolean);
     const note = loadNote();
     const txt = ST.glFail || ST.msg || (parts.length ? parts.join(" \u00b7 ") + " PT" + (note ? " \u00b7 " + note : "") : (note || "loading\u2026"));
     if (el.textContent !== txt) el.textContent = txt; const sl = $("oi-slide"); if (sl && document.activeElement !== sl) sl.value = String(Math.max(0, ST.idx));
   }
   function set(o) {
     if ("radar" in o) ST.radar = !!o.radar; if ("sat" in o) ST.sat = SRC[o.sat] ? o.sat : "";
+    if ("ptype" in o) ST.ptype = !!o.ptype; if (!ST.radar) ST.ptype = false;
+    if (ST.ptype) ptWant();
     if (!on().length) { clearTimeout(ST.timer); prune(); ST.idx = -1; ui(); bump(); Obs.redraw(); return; }
     ST.idx = -1; ST.playing = true; ui(); bump(); Obs.redraw();
     refresh().then(() => { ST.idx = len() - 1; bump(); ui(); Obs.redraw(); tick(); });
@@ -716,7 +829,7 @@ const ObsImg = (() => {
   const VKEY = { "-121,44,50,47": "pnw", "-122,45,60,52": "west", "-123,46,50,48.5": "salish", "-133,30,55,42": "full" };
   let rsDone = false;
   setInterval(() => { const S_ = Obs._state; if (!rsDone || !S_ || !S_.w || !S_.P) return;
-    try { sessionStorage.setItem("oiState", JSON.stringify({ radar: ST.radar, sat: ST.sat, view: S_.view, pv: VKEY[S_.P.key] || "", cx: S_.cx, cy: S_.cy, k: S_.k })); } catch (e) { /* private mode */ } }, 1000);
+    try { sessionStorage.setItem("oiState", JSON.stringify({ radar: ST.radar, ptype: !!ST.ptype, sat: ST.sat, view: S_.view, pv: VKEY[S_.P.key] || "", cx: S_.cx, cy: S_.cy, k: S_.k })); } catch (e) { /* private mode */ } }, 1000);
   function restore(n = 0) {
     const S_ = Obs._state; let o = null; try { o = JSON.parse(sessionStorage.getItem("oiState") || "null"); } catch (e) { o = null; }
     if (!o) { rsDone = true; return; }
@@ -724,18 +837,46 @@ const ObsImg = (() => {
     if (!S_.w || S_.pending) { if (n < 200) setTimeout(() => restore(n + 1), 100); else rsDone = true; return; }
     if (!o.view && isFinite(o.k) && o.k > 0) { S_.cx = o.cx; S_.cy = o.cy; S_.k = o.k; S_.view = ""; }
     rsDone = true; Obs.redraw();
-    if (o.radar || o.sat) set({ radar: !!o.radar, sat: o.sat || "" });
+    if (o.radar || o.sat) set({ radar: !!o.radar, ptype: !!o.radar && !!o.ptype, sat: o.sat || "" });
   }
   Obs.hook("mount", () => setTimeout(restore, 0));
+  /* 12-17 precip-type radar key: bottom-left of the map, drawn on the canvas (so downloads and Studio frames carry it too) */
+  const PT_KEY = [["Rain", ["#2f9e5b", "#22c55e", "#facc15", "#f97316", "#dc2626", "#e879f9"]], ["Snow", ["#7dd3fc", "#38bdf8", "#2563eb", "#06b6d4", "#a5f3fc", "#ffffff"]], ["Mixed", ["#f9a8d4", "#ec4899", "#d946ef", "#a21caf", "#7e22ce", "#e9d5ff"]]];
+  function ptKey(g, S) {
+    if (!ST.radar || !ST.ptype || !S.w || !S.h) return;
+    const ph = S.w < 520;
+    const fs = ph ? 11 : 12.5, rh = ph ? 9 : 11, bw = ph ? 54 : 84, pad = 7, gap = ph ? 5 : 8, labW = ph ? 36 : 40;
+    const W = pad * 2 + labW + bw, titleH = fs + 5, H = pad * 2 + titleH + 3 * rh + 2 * 3 + (fs - 1) + 3;
+    const x0 = 8, y0 = S.h - H - 8;
+    g.save(); g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+    g.fillStyle = "rgba(14,24,37,.86)"; g.strokeStyle = "rgba(214,222,232,.28)"; g.lineWidth = 1;
+    g.beginPath(); if (g.roundRect) g.roundRect(x0, y0, W, H, 6); else g.rect(x0, y0, W, H); g.fill(); g.stroke();
+    g.textBaseline = "middle"; g.textAlign = "left";
+    g.font = `700 ${fs}px "IBM Plex Sans", system-ui, sans-serif`; g.fillStyle = "#f1f5f9";
+    g.fillText("Precip type", x0 + pad, y0 + pad + titleH / 2);
+    let y = y0 + pad + titleH + 1;
+    for (const [name, cols] of PT_KEY) {
+      g.font = `600 ${fs - 0.5}px "IBM Plex Sans", system-ui, sans-serif`; g.fillStyle = "#e2e8f0";
+      g.fillText(name, x0 + pad, y + rh / 2);
+      const bx = x0 + pad + labW, cw = bw / cols.length;
+      cols.forEach((c, i) => { g.fillStyle = c; g.fillRect(bx + i * cw, y, cw + 0.4, rh); });
+      g.strokeStyle = "rgba(214,222,232,.35)"; g.strokeRect(bx, y, bw, rh);
+      y += rh + 3;
+    }
+    g.font = `500 ${fs - 1.5}px "IBM Plex Sans", system-ui, sans-serif`; g.fillStyle = "#aeb9c7";
+    g.fillText("light \u2192 heavy", x0 + pad + labW, y + (fs - 1) / 2 - 1);
+    g.restore();
+  }
+  Obs.hook("over", ptKey);
   Obs.hook("under", under);
   Obs.hook("mount", mountUi);
-  Obs.hook("credit", () => [...on().map((id) => SRC[id].credit), ...(on().some((id) => SRC[id].kind === "gibs") ? [GIBS_ACK] : [])].join(" · "));
+  Obs.hook("credit", () => [...on().map((id) => SRC[id].credit + (id === "radar" && ST.ptype ? " · Precip type: NOAA/NWS MRMS precipitation type" : "")), ...(on().some((id) => SRC[id].kind === "gibs") ? [GIBS_ACK] : [])].join(" · "));
 
   // Studio: credit lines, the shown frame times, and a hold + seek for the MP4 export (loop frames follow the video's progress)
   // 11-04: Studio frames carry only a short GIBS line (NASA asks for acknowledgement); radar (MRMS) and water vapor (STAR) are public
   // domain, so their credit stays on the Observations page / downloads and the site credits, not on the Studio frames
   function credits() { return on().filter((id) => SRC[id].kind === "gibs").map((id) => (id === "gc" ? "Satellite: GOES-West GeoColor (CIRA/NOAA) via NASA GIBS." : "Satellite: NOAA GOES-West via NASA GIBS.")); }
-  function info() { return on().map((id) => ({ id, label: PILL[id], t: (ST.shown && ST.shown[id]) || tAt(id, Math.max(0, ST.idx)) })); }
+  function info() { return on().map((id) => ({ id, label: id === "radar" && ST.ptype ? "Precip type radar" : PILL[id], t: (ST.shown && ST.shown[id]) || tAt(id, Math.max(0, ST.idx)) })); }
   function hold(h) { ST.hold = !!h; if (!h) tick(); }
   function seek(p) { const L = len(); if (!L) return; ST.idx = Math.max(0, Math.min(L - 1, Math.floor(p * L * 0.999))); bump(); Obs.drawNow(); uiTime(); }
   // 12-04 (loop sync check): ObsImg.state().imgs / .loaded count every image the CURRENT loop needs (all frames x layers), not only the ones requested so far.
@@ -751,7 +892,7 @@ const ObsImg = (() => {
     const w = one(-137), e = one(-75.2), eh = ST.feOn ? ss(-110, -102, lon) : 0, we = ST.feOn ? e.fade : 0, ww = w.fade * (1 - eh);
     return { fd: { w: ww, km: w.km }, fe: { w: (1 - ww) * we, km: e.km }, cover: 1 - (1 - ww) * (1 - we) };
   };
-  return { _pairTest: (R, sat, satTimes, fdT, wusT, tile, feT) => { const k = { a: ST.all[sat], f: ST.fdT, w: ST.wusT, e: ST.feT, on: ST.feOn, t: ST.starTile }; try { ST.fdT = fdT; ST.wusT = wusT; if (feT) { ST.feT = feT; ST.feOn = true; } else { ST.feT = []; ST.feOn = false; } ST.starTile = Object.assign({}, ST.starTile, { [sat]: tile }); return satTimes.map((t) => [t, matchAll(R, stepTimes(sat, t))]); } finally { ST.fdT = k.f; ST.wusT = k.w; ST.feT = k.e; ST.feOn = k.on; ST.starTile = k.t; } }, set, state: () => ({ speed: spd(), radar: ST.radar, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, drawn: ST.drawn || {}, feOn: !!ST.feOn, feLast: (ST.feT || []).slice(-1)[0] || null, fdLast: (ST.fdT || []).slice(-1)[0] || null, msg: ST.msg || ST.syncNote || "", wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: need().size, loaded: [...need()].filter((k) => { const r = ST.img.get(k); return r && r.ok; }).length, imgsReq: ST.img.size, dbg: ST.dbg || null }),
+  return { _pairTest: (R, sat, satTimes, fdT, wusT, tile, feT) => { const k = { a: ST.all[sat], f: ST.fdT, w: ST.wusT, e: ST.feT, on: ST.feOn, t: ST.starTile }; try { ST.fdT = fdT; ST.wusT = wusT; if (feT) { ST.feT = feT; ST.feOn = true; } else { ST.feT = []; ST.feOn = false; } ST.starTile = Object.assign({}, ST.starTile, { [sat]: tile }); return satTimes.map((t) => [t, matchAll(R, stepTimes(sat, t))]); } finally { ST.fdT = k.f; ST.wusT = k.w; ST.feT = k.e; ST.feOn = k.on; ST.starTile = k.t; } }, set, state: () => ({ speed: spd(), radar: ST.radar, ptype: !!ST.ptype, ptShown: !!ST.ptShown, ptImgs: [...ST.pt.values()].filter((r) => r.ok).length, sat: ST.sat, idx: ST.idx, n: len(), playing: ST.playing, frames: ST.frames, shown: ST.shown, drawn: ST.drawn || {}, feOn: !!ST.feOn, feLast: (ST.feT || []).slice(-1)[0] || null, fdLast: (ST.fdT || []).slice(-1)[0] || null, msg: ST.msg || ST.syncNote || "", wvMoved: !!ST.wvMoved, drawErr: ST.drawErr || 0, glLost: ST.glLost || 0, glFail: ST.glFail, imgs: need().size, loaded: [...need()].filter((k) => { const r = ST.img.get(k); return r && r.ok; }).length, imgsReq: ST.img.size, dbg: ST.dbg || null }),
     _imgs: () => [...ST.img.entries()].map(([k, r]) => [k, !!r.ok, !!r.bad, r.okAt || 0]), _tile: (id) => tileFor(id), _starClean: starClean, _footprint: footprint,   // test hooks (QA)
     active: () => on().length > 0, credits, info, hold, seek, refresh, ready: () => loading || Promise.resolve() };
 })();
