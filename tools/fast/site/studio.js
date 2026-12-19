@@ -657,13 +657,14 @@ window.__studioBrand = { BR, titleCard: (k, a) => titleCard(k, F[k].cv.getContex
 // viewer's 8 bands (DOT_COLS / DOT_LABELS = ens_maps). Right edge, below the top-right webcam corner (16:9) / above the color bar (9:16).
 function lowKey(c, f, k, cbY, cbS) {
   if (typeof DOT_COLS === "undefined") return;
-  const fs = k === "v" ? 25 : 21, rh = Math.round(fs * 1.45), rr = k === "v" ? 9 : 8, n = DOT_COLS.length;
+  const lc = f.lowChrome;
+  const fs = lc ? lc.fsK : (k === "v" ? 20 : 21), rh = lc ? lc.rhK : Math.round(fs * (k === "v" ? 1.35 : 1.45)), rr = lc ? lc.rr : (k === "v" ? 7 : 8), n = DOT_COLS.length;
   c.save(); c.font = `700 ${fs}px Montserrat`; const head = ["Member low", "pressure (mb)"];
   const lw = Math.max(...DOT_LABELS.map(t => c.measureText(t).width)), hw = Math.max(...head.map(t => c.measureText(t).width));
-  let w = Math.max(hw, rr * 2 + 12 + lw); let x0 = f.W - f.pad - w; const hH = fs * 2.5 + 8, tot = hH + n * rh;
+  let w = Math.max(hw, rr * 2 + 10 + lw); let x0 = f.W - f.pad - w; const hH = fs * 2.4 + 6, tot = hH + n * rh;
   // t2115u: flush against the right edge of the frame, 50 % translucent card, text with the frame's shadow (sharp core here + soft fade in ovPut)
-  const pd0 = k === "v" ? 18 : 15; x0 = f.W - w - pd0; let y0 = k === "v" ? cbY - cbS * 1.6 - 22 - tot - pd0 : f.H - 150 - tot - 2 * pd0, pd = pd0;   // 9:16: just above the bar's label   // 16:9: lower right, above the credit lines
-  if (f.lowChrome) { w = f.lowChrome.w; x0 = f.lowChrome.x0; y0 = f.lowChrome.keyY0; pd = f.lowChrome.pd; }
+  const pd0 = k === "v" ? 13 : 15; x0 = f.W - w - pd0; let y0 = k === "v" ? cbY - cbS * 1.6 - 22 - tot - pd0 : f.H - 150 - tot - 2 * pd0, pd = pd0;   // 9:16: just above the bar's label   // 16:9: lower right, above the credit lines
+  if (lc) { w = lc.w; x0 = lc.x0; y0 = lc.keyY0; pd = lc.pd; }
   // compact dark card (reads on the white map and over the map's own member list), keeps the frame's shadow style
   noShadow(c); c.fillStyle = "rgba(15,17,21,0.5)"; c.beginPath(); c.roundRect ? c.roundRect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.4, [14, 0, 0, 14]) : c.rect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.4); c.fill(); sharpShadow(c, k);
   c.fillStyle = "#e9ecf1"; c.textAlign = "left"; c.textBaseline = "alphabetic"; head.forEach((t, i) => c.fillText(t, x0, y0 + fs + i * fs * 1.2));
@@ -693,27 +694,28 @@ function top10FromPoints(points) {
 }
 function layoutLowChrome(c, f, k, cbY, cbS, cur, r, headBot) {
   if (typeof DOT_COLS === "undefined") { f.lowKeyBox = f.topLowsBox = f.lowChrome = null; return null; }
-  const pd = k === "v" ? 18 : 15, fsK = k === "v" ? 25 : 21, rhK = Math.round(fsK * 1.45), rr = k === "v" ? 9 : 8;
+  // 12-19 (Benjamin pt4224u: "top ten seems too large in vertical"): compact right-edge Top 10 and member key in 9:16; 16:9 unchanged.
+  const pd = k === "v" ? 13 : 15, fsK = k === "v" ? 20 : 21, rhK = Math.round(fsK * (k === "v" ? 1.35 : 1.45)), rr = k === "v" ? 7 : 8;
+  const fs = k === "v" ? 18 : 21, rrL = k === "v" ? 6 : 8;
   c.save(); c.font = `700 ${fsK}px Montserrat`;
   const keyHead = ["Member low", "pressure (mb)"];
-  const keyW = Math.max(...keyHead.map((t) => c.measureText(t).width), rr * 2 + 12 + Math.max(...DOT_LABELS.map((t) => c.measureText(t).width)));
-  const keyHH = fsK * 2.5 + 8, keyTot = keyHH + DOT_COLS.length * rhK;
+  const keyW = Math.max(...keyHead.map((t) => c.measureText(t).width), rr * 2 + 10 + Math.max(...DOT_LABELS.map((t) => c.measureText(t).width)));
+  const keyHH = fsK * 2.4 + 6, keyTot = keyHH + DOT_COLS.length * rhK;
   const rows = top10FromPoints(lowsInFrame(cur, f, r));
-  const fs = fsK;
   c.font = `800 ${fs}px Montserrat`;
   let listW = c.measureText("Top 10 strongest lows").width;
   c.font = `700 ${fs}px Montserrat`;
   for (const o of rows) {
     const lab = o.num != null ? `${Math.round(o.mb)} mb  Mem ${o.num}` : `${Math.round(o.mb)} mb`;
-    listW = Math.max(listW, rr * 2 + 14 + c.measureText(lab).width);
+    listW = Math.max(listW, rrL * 2 + 12 + c.measureText(lab).width);
   }
   if (!rows.length) { c.font = `600 ${fs}px Montserrat`; listW = Math.max(listW, c.measureText("none in view").width); }
   c.restore();
-  const listHH = fs * 1.45 + 6;
-  let rh = Math.round(fs * 1.32), listTot = listHH + Math.max(rows.length, 1) * rh;
+  const listHH = fs * (k === "v" ? 1.36 : 1.45) + (k === "v" ? 4 : 6);
+  let rh = Math.round(fs * (k === "v" ? 1.24 : 1.32)), listTot = listHH + Math.max(rows.length, 1) * rh;
   const w = Math.max(keyW, listW), x0 = f.W - w - pd;
   const keyY0 = k === "v" ? cbY - cbS * 1.6 - 22 - keyTot - pd : f.H - 150 - keyTot - 2 * pd;
-  const gap = k === "v" ? 12 : 10, listY1 = keyY0 - gap;
+  const gap = 10, listY1 = keyY0 - gap;
   let yMin = k === "v" ? 120 : 8;
   if (f.badge) yMin = Math.max(yMin, f.badge[3] + 8);
   if (f.hdr && x0 < f.hdr[2] + 12) yMin = Math.max(yMin, f.hdr[3] + 8);
@@ -728,7 +730,7 @@ function layoutLowChrome(c, f, k, cbY, cbS, cur, r, headBot) {
     const avail = listY1 - listY0 - listHH;
     if (avail > 0 && rows.length) rh = Math.max(Math.floor(avail / rows.length), Math.round(fs * 0.95));
   }
-  f.lowChrome = { w, x0, pd, fs, rr, rh, listHH, keyY0, listY0, listY1, keyTot, rows, run: cur.run, frame: cur.f };
+  f.lowChrome = { w, x0, pd, fs, fsK, rhK, rr, rrL, rh, listHH, keyY0, listY0, listY1, keyTot, rows, run: cur.run, frame: cur.f };
   f.lowKeyBox = [x0 - pd, keyY0 - pd, x0 + w + pd, keyY0 + keyTot + pd];
   f.topLowsBox = [x0 - pd, listY0 - pd * 0.6, x0 + w + pd, listY1 + pd * 0.4];
   window.__studioTopLows = window.__studioTopLows || {};
@@ -737,7 +739,7 @@ function layoutLowChrome(c, f, k, cbY, cbS, cur, r, headBot) {
 }
 function topLowsPanel(c, f, k) {
   const L = f.lowChrome; if (!L) return;
-  const { w, x0, pd, fs, rr, rh, listHH, listY0, rows } = L, y0 = listY0, tot = L.listY1 - listY0;
+  const { w, x0, pd, fs, rh, listHH, listY0, rows } = L, rr = L.rrL || L.rr, y0 = listY0, tot = L.listY1 - listY0;
   c.save();
   noShadow(c); c.fillStyle = "rgba(15,17,21,0.5)"; c.beginPath();
   c.roundRect ? c.roundRect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.2, [14, 0, 0, 14]) : c.rect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.2); c.fill();
@@ -787,12 +789,30 @@ function strongestMember(c, f, k, cur, r, headBot, cbY) {
   const blocks = [f.hdr, f.badge, f.lowKeyBox, f.topLowsBox, [0, cbY - 45, f.W, f.H]].concat(window.__studioTownBoxes || [], meanBoxes).filter(Boolean);
   const overlap = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
   let best;
-  for (const gap of [16, 45, 80, 125]) for (const [sx, sy] of [[1,-1],[-1,-1],[1,1],[-1,1]]) {
-    const x = Math.max(pad, Math.min(f.W - w - 3 * pad, sx > 0 ? T.x + gap : T.x - gap - w - 2 * pad));
-    const y = Math.max(pad, Math.min(f.H - h - pad, sy < 0 ? T.y - gap - h : T.y + gap));
+  const cands = [];
+  for (const gap of [16, 45, 80, 125, 180, 240, 320]) for (const [sx, sy] of [[1,-1],[-1,-1],[1,1],[-1,1]]) {
+    cands.push([sx > 0 ? T.x + gap : T.x - gap - w - 2 * pad, sy < 0 ? T.y - gap - h : T.y + gap]);
+  }
+  const cardLeft = Math.min(f.topLowsBox ? f.topLowsBox[0] : f.W, f.lowKeyBox ? f.lowKeyBox[0] : f.W);
+  if (cardLeft < f.W) {
+    const lx = cardLeft - w - 2 * pad - 14;
+    for (const ly of [T.y - h / 2, T.y - h - 18, T.y + 18, (f.topLowsBox ? f.topLowsBox[1] : T.y) - h - 14]) cands.push([lx, ly]);
+  }
+  if (f.topLowsBox) cands.push([T.x - w / 2 - pad, f.topLowsBox[1] - h - 14]);
+  const cards = [f.topLowsBox, f.lowKeyBox].filter(Boolean);
+  const linePenalty = (bx) => {
+    const tx = Math.max(bx[0], Math.min(bx[2], T.x)), ty = Math.max(bx[1], Math.min(bx[3], T.y));
+    let pen = 0;
+    for (let i = 1; i <= 8; i++) { const px = T.x + (tx - T.x) * i / 8, py = T.y + (ty - T.y) * i / 8;
+      for (const b of cards) if (px >= b[0] && px <= b[2] && py >= b[1] && py <= b[3]) pen += 40; }
+    return pen;
+  };
+  for (const [cx, cy] of cands) {
+    const x = Math.max(pad, Math.min(f.W - w - 3 * pad, cx));
+    const y = Math.max(pad, Math.min(f.H - h - pad, cy));
     const box = [x, y, x + w + 2 * pad, y + h], cost = blocks.reduce((v, b) => v + overlap(box, b), 0);
-    if (!best || cost < best.cost) best = { x, y, box, cost };
-    if (!cost) break;
+    const dist = Math.hypot((x + w / 2 + pad) - T.x, (y + h / 2) - T.y) + linePenalty(box);
+    if (!best || cost < best.cost - 0.5 || (Math.abs(cost - best.cost) <= 0.5 && dist < best.dist)) best = { x, y, box, cost, dist };
   }
   c.beginPath(); c.moveTo(T.x, T.y); c.lineTo(Math.max(best.x, Math.min(best.box[2], T.x)), Math.max(best.y, Math.min(best.box[3], T.y)));
   c.strokeStyle = "#fff"; c.lineWidth = 4; c.stroke(); c.strokeStyle = "#0b0d12"; c.lineWidth = 1.5; c.stroke();

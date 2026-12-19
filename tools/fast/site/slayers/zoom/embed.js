@@ -274,7 +274,7 @@ async function buildBundle(z, key, urgent) {
   const sk = key + "|" + (mate ? mate.run + "@" + mate.f : "");   // Studio frames share this work (same page, same fields): each hour is contoured once
   await y(); b.tex0 = texOf(D.fill); b.tex1 = mate ? texOf(mate.D.fill) : null;
   await y(); b.iso = shared("iso|" + sk, () => isoFC(b));
-  await y(); b.frz = shared("frz|" + sk, () => frzFC(b));
+  b.frz = null;   // 12-19 (Benjamin pt4224u): no 32 F dashed freezing contour in Zoomable
   b.ovl = await ovlFor(b);
   b.hlSets = new Map(); if (b.ovl.hl) { await y(); const par = hlSet(map.getZoom()); b.hlSets.set(par.join(","), shared("hl|" + par.join(",") + "|" + sk, () => hlCompute(b, par))); }
   b.lowSets = new Map(); if (b.ovl.lows) { await y(); const par = lowPar(map.getZoom()); b.lowSets.set(par.join(","), shared("lm|" + par.join(",") + "|" + sk, () => hlCentres(b.G, b.D, b.md, par, true))); }
@@ -337,7 +337,7 @@ async function apply(z) {
   // lines first, then everything else in the same task
   // 12-12: the lines' new tiles are waited for only briefly (they used to hold every hour step 65 - 125 ms, so the weather crawled while scrubbing);
   // the lines are set right now and land a frame or two later at most. Newest hour still wins: a stale hour is never committed.
-  await Promise.race([Promise.all([setLines("iso", b.iso, b.key), setLines("frz", b.frz, b.key)]), sleep(LINE_WAIT)]);
+  await Promise.race([setLines("iso", b.iso, b.key), sleep(LINE_WAIT)]);
   if (my !== applySeq) return;
   const { G, G1, mate, D } = b;
   showMsg("");
@@ -351,8 +351,8 @@ async function apply(z) {
   const prodChanged = !CUR.P || CUR.P !== P;
   Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate, sk: b.sk }); try { if (API.wantRates) { API.wantRates(D); if (mate) API.wantRates(mate.D); } } catch (e) { /* page busy */ } setTimeout(() => window.__prxRefresh && window.__prxRefresh(), 60);
   OVL.barbs = b.ovl.barbs; OVL.hl = b.ovl.hl; OVL.hlSets = b.hlSets; OVL.lows = b.ovl.lows; OVL.lowSets = b.lowSets || new Map();
-  isoKey = b.iso ? key : ""; frzKey = b.frz ? key : "";
-  if (prodChanged) { try { isoStyle(); frzStyle(); } catch (e) { /* layers not there yet */ } }
+  isoKey = b.iso ? key : ""; frzKey = "";
+  if (prodChanged) { try { isoStyle(); } catch (e) { /* layers not there yet */ } }
   if (b.iso) { window.__isoInfo = { n: b.iso.feats.length, ms: b.iso.ms, every: b.iso.I.every }; const I = b.iso.I, feats = b.iso.feats;
     window.__isoCheck = () => { let n = 0, bad = 0, worst = 0;   // test hook: each line point's own value vs its level
       for (const f of feats) for (const [lo, la] of f.geometry.coordinates.filter((_, k) => k % 7 === 0)) { let v = sampleAt(CUR.G, D.iso, la, lo, false);
@@ -419,7 +419,7 @@ let isoKey = "";
 const PXPT_F = { "169": 1.2606 * 100 / 72, "916": 1.6523 * 100 / 72 };
 let PXPT = 1.27;
 function setPxpt() { PXPT = PXPT_F[frame] || Math.max(0.6, (($("stage").clientHeight || innerHeight) / 1050) * 100 / 72); }
-setPxpt(); addEventListener("resize", () => { setPxpt(); try { isoStyle(); frzStyle(); } catch (e) { /* map not loaded */ } });
+setPxpt(); addEventListener("resize", () => { setPxpt(); try { isoStyle(); } catch (e) { /* map not loaded */ } });
 function isoStyle() {
   const I = CUR.P && CUR.P.isobars; if (!I || !map.getLayer("iso-line")) return;
   const col = I.color || "#15171c";   // paintIsobars: white halo pt(I.halo), line pt(I.lw) in I.color, numbers 700 10 pt with a 3.2 pt white halo
@@ -478,7 +478,7 @@ function setSrc(id, fc) {   // setData, resolved once the worker has the new lin
     const on = e => { if (e.sourceId === id && (e.sourceDataType === "content" || e.tile) && map.isSourceLoaded(id)) fin(); };
     map.on("sourcedata", on); t = setTimeout(fin, 3000); src.setData(fc); });
 }
-function drawFreeze() { frzKey = ""; return setLines("frz", null); }   // no hour on screen: no 32 F line
+function drawFreeze() { frzKey = ""; return Promise.resolve(); }   // 12-19: 32 F dashed line removed in Zoomable
 function drawIso() { isoKey = ""; return setLines("iso", null); }   // no hour on screen: no isobars
 
 // ---- 12-09 overlay canvas (above the weather and lines, under the town labels): wind barbs / flow arrows and H / L centres, drawn in screen
@@ -632,28 +632,29 @@ function drawLowPanel(g, W, H, vis, means, mboxes) {   // list / key cards + the
       dotAtP(cx + rr, yy, rr, [850, 935, 960, 975, 984, 992, 1000, 1010][k]); g.textBaseline = "middle"; T(cx + rr * 2 + 4, yy + 0.5, s, 500, fs); g.textBaseline = "top"; });
   };
   if (frame) {   // Studio frames: the Studio cards (studio.js lowKey / topLowsPanel): dark 50 % card flush right, Top 10 above the colour key
-    const k = frame === "916" ? "v" : "h", fs = k === "v" ? 25 : 21, rh = Math.round(fs * 1.45), rr = k === "v" ? 9 : 8, pd = k === "v" ? 18 : 15, KI = window.__keyInfo || {};
-    const head = ["Member low", "pressure (mb)"]; g.font = "700 " + fs + "px Montserrat";
-    const lw = Math.max(...DOT_LABELS.map(t => g.measureText(t).width)), hw = Math.max(...head.map(t => g.measureText(t).width)), keyW = Math.max(hw, rr * 2 + 12 + lw);
+    const k = frame === "916" ? "v" : "h", fsK = k === "v" ? 20 : 21, rh = Math.round(fsK * (k === "v" ? 1.35 : 1.45)), rr = k === "v" ? 7 : 8, pd = k === "v" ? 13 : 15, KI = window.__keyInfo || {};
+    const fs = k === "v" ? 18 : 21, rrL = k === "v" ? 6 : 8;
+    const head = ["Member low", "pressure (mb)"]; g.font = "700 " + fsK + "px Montserrat";
+    const lw = Math.max(...DOT_LABELS.map(t => g.measureText(t).width)), hw = Math.max(...head.map(t => g.measureText(t).width)), keyW = Math.max(hw, rr * 2 + 10 + lw);
     const rows = strong; g.font = "800 " + fs + "px Montserrat"; let listW = g.measureText("Top 10 strongest lows").width;
-    g.font = "700 " + fs + "px Montserrat"; for (const o of rows) listW = Math.max(listW, rr * 2 + 14 + g.measureText((o.num != null ? Math.round(o.mb) + " mb  Mem " + o.num : Math.round(o.mb) + " mb")).width + 8);
+    g.font = "700 " + fs + "px Montserrat"; for (const o of rows) listW = Math.max(listW, rrL * 2 + 12 + g.measureText((o.num != null ? Math.round(o.mb) + " mb  Mem " + o.num : Math.round(o.mb) + " mb")).width + 8);
     if (!rows.length) { g.font = "600 " + fs + "px Montserrat"; listW = Math.max(listW, g.measureText("none in view").width); }
-    const w = Math.max(keyW, listW), x0 = W - w - pd, keyHH = fs * 2.5 + 8, keyTot = keyHH + DOT_COLS.length * rh;
+    const w = Math.max(keyW, listW), x0 = W - w - pd, keyHH = fsK * 2.4 + 6, keyTot = keyHH + DOT_COLS.length * rh;
     const cbY = KI.cbY || (k === "v" ? H - 330 : H - 150 + 72 - 150), cbS = KI.cbS || (k === "v" ? 28 : 24);
-    const keyY0 = k === "v" ? cbY - cbS * 1.6 - 22 - keyTot - pd : H - 150 - keyTot - 2 * pd, gap = k === "v" ? 12 : 10, listY1 = keyY0 - gap, listHH = fs * 1.45 + 6;
-    let rh2 = Math.round(fs * 1.32), listTot = listHH + Math.max(rows.length, 1) * rh2, yMin = k === "v" ? 120 : 8, listY0 = listY1 - listTot;
+    const keyY0 = k === "v" ? cbY - cbS * 1.6 - 22 - keyTot - pd : H - 150 - keyTot - 2 * pd, gap = 10, listY1 = keyY0 - gap, listHH = fs * (k === "v" ? 1.36 : 1.45) + (k === "v" ? 4 : 6);
+    let rh2 = Math.round(fs * (k === "v" ? 1.24 : 1.32)), listTot = listHH + Math.max(rows.length, 1) * rh2, yMin = k === "v" ? 120 : 8, listY0 = listY1 - listTot;
     if (listY0 < yMin) { rh2 = Math.max(Math.floor((listY1 - yMin - listHH) / Math.max(rows.length, 1)), Math.round(fs * 0.95)); listTot = listHH + Math.max(rows.length, 1) * rh2; listY0 = listY1 - listTot; }
     const card = (y0, tot, fn) => { g.fillStyle = "rgba(15,17,21,0.5)"; g.beginPath(); g.roundRect ? g.roundRect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.4, [14, 0, 0, 14]) : g.rect(x0 - pd, y0 - pd * 0.6, w + 2 * pd, tot + pd * 1.4); g.fill(); ui.push([x0 - pd, y0 - pd * 0.6, W, y0 + tot + pd * 0.8]); fn(); };
     g.textBaseline = "alphabetic";
     card(listY0, listTot, () => { g.font = "800 " + fs + "px Montserrat"; g.fillStyle = "#e9ecf1"; g.fillText("Top 10 strongest lows", x0, listY0 + fs); g.textBaseline = "middle";
       if (!rows.length) { g.font = "600 " + fs + "px Montserrat"; g.fillStyle = "#c9ced8"; g.fillText("none in view", x0, listY0 + listHH + rh2 / 2); }
-      rows.forEach((o, i) => { const yy = listY0 + listHH + i * rh2 + rh2 / 2, cx = x0 + rr + 1; g.beginPath(); g.arc(cx, yy, rr, 0, 2 * Math.PI); g.fillStyle = dotCol(o.mb); g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
-        g.font = "700 " + fs + "px Montserrat"; g.fillStyle = "#fff"; const p = Math.round(o.mb) + " mb"; g.fillText(p, cx + rr + 11, yy + 1);
-        if (o.num != null) { const pw = g.measureText(p).width; g.font = "600 " + Math.round(fs * 0.92) + "px Montserrat"; g.fillStyle = "#d6dee8"; g.fillText("Mem " + o.num, cx + rr + 11 + pw + 12, yy + 1); } });
+      rows.forEach((o, i) => { const yy = listY0 + listHH + i * rh2 + rh2 / 2, cx = x0 + rrL + 1; g.beginPath(); g.arc(cx, yy, rrL, 0, 2 * Math.PI); g.fillStyle = dotCol(o.mb); g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke();
+        g.font = "700 " + fs + "px Montserrat"; g.fillStyle = "#fff"; const p = Math.round(o.mb) + " mb"; g.fillText(p, cx + rrL + 10, yy + 1);
+        if (o.num != null) { const pw = g.measureText(p).width; g.font = "600 " + Math.round(fs * 0.92) + "px Montserrat"; g.fillStyle = "#d6dee8"; g.fillText("Mem " + o.num, cx + rrL + 10 + pw + 10, yy + 1); } });
       g.textBaseline = "alphabetic"; });
-    card(keyY0, keyTot, () => { g.font = "700 " + fs + "px Montserrat"; g.fillStyle = "#e9ecf1"; head.forEach((t, i) => g.fillText(t, x0, keyY0 + fs + i * fs * 1.2));
-      g.font = "600 " + fs + "px Montserrat"; g.textBaseline = "middle";
-      DOT_LABELS.forEach((s, i) => { const yy = keyY0 + keyHH + i * rh + rh / 2, cx = x0 + rr + 1; g.beginPath(); g.arc(cx, yy, rr, 0, 2 * Math.PI); g.fillStyle = DOT_COLS[i]; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke(); g.fillStyle = "#fff"; g.fillText(s, cx + rr + 11, yy + 1); });
+    card(keyY0, keyTot, () => { g.font = "700 " + fsK + "px Montserrat"; g.fillStyle = "#e9ecf1"; head.forEach((t, i) => g.fillText(t, x0, keyY0 + fsK + i * fsK * 1.2));
+      g.font = "600 " + fsK + "px Montserrat"; g.textBaseline = "middle";
+      DOT_LABELS.forEach((s, i) => { const yy = keyY0 + keyHH + i * rh + rh / 2, cx = x0 + rr + 1; g.beginPath(); g.arc(cx, yy, rr, 0, 2 * Math.PI); g.fillStyle = DOT_COLS[i]; g.fill(); g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke(); g.fillStyle = "#fff"; g.fillText(s, cx + rr + 10, yy + 1); });
       g.textBaseline = "alphabetic"; });
     g.textBaseline = "top";
   } else if (ph) {   // phone: one narrow top-right card (mean L + the 10 strongest) and a two-column colour key under it, clear of the zoom buttons
@@ -875,7 +876,8 @@ function layoutTowns() {
   const byPop = (a, b) => (b.pop || 0) - (a.pop || 0);   // 12-16 (Benjamin): labels placed biggest population first, so the bigger town wins any collision
   // 12-16 (Benjamin: passes on Zoomable at the state view): the named passes are laid out right after the 100,000+ towns and before the smaller towns,
   // so at the state view a pass is not crowded out by small towns; smaller towns / other passes / peaks follow as before.
-  const TL1 = TL.filter(t => !t.sm && !t.poi).sort(byPop), TLB = TL1.filter(t => (t.pop || 0) >= 100000), TLS = TL1.filter(t => !((t.pop || 0) >= 100000));
+  // 12-19: threshold 98,000 keeps Yakima (99,287) and Bellingham (99,662) ahead of pass placement so White/Chinook Pass cannot block Yakima until z=6.4
+  const TL1 = TL.filter(t => !t.sm && !t.poi).sort(byPop), TLB = TL1.filter(t => (t.pop || 0) >= 98000), TLS = TL1.filter(t => !((t.pop || 0) >= 98000));
   const TPN = TL.filter(t => t.poi === "pass" && POI_NAMED.test(t.n)), TLP_ = TL.filter(t => t.poi && !TPN.includes(t)), TL2 = TL.filter(t => t.sm).sort(byPop), forcedBy = new Map();   // 3 passes: towns (as before the passes / peaks existed), then passes / peaks / beaches / parks, then the extra tiers
   for (const cur of [TLB, TPN, TLS, TLP_, TL2]) for (let z = 4.6; z <= 12.51; z += 0.1) {   // unchanged from the town-number version: same placement at the Pacific NW views
     // spatial hash of everything placed so far, at this zoom and at two higher ones (a label must stay clear while zooming in)
@@ -1006,7 +1008,8 @@ if (ZPASS < ZTOWN - 1e-6) {
 // 12-10 (Benjamin: Pasco at the WA view on main and both Studio frames, Richland and Centralia on Studio vertical): the reference-town forcing is tied to the zoom when the
 // layout runs, which can be more zoomed in than the WA view, and the ZTOWN floor can push a reference town's first sweep step past that one forcing step. These three reference towns
 // (never the extra-tier duplicates) therefore show from the state-sized switch ZTOWN, the same zoom the other WA towns come in at, so they stay off the regional view.
-for (const t of TL) if (!t.sm && t.req && (t.n === "Pasco" || t.n === "Richland" || t.n === "Centralia")) { if (!t.code) t.code = t.side || "r"; t.minZ = Math.min(t.minZ, ZTOWN); t.lowZ = Math.min(t.lowZ ?? t.minZ, ZTOWN); }
+// 12-19: disabled stale ZTOWN forcing of Pasco/Richland/Centralia so smaller towns never bypass collision/population priority when ZTOWN falls between sweep steps
+for (const t of TL) if (false && !t.sm && t.req && (t.n === "Pasco" || t.n === "Richland" || t.n === "Centralia")) { if (!t.code) t.code = t.side || "r"; t.minZ = Math.min(t.minZ, ZTOWN); t.lowZ = Math.min(t.lowZ ?? t.minZ, ZTOWN); }
 
 // ---- 12-17 (Benjamin t4174u "make sure the keys on products actually have numbers so it is actually useful"): the precip type key
 // ("Precip type (light to heavy)") only named the types (Rain / Snow / Sleet / mix / Freezing rain), and Studio labeled the raw codes
@@ -1559,9 +1562,7 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
   map.addLayer(layer, firstAbove);
   map.addLayer({ id: "shore", type: "line", source: "openmaptiles", "source-layer": "water", paint: { "line-color": "#1f2329", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.6, 10, 1.4], "line-opacity": 0.85 } }, firstAbove);
   map.moveLayer("shore", style.layers.find(L => /^(highway|tunnel|boundary)/.test(L.id)).id);
-  map.addSource("frz", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });   // 12-09 32 F dashed line
-  map.addLayer({ id: "frz-halo", type: "line", source: "frz", layout: { "line-join": "round", "line-cap": "butt" }, paint: { "line-color": "#ffffff", "line-width": 3 } });
-  map.addLayer({ id: "frz-line", type: "line", source: "frz", layout: { "line-join": "round", "line-cap": "butt" }, paint: { "line-color": "#0b1f4d", "line-width": 1.6 } });
+  // 12-19 (Benjamin pt4224u): 32 F dashed freezing contour (frz-halo / frz-line) removed from Zoomable.
   map.addSource("iso", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });   // 12-09 isobars / height lines
   map.addLayer({ id: "iso-halo", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#ffffff", "line-width": 3 } });
   map.addLayer({ id: "iso-line", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#15171c", "line-width": 1 } });
