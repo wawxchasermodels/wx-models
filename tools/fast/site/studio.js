@@ -958,7 +958,10 @@ function renderAlert(k, frO) {
   let lx = f.pad, ly = k === "v" ? f.H - 70 - (dl.length - 1) * dlh - dfs - 30 - 30 * 1.55 : f.H - 24 - 30 * 1.55 + 30 * 0.35;
   const lgS = k === "v" ? 28 : 24;
   const Ssel = (typeof Alerts !== "undefined" && Alerts._state && Alerts._state.selectedTypes) || null;
-  const legendTypes = (Ssel && Ssel.size) ? I.types.filter((t) => Ssel.has(t.event)) : I.types;
+  // 12-18 (WBWP-205, Benjamin: "I don't need all the alert titles here on screen"): on the Studio All Alerts view (empty selection)
+  // the bottom-left alert-title legend pills are not drawn. Filtered views (one or more types toggled on) keep their pills.
+  const legendAll = !(Ssel && Ssel.size);
+  const legendTypes = legendAll ? [] : I.types.filter((t) => Ssel.has(t.event));
   // t2504u: every toggled-on type is listed: pills that don't fit the row wrap onto rows stacked ABOVE it (was: silently dropped)
   { c.font = `800 ${lgS}px Montserrat`; const h = lgS * 1.55, maxX = k === "v" ? f.W * 0.82 : f.W * 0.46, rows = [[]]; let rx = f.pad;   // keep right ~18% clear
     for (const t of legendTypes) { const w = c.measureText(t.event).width + lgS * 1.2;

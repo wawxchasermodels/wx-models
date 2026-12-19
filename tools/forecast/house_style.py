@@ -83,18 +83,27 @@ def frame(ax):
 # Country borders never thinner than state lines. HS_STATE_LW overrides (comparison samples only).
 STATE_LW = float(os.environ.get("HS_STATE_LW", "0.75"))
 COAST_LW, COUNTRY_LW = 1.0, max(0.9, STATE_LW)
+# WBWP-206 prototype (heavier after Benjamin "Go heavier"): new state / province line style (HS_STATE_LW_NEW / HS_STATE_HALO_A override for samples)
+STATE_LW_NEW = float(os.environ.get("HS_STATE_LW_NEW", "1.95"))
+STATE_COLOR = os.environ.get("HS_STATE_COLOR", "#000000")
+STATE_HALO = (1, 1, 1, float(os.environ.get("HS_STATE_HALO_A", "0.8")))
+STATE_HALO_EXTRA = float(os.environ.get("HS_STATE_HALO_EXTRA", "2.7"))
 
 
 def outlines(ax, cf, res="50m", states=True):
     """Coastlines and borders: dark line over a soft light halo, readable over dark and light fills."""
     feats = [(cf.NaturalEarthFeature("physical", "coastline", res), COAST_LW),
              (cf.NaturalEarthFeature("cultural", "admin_0_boundary_lines_land", res), COUNTRY_LW)]
-    if states:
-        feats.append((cf.NaturalEarthFeature("cultural", "admin_1_states_provinces_lines", res), STATE_LW))
     for f, lw in feats:
         ax.add_feature(f, facecolor="none", edgecolor=COAST_HALO, lw=lw + 1.4, zorder=3)
     for f, lw in feats:
         ax.add_feature(f, facecolor="none", edgecolor=COAST_DARK, lw=lw, zorder=3.1)
+    # WBWP-206 prototype (viewer feedback 12-18-26: state lines "much too light and easily confused with pressure gradient lines"):
+    # state / province lines drawn on their own, bolder and solid black over a stronger white halo, a touch above coasts / borders.
+    if states:
+        sf = cf.NaturalEarthFeature("cultural", "admin_1_states_provinces_lines", res)
+        ax.add_feature(sf, facecolor="none", edgecolor=STATE_HALO, lw=STATE_LW_NEW + STATE_HALO_EXTRA, zorder=3.15)
+        ax.add_feature(sf, facecolor="none", edgecolor=STATE_COLOR, lw=STATE_LW_NEW, zorder=3.2)
 
 
 def vbar(fig, mappable, ticks, title, rect=(0.052, 0.095, 0.022, 0.72), note=None):

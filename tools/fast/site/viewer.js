@@ -577,6 +577,8 @@ function waveViews(man, wv) {
 const VSRC = (vid) => { const V = VIEWS()[vid]; return (V && V.src) || vid; };   // file / tuning id of a view (Studio wide view -> its src)
 const runFile = (r) => XR.has(r) ? "run_x.json" : "run.json";
 async function boot() {
+  // 12-18 phone perf: start the Zoomable map right away instead of after the manifests and the first regular-map draw
+  if (S.zoomable && !Q.get("studio") && $("wrap")) { try { zoomSet(true); } catch (e) { /* falls back to the normal start below */ } }
   if (Q.get("bare")) document.body.classList.add("bare");
   if (Q.get("embed")) { document.body.classList.add("embed"); addEventListener("message", onCompareMsg); }
   if (Q.get("cmpstudio")) document.documentElement.classList.add("cmpstudio");   // Studio Compare: menus stay in the panel, the map draws off-screen for the frames
@@ -1802,6 +1804,22 @@ async function render(lite) {
   const run = S.run, vid = S.view, pid = S.prod, Rrun = S.runs[run];
   if (!Rrun || !Rrun.steps || !Rrun.steps[S.i]) { showErr(new Error("No forecast hours are available for " + (run || "this run") + ".")); return; }
   const step = Rrun.steps[S.i], f = step.f;
+  // 12-18 phone perf: on a phone the hidden regular map under Zoomable is not loaded or drawn (base / towns / lookup table, full redraw).
+  // The Zoomable map gets the same hour through zoomSync. Leaving Zoomable draws the regular map normally.
+  if (phoneZoomLite() && zoomFrames().length && !window.__vjNoJump) {
+    let ok = true; try { await productFields(run, pid, f); } catch (e) { ok = false; }
+    if (ok) {
+      if (seq !== drawSeq) return;
+      // the phone map area is sized from the hidden canvas's figure size: set that size (no drawing, no downloads) and refit
+      const V_ = VIEWS()[vid] || rrfsMenuViews()[vid], cv_h = $("map");
+      if (V_ && V_.fig && cv_h) { const [LW_, LH_] = V_.fig; if (cv_h._lw !== LW_ || cv_h._lh !== LH_ || !cv_h.width) { cv_h.width = LW_; cv_h.height = LH_; cv_h._lw = LW_; cv_h._lh = LH_; cv_h._rs = 1; } fitPhone(); }
+      await zoomSync();
+      window.__drawn = `${pid}/${vid}/${f}~zoom`;
+      S.zSkip = true;
+      preload(run, pid, S.i);
+      return;
+    }
+  }
   let st, D, key;
   const gfP = loadRrfsGapfill(run, vid, pid, f), ggP = loadGfsFill(run, vid, pid, f).catch(() => null);
   const bwOK = gustBarbsOK(run, pid), bwP = bwOK && S.barbs && !lite ? gustWind(run, pid, f).catch(() => null) : null;   // lite (slider drag): only winds already loaded
@@ -2086,13 +2104,20 @@ function drawCredit(ctx, st, pid, P, LW, LH, towns) {
 }
 const cv_ = () => $("map");
 
+// 12-18 phone perf: phones (touch, short side under 500 px) showing Zoomable outside Studio
+const phoneZoomLite = () => S.zoomable && !Q.get("studio") && !Q.get("embed") && matchMedia("(pointer: coarse)").matches && Math.min(innerWidth, innerHeight) < 500;
+let zFirstPaint = false, zHeldPre = null;
+window.__zoomFirstPaint = () => { if (zFirstPaint) return; zFirstPaint = true; const h = zHeldPre; zHeldPre = null; if (h && S.zoomable) preload(h[0], h[1], h[2]); };
 function preload(run, pid, i) {   // next 6 steps first, then the rest of the run, 3 at a time
+  // 12-18 phone perf: on a phone in Zoomable the whole-run download waits until the first Zoomable frame is painted, then runs 2 at a time
+  if (phoneZoomLite() && !zFirstPaint) { zHeldPre = [run, pid, i]; if (!preload._t) preload._t = setTimeout(() => { preload._t = null; window.__zoomFirstPaint(); }, 12000); return; }
   const steps = S.runs[run].steps, order = [];
   { const seen = new Set([i]), add = j => { j = (j % steps.length + steps.length) % steps.length; if (!seen.has(j)) { seen.add(j); order.push(j); } };   // 12-10: both directions first (scrubbing back is as quick as forward)
     for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); } for (let d = 13; d < steps.length; d++) add(i + d); for (let d = 13; d < steps.length; d++) add(i - d); }
   if (S.pre) S.pre.cancel = true; const job = S.pre = { cancel: false };
   let k = 0; const next = () => { if (job.cancel || k >= order.length) return; const f = steps[order[k++]].f; productFields(run, pid, f).then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null)).then(next, next); };
-  for (let c = 0; c < 6; c++) next();   // 12-12: 6 downloads at a time (was 3): a whole run is ready about twice as fast
+  const conc = phoneZoomLite() ? 2 : 6;
+  for (let c = 0; c < conc; c++) next();   // 12-12: 6 downloads at a time (was 3): a whole run is ready about twice as fast. 12-18: 2 on a phone in Zoomable
 }
 
 // Gust display integers (t3424u, same 11-08 caution rule as obs gust maps): floor of the
@@ -3829,7 +3854,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261218ztowns1";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261218ship1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
