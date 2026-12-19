@@ -37,6 +37,11 @@ body:not(.f169):not(.f916) .hd .valid{margin-top:1.5px;font-size:8px}
 #towns .tw.on{opacity:1}
 #towns .dot{position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;background:#1b1d22;box-shadow:0 0 0 1.3px #fff}
 #towns .lab{position:absolute;white-space:nowrap;font:600 var(--tfs)/var(--th) Montserrat,system-ui,sans-serif;color:#14161a;translate:calc(var(--cx,0%) + var(--dx,0px)) var(--dy,0px);-webkit-text-stroke:3.2px #fff;paint-order:stroke fill;letter-spacing:.1px}
+#airpts{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#airpts .ap{position:absolute;left:0;top:0;width:0;height:0}
+#airpts .sq{position:absolute;left:-4px;top:-4px;width:8px;height:8px;background:#1f3b73;box-shadow:0 0 0 1.3px #fff}
+#airpts .lab{position:absolute;white-space:nowrap;font:700 0.9em/var(--th,15px) Montserrat,system-ui,sans-serif;font-size:calc(var(--tfs,12.5px) * 0.9);line-height:var(--th,15px);color:#1f3b73;-webkit-text-stroke:3px #fff;paint-order:stroke fill}
+#airpts .lab .nv{font-weight:800;margin-left:4px;color:#0d0f13}
 #towns .lab .nv{font-weight:800;margin-left:4px}#towns .lab .nv:empty{margin-left:0}
 .cred{position:absolute;right:10px;bottom:4px;font:500 10px Montserrat;color:rgba(255,255,255,.6);pointer-events:none;max-width:70%;text-align:right;text-shadow:0 1px 2px #000}
 .maplibregl-ctrl-bottom-right{bottom:16px}
@@ -80,5 +85,5 @@ body.phone #towns .tw.poi-beach .lab,body.phone #towns .tw.poi-park .lab{-webkit
   <div id="tip"></div><div id="msg"></div>
   <div class="cred" id="cred"></div>
 </div>
-<script type="module" src="embed.js?v=20261219ship1"></script>
+<script type="module" src="embed.js?v=20261219dtapt1"></script>
 </body></html>

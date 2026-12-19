@@ -1651,9 +1651,122 @@ function sampleMask(st, F, k, mins) {
   add(F[i], (1 - tx) * (1 - ty)); add(F[i + 1], tx * (1 - ty)); add(F[i + g], (1 - tx) * ty); add(F[i + g + 1], tx * ty);
   return w > 0.25 ? s / w : NaN;
 }
+// 12-19 (Benjamin t4233u): "Make downtowns show their numbers on the data maps, but keep the Washington forecaster maps the same.
+// Also have a new data point show up just for airports". On the model data maps (viewer + Studio map frames) a town's number is read at
+// the town's own dot (downtown), not at its airport pin; each airport pin gets its own data point (small square + airport name + value).
+// Wave maps / Coast keep their pin sampling. Washington Forecaster (wamaps) is separate code and is not touched.
+const DOWNTOWN_NUMS = Q.get("downtown") !== "0";
+function downtownOn(pid, vid) { return DOWNTOWN_NUMS && !WAVE_PIDS.test(pid) && VSRC(vid) !== "coast"; }
+function townDotOf(TF, t) {
+  if (!TF || !TF.dot) return null;
+  const d = TF.dot.get(t.name); if (d) return d;
+  return null;
+}
+function downtownFij(t, st, V, TF, pid, vid) {
+  if (!downtownOn(pid, vid) || t.kind === "pass" || !st || !st.lut || !V || !V.fig) return townFij(t);
+  const d = townDotOf(TF, t); if (!d) return townFij(t);
+  const [LW, LH] = V.fig;
+  let [fi, fj] = gridFwd(V, st.lut, d.x * LW - st.x0, d.y * LH - st.y0);
+  if (!isFinite(fi) || !isFinite(fj)) return townFij(t);
+  if (MD().grid === "lcc") { fi = Math.round(fi); fj = Math.round(fj); }
+  return [fi, fj];
+}
 function sampleRC(F, w, fi, fj) {
   const r = Math.floor(fi), c = Math.floor(fj), ty = fi - r, tx = fj - c;
   return (F[r * w + c] * (1 - tx) + F[r * w + c + 1] * tx) * (1 - ty) + (F[(r + 1) * w + c] * (1 - tx) + F[(r + 1) * w + c + 1] * tx) * ty;
+}
+const AIRPORT_SHORT = { KSEA: "SeaTac", KPAE: "Paine Field", KTIW: "Tacoma Narrows", KBFI: "Boeing Field", KCLM: "Port Angeles Airport",
+  KHQM: "Hoquiam Airport", KBLI: "Bellingham Airport", KOLM: "Olympia Airport", KGEG: "Spokane Airport", KPDX: "Portland Airport", CYVR: "Vancouver Airport",
+  CYYJ: "Victoria Airport", KNUW: "Whidbey Island NAS", KRNT: "Renton Airport", KBVS: "Skagit Airport", KPWT: "Bremerton Airport", KPLU: "Thun Field",
+  KEAT: "Pangborn Field", KELN: "Bowers Field", KYKM: "Yakima Airport", KPSC: "Pasco Airport", KMWH: "Moses Lake Airport", KVUO: "Pearson Field", KPDT: "Pendleton Airport" };
+function airportLabel(pin) {
+  if (AIRPORT_SHORT[pin.icao]) return AIRPORT_SHORT[pin.icao];
+  let n = String(pin.name || pin.icao || "").replace(/\s*\([^)]*\)\s*$/, "").replace(/^Seattle\s+(?=Paine)/i, "");
+  n = n.replace(/\s+(Intl|Rgnl|Muni|Municipal|Regional)$/i, "").replace(/\bINTL\b|\bMUNICIPAL\b/g, "").trim();
+  if (/^[A-Z0-9 \/.-]+$/.test(n) && /[A-Z]{3}/.test(n)) n = n.toLowerCase().replace(/(^|[\s\/-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  if (n && !/airport|field|NAS|naval/i.test(n)) n += " Airport";
+  return n || pin.icao;
+}
+function drawAirportPoints(ctx, st, D, P, V, LW, LH, TF, TOWNS, NSKIP, pid, studioHold) {
+  const out = []; window.__airportPts = out;
+  if (studioHold && window.__studioTownSrc) window.__studioTownSrc.airports = [];
+  const boxes = (window.__townBoxes || []).slice();
+  for (const it of (TF.items || [])) if (it.k === "m") { const x = it.x * LW, y = it.y * LH, r = pt(3.5); boxes.push([x - r, y - r, x + r, y + r]); }
+  const hits = b => boxes.some(o => b[0] < o[2] + 1 && o[0] < b[2] + 1 && b[1] < o[3] + 1 && o[1] < b[3] + 1);
+  const seen = [];
+  const cands = [];
+  for (const t of TOWNS || []) {
+    if (t.kind === "pass") continue;
+    if (NSKIP && NSKIP.has(t.name)) continue;
+    const d = TF.dot.get(t.name); if (!d) continue;
+    const dn = downtownFij(t, st, V, TF, pid, S.view);
+    const pins = TOWN_AIRPORTS[t.name]; if (!pins || !pins.length) continue;
+    const [afi, afj] = townFij(t);
+    if (!(afi >= 0 && afj >= 0 && afi < D.h - 1 && afj < D.w - 1)) continue;
+    if (Math.hypot(afi - dn[0], afj - dn[1]) < (MD().grid === "ll" ? 0.06 : 0.8)) continue;
+    if (seen.some(q => Math.hypot(q[0] - afi, q[1] - afj) < (MD().grid === "ll" ? 0.05 : 0.7))) continue;
+    seen.push([afi, afj]);
+    // pin identity: nearest pin (lat/lon) to... we only have grid coords; use the pin townFij chose by recomputing like townFij
+    const pin = pickPin(t, pins);
+    cands.push({ t, afi, afj, pin });
+  }
+  for (const c of cands) {
+    const xy = gridInv(V, st, c.afi, c.afj); if (!xy) continue;
+    const x = st.x0 + xy[0], y = st.y0 + xy[1];
+    if (x < st.x0 || y < st.y0 || x > st.x0 + st.W || y > st.y0 + st.H) continue;
+    let v = sampleRC(D.fill, D.w, c.afi, c.afj); if (!isFinite(v)) continue;
+    const txt = fmtVal(P, v), name = airportLabel(c.pin || { icao: "" });
+    const fs = pt((c.t.size || 10.5) * townFs(S.view) * 0.86);
+    ctx.font = `700 ${fs}px Montserrat`; const nw = ctx.measureText(name).width;
+    ctx.font = `800 ${fs}px Montserrat`; const vw = ctx.measureText(txt).width;
+    const gap = pt(3), sq = pt(3.2), hh = fs * 0.62;
+    const W1 = nw + gap + vw, e = sq + pt(3), vy = hh + sq + pt(2);
+    // label candidates: right / left of the marker, above / below (centered, then shifted left or right), then diagonals
+    const opts = [[e, 0], [-e - W1, 0], [-W1 / 2, -vy], [-W1 / 2, vy], [-W1, -vy], [0, -vy], [-W1, vy], [0, vy],
+                  [e, -vy * 0.8], [e, vy * 0.8], [-e - W1, -vy * 0.8], [-e - W1, vy * 0.8]];
+    const mb = [x - sq - pt(1), y - sq - pt(1), x + sq + pt(1), y + sq + pt(1)];
+    let placed = null;
+    if (!hits(mb)) for (const [dx, dy] of opts) {
+      const b = [x + dx, y + dy - hh, x + dx + W1, y + dy + hh * 0.8];
+      if (b[0] < st.x0 + 2 || b[2] > st.x0 + st.W - 2 || b[1] < st.y0 + 2 || b[3] > st.y0 + st.H - 2) continue;
+      if (!hits(b)) { placed = [dx, dy, b]; break; }
+    }
+    if (studioHold) {   // Studio draws these itself, inside each frame, against that frame's own town labels
+      if (window.__studioTownSrc) window.__studioTownSrc.airports.push({ town: c.t.name, name, icao: c.pin && c.pin.icao, value: txt, x, y, size: (c.t.size || 10.5) * townFs(S.view) * 0.86 });
+      out.push({ town: c.t.name, airport: name, icao: c.pin && c.pin.icao, value: txt, x, y, studio: true });
+      continue;
+    }
+    const rec = { town: c.t.name, airport: name, icao: c.pin && c.pin.icao, value: txt, x, y, labeled: !!placed };
+    out.push(rec);
+    if (!placed) continue;   // no room without covering a town label / number / dot: leave this airport off this view
+    ctx.save();
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(x - sq - pt(0.9), y - sq - pt(0.9), 2 * (sq + pt(0.9)), 2 * (sq + pt(0.9)));
+    ctx.fillStyle = "#1f3b73"; ctx.fillRect(x - sq, y - sq, 2 * sq, 2 * sq);
+    ctx.restore();
+    boxes.push(mb);
+    { const [dx, dy, b] = placed;
+      haloText(ctx, name, x + dx, y + dy, `700 ${fs}px Montserrat`, "#1f3b73", pt(2.6), "left", "middle");
+      haloText(ctx, txt, x + dx + nw + gap, y + dy, `800 ${fs}px Montserrat`, "#0d0f13", pt(3.0), "left", "middle");
+      boxes.push(b); }
+  }
+  if (!studioHold) window.__townBoxes = boxes;
+}
+function pickPin(t, pins) {
+  if (pins.length === 1) return pins[0];
+  // Vancouver WA vs BC: same choice as townFij (pin nearer the current sample); approximate by the pin nearer the town slot is not known here,
+  // so recompute townFij's pick: choose the pin whose converted grid point equals townFij.
+  const [afi, afj] = townFij(t);
+  const mid = S.run.split("/")[0], M = (S.man.models || {})[mid] || {}, crop = M.crop || [0, 0, 0, 0];
+  const rs = mid === "ifs9" ? 0.1 : 0.25, absKey = (mid === "rrfs" || mid === "hrrr" || mid === "nbm") ? mid : null;
+  let best = pins[0], bd = Infinity;
+  for (const p of pins) {
+    let fi, fj;
+    if (M.grid === "ll") { fi = (90 - p.lat) / rs - crop[0]; fj = ((p.lon + 360) % 360) / rs - crop[2]; }
+    else if (absKey && p.abs && p.abs[absKey]) { fi = Math.round(p.abs[absKey][0] - crop[0]); fj = Math.round(p.abs[absKey][1] - crop[2]); }
+    else continue;
+    const d = Math.hypot(fi - afi, fj - afj); if (d < bd) { bd = d; best = p; }
+  }
+  return best;
 }
 // 11-10 (Benjamin t2840u): town numbers read at the town's ASOS/AWOS airport in every view. Labels stay at
 // t.x / t.y. The Washington view already used official pins (Seattle = KSEA 47.4447N, 122.3144W); Washington
@@ -1965,7 +2078,7 @@ async function render(lite) {
     if (tmode === "numbers") for (const t of TOWNS || []) {
       if (WT && WT.re.has(t.name)) continue;
       if (NSKIP && NSKIP.has(t.name)) continue;
-      const [fi, fj] = townFij(t);
+      const [fi, fj] = downtownFij(t, st, V, TF, pid, S.view);
       if (!(fi >= 0 && fj >= 0 && fi < D.h - 1 && fj < D.w - 1)) continue;
       let v = sampleRC(D.fill, D.w, fi, fj); if (!isFinite(v)) continue;
       if (pid === "t2m" && t.t2m_corr !== undefined) v += t.t2m_corr;
@@ -1980,7 +2093,7 @@ async function render(lite) {
   if (!studioHold && haveTowns && tmode === "numbers" && !(WT && WT.own)) for (const t of TOWNS || []) {
     if (WT && WT.re.has(t.name)) continue;   // re-placed with the coast towns
     if (townLive && NSKIP && NSKIP.has(t.name)) continue;   // t3298u: no stray number without its own name
-    const [fi, fj] = townFij(t);
+    const [fi, fj] = downtownFij(t, st, V, TF, pid, S.view);
     if (!(fi >= 0 && fj >= 0 && fi < D.h - 1 && fj < D.w - 1)) continue;
     let v = sampleRC(D.fill, D.w, fi, fj); if (!isFinite(v)) continue;   // HRRR: integer = nearest 3 km point; global: bilinear at the pin; airport pin when the town has one
     if (pid === "t2m" && t.t2m_corr !== undefined) v += t.t2m_corr;          // pass summit height correction (temp_maps)
@@ -1991,6 +2104,10 @@ async function render(lite) {
   }
   // 11-01 8:32 AM (Benjamin t1987u: "Include known buoy locations off the coast, and have them show the wave height numbers, do the same for
   // significant wave height"; t1988u: "Just make them look like the other locations in the map"): NDBC buoys on the ECMWF wave maps only
+  // 12-19 (Benjamin t4233u): airport data points on the model data maps (not wave / Coast, not Washington Forecaster)
+  if (downtownOn(pid, S.view) && haveTowns && tmode === "numbers" && !(WT && WT.own) && TF && TF.dot && st.lut) {
+    try { drawAirportPoints(ctx, st, D, P, V, LW, LH, TF, TOWNS, NSKIP, pid, studioHold); } catch (e) { window.__airportErr = String(e); }
+  } else window.__airportPts = [];
   if (WT) drawCoast(ctx, st, D, P, V, LW, LH, WT);
   window.__coastTaken = (WT && (WT.taken || WT.boxes)) ? (WT.taken || WT.boxes).slice() : [];
   { const cv = $("map");
@@ -3854,7 +3971,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261219ship1";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261219dtapt1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);

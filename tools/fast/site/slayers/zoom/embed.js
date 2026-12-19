@@ -96,6 +96,14 @@ const scaleSize = (v, k) => typeof v === "number" ? v * k : Array.isArray(v) && 
   ? v.map((x, i) => (i >= 3 && typeof x === "number" && ((v[0] === "interpolate" && (i - 3) % 2 === 1) || (v[0] === "step" && (i - 3) % 2 === 0))) ? x * k : x)
   : v && v.stops ? Object.assign({}, v, { stops: v.stops.map(([z, x]) => [z, typeof x === "number" ? x * k : x]) }) : v;
 if (TXT !== 1) for (const L of style.layers) if (L.type === "symbol" && L.layout && L.layout["text-size"] != null) L.layout["text-size"] = scaleSize(L.layout["text-size"], TXT);
+// WBWP-209 (Benjamin 12-19: "Make airports show up a little sooner on zoomable", "Paine field is not seattle Paine field"):
+// basemap aerodrome_label ("airport") shows from zoom 10.2 instead of 11, and "Seattle Paine Field International Airport" reads "Paine Field".
+for (const L of style.layers) if (L.id === "airport" && L["source-layer"] === "aerodrome_label") {
+  L.minzoom = 10.2;
+  const tf = (L.layout && L.layout["text-field"]) || ["coalesce", ["get", "name_en"], ["get", "name"]];
+  const nm = ["coalesce", ["get", "name_en"], ["get", "name"], ""];
+  L.layout = Object.assign(L.layout || {}, { "text-field": ["case", ["any", ["==", ["get", "iata"], "PAE"], ["in", "Paine Field", ["to-string", nm]]], "Paine Field", tf] });
+}
 const firstAbove = style.layers.find(L => L.type !== "fill" && L.type !== "background").id;
 // 12-10 (Benjamin 4:55 AM: at a state-sized view of Washington show the same towns as the other Washington maps; only main towns once the view is regional, half of Oregon + part of BC or wider):
 // the switch is by ground AREA on screen (frame size normalised, so the main map and every Studio frame behave the same): towns come in once the view is about 7 x 18 degrees or smaller (16:9 zoom 6.3).
@@ -1348,11 +1356,15 @@ function mkTown(t) {
   tOv.appendChild(e); t.el = e; t.lab = lab; t.nv = lab.lastChild; t.on = false; t.txt = null; return e;
 }
 // numbers: the product's value at the town's airport pin (sa / so), bilinear like the canvas map; formatted by the page (fmtVal)
+// 12-19 (Benjamin t4233u): town numbers on Zoomable read at the town itself (downtown lat / lon), not at its airport pin (sa / so);
+// the airports get their own data points (drawAirportPts). Wave products keep the airport pin sampling.
+const ZDOWNTOWN = new URLSearchParams(location.search).get("downtown") !== "0" && !(window.parent !== window && new URLSearchParams(parent.location.search).get("downtown") === "0");
+const townPt = t => (ZDOWNTOWN && !WAVE.test(CUR.pid || "")) ? [t.lat, t.lon] : [t.sa ?? t.lat, t.so ?? t.lon];
 function setTownNumbers() {
   const P = CUR.P, mode = (P && P.towns) || "numbers";
   for (const t of TL) { let txt = "", hide = mode === "none";
-    if (!hide && CUR.G) { let v = sampleAt(CUR.G, CUR.F, t.sa ?? t.lat, t.so ?? t.lon, GL.cat);
-      if (!(v === v) && CUR.G1) v = sampleAt(CUR.G1, CUR.F1, t.sa ?? t.lat, t.so ?? t.lon, GL.cat);
+    if (!hide && CUR.G) { const [qa_, qo_] = townPt(t); let v = sampleAt(CUR.G, CUR.F, qa_, qo_, GL.cat);
+      if (!(v === v) && CUR.G1) v = sampleAt(CUR.G1, CUR.F1, qa_, qo_, GL.cat);
       if (!(v === v) || (WAVE.test(CUR.pid) && v < 0)) hide = true; else if (mode === "numbers" && !GL.cat) txt = CUR.pid === "refc" && v < 5 ? "\u2013" : API.fmt(P, v); }
     if (t.poi) { hide = false; if (t.poi !== "pass") txt = ""; }   // 12-09 PM: passes / peaks / beaches / parks never drop out for lack of a model value (name only without one; peaks, beaches, parks have no number)
     t.hide = hide; t.val = txt; if (t.el && t.txt !== txt) { t.nv.textContent = txt; t.txt = txt; } }
@@ -1703,3 +1715,80 @@ window.__zoomSnapshot = async () => {
   g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(KEYC, 0, 0, W, H);   // the Studio-style on-map key + credits
   return out;
 };
+
+// 12-19 (Benjamin t4233u): "have a new data point show up just for airports". Zoomable: each town's airport pin (sa / so) gets its own
+// square marker + airport name + value, drawn in a separate overlay AFTER the town layout, only where it fits without touching any
+// drawn town / pass / peak label or dot. Town placement itself is unchanged.
+const AP_MIN_Z = 8.7;
+const APNAME = {};
+fetch("../static/town_airports.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null).then(j => {
+  if (j && j.towns) for (const arr of Object.values(j.towns)) for (const a of arr) if (a.icao && a.name) APNAME[a.icao] = a.name;
+  try { drawAirportPts(); } catch (e) {}
+});
+const APSHORT = { KSEA: "SeaTac", KPAE: "Paine Field", KTIW: "Tacoma Narrows", KCLM: "Port Angeles Airport", KHQM: "Hoquiam Airport", KBLI: "Bellingham Airport",
+  KOLM: "Olympia Airport", KGEG: "Spokane Airport", KPDX: "Portland Airport", CYVR: "Vancouver Airport", CYYJ: "Victoria Airport", KNUW: "Whidbey Island NAS", KOKH: "Whidbey Island NAS",
+  KRNT: "Renton Airport", KBVS: "Skagit Airport", KPWT: "Bremerton Airport", KPLU: "Thun Field", KEAT: "Pangborn Field", KELN: "Bowers Field", KYKM: "Yakima Airport", KPSC: "Pasco Airport",
+  KMWH: "Moses Lake Airport", KVUO: "Pearson Field", KPDT: "Pendleton Airport" };
+function apLabel(code, town) {
+  if (APSHORT[code]) return APSHORT[code];
+  let n = String(APNAME[code] || "").replace(/\s*\([^)]*\)\s*$/, "").replace(/^Seattle\s+(?=Paine)/i, "").replace(/\s+(Intl|Rgnl|Muni|Municipal|Regional)$/i, "").trim();
+  if (!n) n = town + " Airport";
+  if (/^[A-Z0-9 \/.-]+$/.test(n) && /[A-Z]{3}/.test(n)) n = n.toLowerCase().replace(/(^|[\s\/-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  if (!/airport|field|NAS|naval/i.test(n)) n += " Airport";
+  return n;
+}
+const APTS = (() => { const seen = new Set(), out = [];
+  for (const t of TWN) { if (!t.ap || t.sa == null || t.poi) continue; if (seen.has(t.ap)) continue; seen.add(t.ap);
+    const km = Math.hypot((t.sa - t.lat) * 111.32, (t.so - t.lon) * 111.32 * Math.cos(t.lat * Math.PI / 180));
+    out.push({ code: t.ap, town: t.n, lat: t.sa, lon: t.so, km, pop: t.pop || 0, name: null, el: null }); }
+  return out.sort((a, b) => b.pop - a.pop); })();
+const apOv = document.createElement("div"); apOv.id = "airpts"; document.getElementById("towns").after(apOv);
+const apMeas = document.createElement("canvas").getContext("2d");
+function drawAirportPts() {
+  const P = CUR.P, mode = (P && P.towns) || "numbers";
+  // 12-19 10:15 AM PT (Benjamin, looking at the z8 Puget Sound view): airport data points only "when I'm zoomed in a little further than that".
+  // Hidden below zoom 8.7 (statewide default ~6.7 and z8 views); downtown town numbers show at every zoom.
+  const on = ZDOWNTOWN && CUR.G && mode === "numbers" && !GL.cat && !WAVE.test(CUR.pid || "") && map.getZoom() >= AP_MIN_Z - 1e-6;
+  const shown = [];
+  if (!on) { for (const a of APTS) if (a.el) a.el.style.display = "none"; window.__airportPts = shown; return; }
+  const o = map.getContainer().getBoundingClientRect(), W = map.getContainer().clientWidth, H = map.getContainer().clientHeight;
+  const boxes = [];
+  for (const t of TL) if (t.el && t.on) { for (const q of [t.lab, t.el.querySelector(".dot, .mk")]) { if (!q) continue; const r = q.getBoundingClientRect(); if (r.width) boxes.push([r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top]); } }
+  for (const R of (typeof KEYTOWN !== "undefined" ? KEYTOWN : []).concat(typeof LOWUI !== "undefined" ? LOWUI : [])) if (R && R[2] > R[0]) boxes.push(R);
+  if (HDR) boxes.push([HDR.l, HDR.t, HDR.r, HDR.b]);
+  const hit = b => boxes.some(q => b[0] < q[2] + 1 && q[0] < b[2] + 1 && b[1] < q[3] + 1 && q[1] < b[3] + 1);
+  const fs = TFS * 0.9, th = TH;
+  for (const a of APTS) {
+    let ok = false, pick = null, txt = "";
+    const p = map.project([a.lon, a.lat]);
+    if (a.km >= 1.5 && p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H) {
+      let v = sampleAt(CUR.G, CUR.F, a.lat, a.lon, GL.cat);
+      if (!(v === v) && CUR.G1) v = sampleAt(CUR.G1, CUR.F1, a.lat, a.lon, GL.cat);
+      if (v === v) {
+        txt = API.fmt(P, v); const name = a.name || (a.name = apLabel(a.code, a.town));
+        apMeas.font = `700 ${fs}px Montserrat`; const nw = apMeas.measureText(name).width;
+        apMeas.font = `800 ${fs}px Montserrat`; const vw = apMeas.measureText(txt).width;
+        const w1 = nw + 4 + vw, sq = 4, e = sq + 4, vy = th / 2 + sq + 2;
+        const mb = [p.x - sq - 1, p.y - sq - 1, p.x + sq + 1, p.y + sq + 1];
+        const opts = [[e, 0], [-e - w1, 0], [-w1 / 2, -vy], [-w1 / 2, vy], [-w1, -vy], [0, -vy], [-w1, vy], [0, vy], [e, -vy * 0.8], [e, vy * 0.8], [-e - w1, -vy * 0.8], [-e - w1, vy * 0.8]];
+        if (!hit(mb)) for (const [dx, dy] of opts) {
+          const b = [p.x + dx, p.y + dy - th / 2, p.x + dx + w1, p.y + dy + th / 2];
+          if (b[0] < 3 || b[2] > W - 3 || b[1] < 3 || b[3] > H - 3) continue;
+          if (!hit(b)) { pick = { dx, dy, b, name, nw }; ok = true; break; }
+        }
+        if (ok) boxes.push(mb, pick.b);
+      }
+    }
+    if (!a.el) { if (!ok) continue; const el = document.createElement("div"); el.className = "ap";
+      el.innerHTML = '<i class="sq"></i><span class="lab"><span class="nm"></span><b class="nv"></b></span>'; apOv.appendChild(el); a.el = el; }
+    if (!ok) { a.el.style.display = "none"; continue; }
+    a.el.style.display = "";
+    a.el.style.transform = `translate3d(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px,0)`;
+    const lab = a.el.lastChild; lab.style.left = pick.dx + "px"; lab.style.top = (pick.dy - th / 2) + "px";
+    if (lab.firstChild.textContent !== pick.name) lab.firstChild.textContent = pick.name;
+    if (lab.lastChild.textContent !== txt) lab.lastChild.textContent = txt;
+    shown.push({ airport: pick.name, code: a.code, value: txt });
+  }
+  window.__airportPts = shown;
+}
+map.on("render", () => { try { drawAirportPts(); } catch (e) { window.__airportErr = String(e); } });

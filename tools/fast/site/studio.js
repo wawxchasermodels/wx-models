@@ -1480,6 +1480,57 @@ function renderMg(k, frO) {
 // viewport): panning never adds or removes towns. Labels that have left the frame or sit in the title /
 // color-bar band are only hidden for that paint, and come back when they are in the map again (t3383u).
 const EDGE_IN_VIEWS = new Set(["pnwtw"]);   // views whose partly cut town labels are moved inside the Studio frame (see paintStudioTowns)
+// 12-19 (Benjamin t4233u): airport data points in Studio map frames. The viewer hands over each airport (figure px, name, value) on
+// __studioTownSrc.airports and draws none on the shared bitmap; each frame draws them here AFTER its own town labels, at the frame's town text
+// size, and only where the square and the "name value" label clear every town label / number Studio drew, the dots, the title / footer bands
+// and the frame edges. Otherwise that airport is left off this frame.
+function paintStudioAirports(c, k, r, top, bot) {
+  const src = window.__studioTownSrc, out = [];
+  window.__studioAirportPaint = Object.assign(window.__studioAirportPaint || {}, { [k]: out });
+  if (!src || !src.airports || !src.airports.length || !r || !r.sw || !r.rs) return;
+  const f = F[k], rs = r.rs, sc = f.W / r.sw, dpi = src.dpi || 100, kk = sc * rs;
+  const WIDE0 = (typeof S !== "undefined" ? S.view : "") === "wawide";
+  const KT_BASE = k === "h" ? 1.2606 * f.W / 1920 : 1.6523 * f.W / 1080, fz0 = Math.max(1, (typeof getFr === "function" ? (((getFr(k) || {}).zoom) || 1) : 1));
+  const typ = kk ? KT_BASE * (WIDE0 ? 1 : fz0) / kk : 1;
+  const toF = (figX, figY) => [(figX * rs - r.sx) * sc, (figY * rs - r.sy) * (f.H / r.sh)];
+  const P1 = dpi / 72 * kk * typ;   // frame px per point
+  const boxes = (window.__studioTownBoxes || []).filter(b => b && b.length >= 4).map(b => b.slice(0, 4));
+  for (const it of src.items || []) if (it.k === "m") { const [x, y] = toF(it.x * src.LW, it.y * src.LH), rr = ((it.ms || 3.6) / 2 + (it.mew || 0)) * P1 + 1; boxes.push([x - rr, y - rr, x + rr, y + rr]); }
+  const chrome = [f.hdr, f.badge, f.lowKeyBox, f.topLowsBox].filter(b => b && b.length >= 4);
+  for (const b of chrome) boxes.push(b.length > 4 ? b.slice(0, 4) : b);
+  const hits = b => boxes.some(o => b[0] < o[2] + 1 && o[0] < b[2] + 1 && b[1] < o[3] + 1 && o[1] < b[3] + 1);
+  const cands = src.airports.map(a => Object.assign({}, a)).sort((a, b) => 0);
+  c.save();
+  for (const a of cands) {
+    const [x, y] = toF(a.x, a.y);
+    if (x < 0 || y < 0 || x > f.W || y > f.H) continue;
+    const fs = a.size * P1, sq = 3.2 * P1, gap = 3 * P1, hh = fs * 0.62;
+    c.font = `700 ${fs}px Montserrat`; const nw = c.measureText(a.name).width;
+    c.font = `800 ${fs}px Montserrat`; const vw = c.measureText(a.value).width;
+    const W1 = nw + gap + vw, e = sq + 3 * P1, vy = hh + sq + 2 * P1;
+    const opts = [[e, 0], [-e - W1, 0], [-W1 / 2, -vy], [-W1 / 2, vy], [-W1, -vy], [0, -vy], [-W1, vy], [0, vy],
+                  [e, -vy * 0.8], [e, vy * 0.8], [-e - W1, -vy * 0.8], [-e - W1, vy * 0.8]];
+    const mb = [x - sq - P1, y - sq - P1, x + sq + P1, y + sq + P1];
+    let placed = null;
+    if (!hits(mb)) for (const [dx, dy] of opts) {
+      const b = [x + dx, y + dy - hh, x + dx + W1, y + dy + hh * 0.8];
+      if (b[0] < 4 || b[2] > f.W - 4 || b[1] < top || b[3] > bot) continue;
+      if (!hits(b)) { placed = [dx, dy, b]; break; }
+    }
+    const rec = { airport: a.name, icao: a.icao, value: a.value, x, y, box: placed ? placed[2] : null, marker: mb, shown: !!placed };
+    out.push(rec);
+    if (!placed) continue;
+    c.fillStyle = "#ffffff"; c.fillRect(x - sq - 0.9 * P1, y - sq - 0.9 * P1, 2 * (sq + 0.9 * P1), 2 * (sq + 0.9 * P1));
+    c.fillStyle = "#1f3b73"; c.fillRect(x - sq, y - sq, 2 * sq, 2 * sq);
+    const [dx, dy, b] = placed;
+    c.textAlign = "left"; c.textBaseline = "middle"; c.lineJoin = "round";
+    c.font = `700 ${fs}px Montserrat`; c.lineWidth = Math.max(1, 2.6 * P1); c.strokeStyle = "#ffffff"; c.strokeText(a.name, x + dx, y + dy); c.fillStyle = "#1f3b73"; c.fillText(a.name, x + dx, y + dy);
+    c.font = `800 ${fs}px Montserrat`; c.lineWidth = Math.max(1, 3.0 * P1); c.strokeText(a.value, x + dx + nw + gap, y + dy); c.fillStyle = "#0d0f13"; c.fillText(a.value, x + dx + nw + gap, y + dy);
+    boxes.push(mb, b);
+  }
+  c.restore();
+  window.__studioTownBoxes = boxes;
+}
 function paintStudioTowns(c, k, r, top, bot) {
   let src = window.__studioTownSrc;
   if (src && src.items && src.items.length && !src.__szNorm) {   // 12-07: every view's town text on the Western Washington point sizes (names 9.5 / 8 pt, numbers 10.5 pt); the Pacific NW high-res labels are stored at 7.4 / 6.6 / 6.2 pt
@@ -1868,7 +1919,8 @@ async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   cbY = ensurePeakSlot(cbY, barH, peakPillMetrics(c, k, cur, r), k, f, crY);
   if (P.lows) layoutLowChrome(c, f, k, cbY, cbS, cur, r, headBot);
   else { f.lowKeyBox = f.topLowsBox = f.lowChrome = null; }
-  paintStudioTowns(c0, k, r, headBot + 10, cbY - 45);   // 12-04: stop above the key's title ("Snow (in)"), the same band strongestMember keeps clear
+  paintStudioTowns(c0, k, r, headBot + 10, cbY - 45);
+  try { paintStudioAirports(c0, k, r, headBot + 10, cbY - 45); } catch (e) { window.__studioAirportErr = String(e); }   // 12-04: stop above the key's title ("Snow (in)"), the same band strongestMember keeps clear
   if (!colorbar(c, P, f.pad, cbY, cbW, barH, cbS)) {
     try { const im = await getKey(cur.pid, cur.V === VIEWS()[S.view] ? S.view : S.view); const s_ = cbW / im.naturalWidth; c.drawImage(im, f.pad, cbY - 30, cbW, im.naturalHeight * s_); } catch (e) { /* no key */ }
   }
