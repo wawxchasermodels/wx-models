@@ -886,7 +886,11 @@ function layoutTowns() {
           t.code = c; t.minZ = z; placed.push(t); for (const h of H) { h.add(boxAt(t, c, h.sc)); h.add(dotAt(t, h.sc)); } break;
         }
       }
-      if (!t.code && forceNow && t.req && t.poi !== "pass" && t.poi !== "peak") {   // a reference town never waits for more zoom: at the opening view it takes the side that touches the fewest neighbours
+      // 12-18 (Benjamin t4205u "glitch in how many towns are showing up in zoomable at this range"): a reference town is never forced onto the map
+      // over other labels any more. 42 towns carry req, and zForce is the zoom the layout runs at, so a reload / new tab on a saved camera a little
+      // zoomed out from the opening view forced all of them on at that zoom (Surrey on Abbotsford, Port Townsend on Stevens Pass, Shelton on
+      // Bremerton, Snoqualmie Pass on Seattle / Wenatchee, Tri-Cities pileup). Collision decides for every town; a town with no clear side waits for more zoom.
+      if (false && !t.code && forceNow && t.req && t.poi !== "pass" && t.poi !== "peak") {   // disabled 12-18: see above
         let best = null;
         for (const c of order) { const h = H[0], b = boxAt(t, c, h.sc); let n = 0; const seen = new Set(); for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const l = h.g.get(gx * 100003 + gy); if (l) for (const o of l) if (!seen.has(o) && hit(b, o)) { seen.add(o); n++; } } if (!best || n < best.n) best = { c, n }; }
         t.code = best.c; t.minZ = Math.min(z, zForce); t.forced = true; placed.push(t); for (const h of H) { h.add(boxAt(t, t.code, h.sc)); h.add(dotAt(t, h.sc)); }
