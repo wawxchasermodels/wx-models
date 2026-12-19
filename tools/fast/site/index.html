@@ -3,6 +3,15 @@
 <title>WX Models</title>
 <script>if(new URLSearchParams(location.search).get("cmpstudio"))document.documentElement.classList.add("cmpstudio")</script>
 <link rel="preload" href="fonts/Montserrat-sub.woff2" as="font" type="font/woff2" crossorigin>
+<script>/* 12-18 phone perf: when this open shows Zoomable (the default open, or ?view=zoomable), start fetching its files early */
+try { const q = new URLSearchParams(location.search), keys = ["run", "model", "prod", "view", "f", "valid", "obs", "mg", "embed", "id", "slim", "studio", "clean", "make", "cmpstudio"];
+  const zoom = q.get("view") === "zoomable" || (!location.hash && !keys.some(k => q.has(k)));
+  if (zoom && !q.get("studio")) { const add = (rel, href, as) => { const l = document.createElement("link"); l.rel = rel; l.href = href; if (as) l.as = as; document.head.appendChild(l); };
+    add("preload", "slayers/zoom/embed.html?v=20261218zphone1", "document");
+    add("modulepreload", "slayers/zoom/embed.js?v=20261218zphone1");
+    add("modulepreload", "slayers/zoom/vendor/maplibre-gl.mjs");
+    add("preload", "slayers/zoom/data/towns.json", "fetch"); } } catch (e) {}
+</script>
 <style>
 @font-face{font-family:Montserrat;src:url(fonts/Montserrat-sub.woff2) format("woff2"),url(fonts/Montserrat.ttf) format("truetype");font-weight:100 900}
 html,body{margin:0;background:#15171c;color:#f4f2ee;font:14px Montserrat,system-ui,sans-serif}
@@ -138,7 +147,7 @@ table.pf td small.el{color:#a7abb3;font-weight:500;font-size:11px}table.pf td.fz
 </div>
 <div id="wrap"><canvas id="map"></canvas><div id="tip" hidden></div></div>
 <div id="dock"></div>
-<script src="viewer.js?v=20261218ztowns1"></script>
+<script src="viewer.js?v=20261218zphone1"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>

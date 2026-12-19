@@ -115,6 +115,7 @@ try { cam = JSON.parse((camTab != null ? camTab : localStorage.getItem(CAMK)) ||
 if (camTab == null) try { sessionStorage.setItem(CAMK, JSON.stringify(cam)); } catch (e) { /* private mode */ }
 const map = new maplibregl.Map({ container: "map", style, minZoom: NA_MINZ, maxZoom: 12.5, attributionControl: false, fadeDuration: 180, renderWorldCopies: true, dragRotate: false, pitchWithRotate: false,
   canvasContextAttributes: { preserveDrawingBuffer: true }, // Save image reads the map canvas
+  ...(!frame && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && (devicePixelRatio || 1) > 2 ? { pixelRatio: 2 } : {}), // 12-18 phone perf: 3x phones draw the GL map at 2x
   ...(cam && isFinite(cam.z) ? { center: cam.c, zoom: cam.z } : { bounds: frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3], fitBoundsOptions: { padding: 10 } }) });
 const FULLB = frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3];
 // the zoom at which the whole state fits this frame (the opening view): beyond it (zoomed out) only major cities, no shields / passes / peaks / road lines
@@ -362,6 +363,7 @@ async function apply(z) {
   header(z); setTownNumbers(); map.triggerRepaint();
   window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, grid: md.grid, w: G.w, h: G.h, mate: mate ? mate.run + " F+" + mate.f : null, ready: true };
   window.__zoomCommit = { f: z.f, key, t: performance.now() };   // test hook: what the screen shows and when it was switched
+  try { requestAnimationFrame(() => { try { parent.__zoomFirstPaint && parent.__zoomFirstPaint(); } catch (e) {} }); } catch (e) {}   // 12-18 phone perf: the page can start the background run download after the first frame
   prefetch(z);
 }
 
@@ -799,7 +801,10 @@ map.on("mousemove", e => {
 map.on("mouseout", () => { $("tip").style.display = "none"; });
 
 // ---- Town labels (pilot layout, unchanged: zoom-stable sides, big cities only at continental zoom)
-const TWN = (await fj("data/towns.json")).towns;
+// 12-18 phone perf: the four place files are fetched together instead of one after the other (same data, same order below)
+const [TWNJ, POISJ, MOREJ, USPJ] = await Promise.all([fj("data/towns.json"), fj("data/places.json"),
+  fj("data/places_more.json" + RDV).catch(() => ({ places: [] })), fj("data/places_us.json" + RDV).catch(() => ({ places: [] }))]);
+const TWN = TWNJ.towns;
 // 12-10 (Benjamin: Vancouver, Kennewick, Richland, Pasco, Bremerton, Centralia must show at the WA view): the Tri-Cities label is replaced by its three towns (each on its own side of the
 // dot so they do not overlap), Bremerton and Centralia (Chehalis moves below it) are reference towns, and any town of 100,000+ is a main town (it also shows at the regional view when it has room, biggest first).
 for (const t of TWN) {
@@ -814,16 +819,16 @@ for (const t of TWN) {
 TWN.splice(TWN.findIndex(t => t.n === "Tri-Cities"), 1);
 // 12-09 11:15 AM (Benjamin): mountain passes (the regular WA maps' 12 italic plum passes) and major peaks (the alert maps' WA_PEAKS), placed AFTER
 // the towns in the same zoom-stable layout, so town placement is unchanged and these follow the same no-flicker rules.
-const POIS = (await fj("data/places.json")).places;
+const POIS = POISJ.places;
 POIS.forEach(q => { if (q.kind === "pass" && !/\bpass$/i.test(q.n)) q.n += " Pass"; });   // 12-09 PM (Benjamin): pass names end in "Pass" (Snoqualmie Pass, Stevens Pass ...), never doubled
 POIS.forEach(q => TWN.push(Object.assign({ poi: q.kind }, q)));
 // 12-09 2 PM (Benjamin): more place names as you zoom in: smaller towns / suburbs (GeoNames, Washington) and Seattle-area neighbourhoods, in zoom tiers (fz). Laid out AFTER every town / pass / peak,
 // so the base towns and their placement are exactly as before; same zoom-stable no-flicker rule. data/places_more.json by tools/fast/build_zoom_places.py (never Stimson Crossing / Shaker Church).
-const MORE = await fj("data/places_more.json" + RDV).then(j => j.places, () => []);
+const MORE = (MOREJ && MOREJ.places) || [];
 MORE.forEach(q => TWN.push(q.kind === "mj" ? Object.assign({ side: "r" }, q) : Object.assign({ sm: 1 }, q)));
 // 12-10 (Benjamin: "city names ... everywhere meaning all of the states"): US towns of 10,000+ outside the Pacific NW set (GeoNames, data/places_us.json, tools/fast/zoom_us_build/places_us_build.py): big cities (150k+) at normal size
 // from zoom 4.6 / 5.2, the rest in the smaller extra tier from 5.8 / 6.3 / 6.9 / 7.5; 1M+ cities are continental-view cities. Laid out AFTER everything else, so the Pacific NW placement is unchanged.
-const USP = await fj("data/places_us.json" + RDV).then(j => j.places, () => []);
+const USP = (USPJ && USPJ.places) || [];
 USP.forEach(q => { if (q.fz) q.fz += AREAADJ; });
 USP.forEach(q => TWN.push(q.kind === "mj" ? Object.assign({ side: "r", us: 1 }, q) : q.fz <= 5.4 ? Object.assign({ us: 1 }, q) : Object.assign({ sm: 1, us: 1 }, q)));   // "mj" = big cities for the continental view (a town like the others)
 // 12-09 PM (Benjamin): zoomed out wider than the state, only major cities (and no passes / peaks); the smaller towns come in as he zooms in to the state and beyond
@@ -1424,7 +1429,14 @@ function phonePassFix() {
   if (RT.sides && Math.abs(z - ZPASS) <= 0.05) {
     // the title block / key can still grow after the first placement (web font, product title): redo it when they change
     const sig = [HDR.l, HDR.t, HDR.r, HDR.b].concat(KEYTOWN.flat()).map(v => Math.round(v)).join(",");
-    if (sig !== RT.sig && ++RT.redos < 6) { RT.done = false; RT.sides = null; } else return;
+    if (sig === RT.sig) return;
+    // 12-18 phone perf: an hour step only changes the title text, so the title block width moves by a few px (144 -> 147).
+    // That is not a layout change: keep the placement (after a pan a redo could not find a clean layout and searched 300,000
+    // combinations twice, freezing the map for seconds). A real change (font swap, rotation, product with a different key) still redoes it.
+    const hv = [HDR.l, HDR.t, HDR.r, HDR.b].concat(KEYTOWN.flat()), pv = RT.hv || [];
+    const small = pv.length === hv.length && hv.every((v, i) => Math.abs(v - pv[i]) <= 6);
+    if (small) { RT.sig = sig; return; }
+    if (++RT.redos < 6) { RT.done = false; RT.sides = null; } else return;
   } else if (RT.done) return;
   if (!named.every(t => t.el || t.code)) return;
   for (const t of named) if (!t.el && t.code) mkTown(t);
@@ -1456,15 +1468,28 @@ function phonePassFix() {
       for (const q of placed) if (ov(b, q)) cc += area(b, q) + 150;
       markers.forEach((m, j) => { if (j !== k && ov(b, m)) cc += 80; });
       return cc; };
+    const tS = performance.now(); let over = false;   // 12-18 phone perf: strict budget so the search can never lock the main thread
     const rec = (k, cost) => {
       if (best && cost >= best.cost) return;
+      if (over) return;
       if (++nodes > 300000) return;
+      if (nodes > 1500 && (nodes & 63) === 0 && performance.now() - tS > 30) { over = true; RT.cut = (RT.cut || 0) + 1; return; }
       if (k === inFrame.length) { best = { cost, pick: placed.slice() .map(x => x.c) }; return; }
       const t = inFrame[k];
       const scored = list.map(c => [self(t, c, k), c]).sort((a, b) => a[0] - b[0]);
       for (const [cc, c] of scored) { placed.push(Object.assign(box(t, c), { c })); rec(k + 1, cost + cc); placed.pop(); if (best && best.cost < 0.5) return; }
     };
-    rec(0, 0); return best;
+    rec(0, 0);
+    if (!best) {   // budget ran out before any full layout: greedy, most constrained pass first (same cost rules)
+      const left = new Set(inFrame.map((_, k) => k)), pick = [];
+      while (left.size) { let bk = -1, bc = null, bs = Infinity;
+        for (const k of left) { let lk = Infinity, lq = null; for (const c of list) { placed.length = 0; for (const x of pick) placed.push(x); const cc = self(inFrame[k], c, k); if (cc < lk) { lk = cc; lq = c; } }
+          if (lk < bs) { bs = lk; bc = lq; bk = k; } }
+        placed.length = 0; for (const x of pick) placed.push(x); pick.push(Object.assign(box(inFrame[bk], bc), { c: bc })); left.delete(bk); }
+      placed.length = 0;
+      best = { cost: Infinity, pick: pick.map(x => x.c) };
+    }
+    return best;
   };
   const withSh = list => { const out = []; for (const [ox, oy] of SH) for (const c of list) out.push({ c, ox, oy }); return out; };
   let best;
@@ -1492,10 +1517,11 @@ function phonePassFix() {
         for (let i = 0; i < all.length; i++) { let cc = SC[k][i]; for (let j = 0; j < N; j++) if (!left.has(j) && j !== k) cc += pairCost(k, i, j, pick[j]); if (cc < 0.5) cnt++; if (cc < lk) { lk = cc; li = i; } }
         if (cnt < bn || (cnt === bn && lk < bc)) { bn = cnt; bc = lk; bk = k; bi = li; } }
       pick[bk] = bi; left.delete(bk); }
-    let bestPick = pick.slice(), bestCost = total(), steps = 0;
+    let bestPick = pick.slice(), bestCost = total(), steps = 0; const tL = performance.now();
     const dfs = (depth = 0) => {
       if (depth > 7) return;
       if (bestCost < 0.5 || ++steps > 60000) return;
+      if (steps > 400 && (steps & 63) === 0 && performance.now() - tL > 30) return;   // 12-18 phone perf: time budget
       let k = -1; for (let q = 0; q < N; q++) if (clash(q)) { k = q; break; }
       if (k < 0) { const c = total(); if (c < bestCost) { bestCost = c; bestPick = pick.slice(); } return; }
       const old = pick[k], opts = [];
@@ -1513,6 +1539,7 @@ function phonePassFix() {
   }
   RT.done = true;
   RT.sig = [HDR.l, HDR.t, HDR.r, HDR.b].concat(KEYTOWN.flat()).map(v => Math.round(v)).join(",");
+  RT.hv = [HDR.l, HDR.t, HDR.r, HDR.b].concat(KEYTOWN.flat());
   if (!best) return;
   RT.sides = new Map(inFrame.map((t, k) => [t, best.pick[k].c]));
   RT.off = new Map(inFrame.map((t, k) => [t, [best.pick[k].ox || 0, best.pick[k].oy || 0]]));
@@ -1560,7 +1587,8 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
     const [over, TI, SI] = await Promise.all([fj("data/us/roads_over.json" + RDV), fj("data/us/index.json" + RDV), fj("shields/shields_index.json" + RDV)]);
     if (rm) { try { rm.remove(); } catch (e) { /* never created */ } rm = null; rmEl.innerHTML = ""; }
     rm = new maplibregl.Map({ container: rmEl, style: { version: 8, sources: {}, layers: [] }, interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: true, minZoom: NA_MINZ, maxZoom: 12.5,
-      center: map.getCenter(), zoom: map.getZoom(), canvasContextAttributes: { preserveDrawingBuffer: true } });
+      center: map.getCenter(), zoom: map.getZoom(), canvasContextAttributes: { preserveDrawingBuffer: true },
+      ...(!frame && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && (devicePixelRatio || 1) > 2 ? { pixelRatio: 2 } : {}) });
     await new Promise(r => rm.loaded() ? r() : rm.once("load", r));
     const syncR = () => rm.jumpTo({ center: map.getCenter(), zoom: map.getZoom() });
     map.on("move", syncR); map.on("resize", () => { rm.resize(); syncR(); }); rm.resize(); syncR(); setRoadMask();
