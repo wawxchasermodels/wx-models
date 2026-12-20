@@ -65,6 +65,18 @@ class TestKucheraSanity(unittest.TestCase):
         r_rrfsna = _FakeReader("rrfsna", tk_35, apcp_mm=25.4, asnow_m=0.0, csnow=1.0)
         self.assertEqual(float(FE._kinc(r_rrfsna, "rrfsna")[0, 0]), 0.0)
 
+    def test_rrfs_wet_lowland_snow_not_capped_at_asnow_over_10(self):
+        # 12-20 WBWP-221: RRFS ASNOW is a variable-ratio snowfall depth. Near-freezing lowland snow at ~5:1 (1.0 in liquid -> 5 in
+        # ASNOW) must use the full 1.0 in of precip as snow water, NOT ASNOW/10 = 0.5 in. At 28 F the ratio is ~12.2, so ~12.2 in.
+        tk_28 = (28.0 - 32.0) * 5.0 / 9.0 + 273.15
+        for m in ("rrfs", "rrfsna"):
+            R = _FakeReader(m, tk_28, apcp_mm=25.4, asnow_m=5 * 0.0254, csnow=1.0)
+            out = float(FE._kinc(R, m)[0, 0])
+            self.assertAlmostEqual(out, 12.2, delta=0.4, msg=f"{m} wet-snow Kuchera capped by ASNOW/10: got {out:.2f}, expected ~12.2")
+        # ...but hours where the model's ASNOW does not grow stay 0 (rain), even with precip.
+        R = _FakeReader("rrfs", tk_28, apcp_mm=25.4, asnow_m=0.0, csnow=0.0)
+        self.assertEqual(float(FE._kinc(R, "rrfs")[0, 0]), 0.0)
+
     def test_aifs_mm_scaling(self):
         # AIFS sf is kg/m2 (mm), 25.4 mm = 1 in SWE; at 28F (~12.2:1) should give ~12.2 in (NOT 12200 in!)
         tk_28 = (28.0 - 32.0) * 5.0 / 9.0 + 273.15

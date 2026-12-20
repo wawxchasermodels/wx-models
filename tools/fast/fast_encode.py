@@ -510,8 +510,8 @@ def _hrrr_swe_inc(R):
     return r
 def _rrfs_swe_inc(R, m):
     """12-19 Kuchera fix: RRFS snow water (in) in this output interval, gated by the model's own accumulated snowfall
-    ASNOW (0-N hour acc) increment so rain/mix hours where ASNOW=0 never produce phantom Kuchera snow. Bounded by
-    both interval APCP and ASNOW/10."""
+    ASNOW (0-N hour acc) increment so rain/mix hours where ASNOW=0 never produce phantom Kuchera snow. The snow water is the
+    interval APCP (12-20: no longer capped at ASNOW/10, because RRFS ASNOW is a variable-ratio depth)."""
     k = "_inc_rrfs_swe"
     if k in R.cache: return R.cache[k]
     import menu_maps as M
@@ -521,7 +521,12 @@ def _rrfs_swe_inc(R, m):
         prev = 0.0 if s0 == 0 else np.asarray(M.Reader(R.m, R.c, s0).acc0("ASNOW:surface")[2], float) / 0.0254
         das = np.clip(np.nan_to_num(now - prev, nan=0.0), 0.0, None)
         ap = _inc(R, m, "tp")
-        r = np.where(das > 0.001, np.minimum(ap, das / 10.0), 0.0)
+        # 12-20 WBWP-221 (Benjamin: "Ours should match WeatherBELL's numbers"): RRFS ASNOW is the model's own snowfall DEPTH with a
+        # variable snow-to-liquid ratio (about 4-7:1 in the near-freezing lowlands, 13-16:1 in the cold Cascades), not 10:1. Dividing the
+        # ASNOW increment by 10 therefore treated wet lowland snow as partly rain and cut Puget Sound Kuchera by about 40%
+        # (RRFS 06Z 12-20 F24 Seattle 6.7 in vs WeatherBELL 10.6-12.2). Keep the ASNOW gate (rain hours with ASNOW=0 stay 0) and use the
+        # interval precipitation as the snow water, like WeatherBELL and like HRRR (WEASD) / ECMWF (sf) snow water.
+        r = np.where(das > 0.001, ap, 0.0)
     except Exception as e:
         print(f"[kinc] {R.m} ASNOW unavailable at F{R.s} ({e}); falling back to APCP x CSNOW", flush=True)
         r = _inc(R, m, "tp") * (np.asarray(R._idx(M_NO("csnow"), R.url)[2], float) > 0.5)
