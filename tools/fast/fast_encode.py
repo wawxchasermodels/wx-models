@@ -452,21 +452,66 @@ def _inc(R, m, what):
         now = np.asarray(R.st.field(what)[2], float) * uf
         prev = 0.0 if s0 == 0 else np.asarray(TM.Step(R.m, R.c, s0).field(what)[2], float) * uf
     R.cache[k] = r = np.clip(now - prev, 0, None); return r
-def _tmax_col(R, m):   # warmest of 2 m, 925, 850, 700 and 500 mb (K), for the Kuchera ratio
+def _tmax_col(R, m):   # warmest of 2 m and above-ground 925, 850, 700 and 500 mb (K), for the Kuchera ratio
     t = np.asarray(R.f("t2m")[2], float)
-    for lev in (925, 850, 700, 500): t = np.maximum(t, np.asarray(R.f(f"T:{lev}")[2], float))
+    try: sp = np.asarray(R.f("sp")[2], float)
+    except KeyError: sp = None
+    for lev in (925, 850, 700, 500):
+        tl = np.asarray(R.f(f"T:{lev}")[2], float)
+        if sp is not None: tl = np.where(sp >= lev * 100.0, tl, -np.inf)
+        t = np.maximum(t, tl)
     return t
+def _hrrr_swe_inc(R):
+    """12-19 Kuchera fix: HRRR snow water (in) in this output interval = run-total accumulated snowfall water
+    WEASD (0-N hour acc) now minus at the previous step, like the old site's HRRR Kuchera (menu_maps). APCP x CSNOW counted
+    melting / mixed rain in snow-flagged hours as snow. Falls back to APCP x CSNOW if the WEASD record is missing."""
+    k = "_inc_weasd"
+    if k in R.cache: return R.cache[k]
+    import menu_maps as M
+    try:
+        s0 = _prev_step(R.m, R.c, R.s)
+        now = np.asarray(R.acc0("WEASD:surface")[2], float) / 25.4
+        prev = 0.0 if s0 == 0 else np.asarray(M.Reader(R.m, R.c, s0).acc0("WEASD:surface")[2], float) / 25.4
+        r = np.clip(np.nan_to_num(now - prev, nan=0.0), 0, None)
+    except Exception as e:
+        print(f"[kinc] hrrr WEASD unavailable at F{R.s} ({e}); falling back to APCP x CSNOW", flush=True)
+        r = _inc(R, "hrrr", "tp") * (np.asarray(R._idx(M_NO("csnow"), R.url)[2], float) > 0.5)
+    R.cache[k] = r
+    return r
+def _rrfs_swe_inc(R, m):
+    """12-19 Kuchera fix: RRFS snow water (in) in this output interval, gated by the model's own accumulated snowfall
+    ASNOW (0-N hour acc) increment so rain/mix hours where ASNOW=0 never produce phantom Kuchera snow. Bounded by
+    both interval APCP and ASNOW/10."""
+    k = "_inc_rrfs_swe"
+    if k in R.cache: return R.cache[k]
+    import menu_maps as M
+    try:
+        s0 = _prev_step(R.m, R.c, R.s)
+        now = np.asarray(R.acc0("ASNOW:surface")[2], float) / 0.0254
+        prev = 0.0 if s0 == 0 else np.asarray(M.Reader(R.m, R.c, s0).acc0("ASNOW:surface")[2], float) / 0.0254
+        das = np.clip(np.nan_to_num(now - prev, nan=0.0), 0.0, None)
+        ap = _inc(R, m, "tp")
+        r = np.where(das > 0.001, np.minimum(ap, das / 10.0), 0.0)
+    except Exception as e:
+        print(f"[kinc] {R.m} ASNOW unavailable at F{R.s} ({e}); falling back to APCP x CSNOW", flush=True)
+        r = _inc(R, m, "tp") * (np.asarray(R._idx(M_NO("csnow"), R.url)[2], float) > 0.5)
+    R.cache[k] = r
+    return r
 def _kinc(R, m):
     """Kuchera snowfall (in) in this output interval: snow water x ratio, ratio = 12 + (271.16 - Tmax) (x2 below 271.16 K), Tmax =
     warmest of 2 m / 925 / 850 / 700 / 500 mb. Snow water: ECMWF sf; NOAA precip where the categorical snow flag is set.
     (old site: Kuchera snow; Benjamin: Kuchera for the Cascade passes)"""
     # 12-16 (Benjamin t4166u "Yes", Kuchera for AIFS): + aifs, same formula as IFS; AIFS open data has sf + 2 m / 925 / 850 / 700 / 500 mb T
     # (6-hourly steps, so each increment is the 6 h snow water x the ratio at the end of the step).
-    if m not in ("hrrr", "rrfs", "gfs", "ifs", "aifs"): raise KeyError("kinc")
+    if m not in ("hrrr", "rrfs", "rrfsna", "gfs", "ifs", "aifs"): raise KeyError("kinc")
     if m in ("ifs", "aifs"): swe = _inc(R, m, "sf")
+    elif m == "hrrr": swe = _hrrr_swe_inc(R)
+    elif m in ("rrfs", "rrfsna"): swe = _rrfs_swe_inc(R, m)
     else: swe = _inc(R, m, "tp") * (np.asarray(R._idx(M_NO("csnow"), R.url)[2], float) > 0.5)
     tm = _tmax_col(R, m); d = 271.16 - tm
-    ratio = np.clip(np.where(d > 0, 12 + 2 * d, 12 + d), 0, 40)
+    # 12-19 Kuchera fix: official Kuchera branches (NOAA VLab): 2x slope on the WARM side (Tmax > -2 C), 1x on the cold side.
+    # The old line doubled the cold side instead, inflating near-freezing lowland ratios (~9-10:1 instead of ~6:1).
+    ratio = np.clip(np.where(tm > 271.16, 12.0 + 2.0 * d, 12.0 + d), 0.0, 30.0)
     return swe * ratio
 def _fzinc(R, m):
     """Freezing rain (in of water) in this output interval: precip where the type is freezing rain / drizzle."""
