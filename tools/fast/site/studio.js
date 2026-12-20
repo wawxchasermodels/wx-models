@@ -960,7 +960,7 @@ function renderAlert(k, frO) {
   c.save(); sharpShadow(c, k);
   const pw = pill(c, x, y, "ALERTS", Math.round(f.run * 0.95), "#7c3aed", "#fff");
   c.font = `600 ${f.run}px Montserrat`; c.fillStyle = "#c9ced8"; c.fillText("NWS \u00b7 Washington", x + pw + 14, y + f.run * 1.08);
-  y += f.run * 1.55 + f.title * 1.02; c.font = `800 ${f.title}px Montserrat`; c.fillStyle = "#fff"; c.fillText(I.title, x, y);
+  y += f.run * 1.55 + f.title * 1.02; c.font = `800 ${f.title}px Montserrat`; c.fillStyle = "#fff"; c.fillText("All Alerts", x, y);   // 12-20 (WBWP-213, Benjamin: "when I select individual alerts, don't have them list on the top on active alerts"): top title always "All Alerts"; selected types stay in the bottom legend pills. I.title (selected names) still names the PNG file.
   y += f.day * 1.3; c.font = `800 ${f.day}px Montserrat`; c.fillStyle = "#ffc24d"; c.fillText(I.when, x, y);
   const headBot = y + f.day * 0.45;
   c.restore();
