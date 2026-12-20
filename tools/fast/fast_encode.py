@@ -197,6 +197,27 @@ def kuchera_ratio(tmax):
     tmax = np.asarray(tmax, float)
     return np.clip(np.where(tmax > 271.16, 12 + 2 * (271.16 - tmax), 12 + (271.16 - tmax)), 0, None)
 SPAG_LEVELS = (5520, 5760)   # 552 / 576 dam member lines (trough / ridge)
+
+def _ens_member_blob(TM, url, rng, tries=4):
+    """One ECMWF ENS / AIFS ENS member byte range. TM.get already walks the Google / AWS / ECMWF mirrors; this retries the
+    whole walk on transient errors (including truncated reads) so one dropped member does not wipe the field for the step."""
+    import http.client
+    last = None
+    for k in range(tries):
+        try:
+            blob = TM.get(url, rng)
+            if not blob or len(blob) < 8: raise RuntimeError(f"short member message ({0 if not blob else len(blob)} bytes)")
+            return blob
+        except Exception as e:
+            last = e
+            if getattr(e, "code", None) == 404: raise   # not out yet: the cycle retries the step later
+            msg = str(e)
+            transient = isinstance(e, (TimeoutError, ConnectionError, OSError, http.client.IncompleteRead, RuntimeError)) or any(
+                s in msg for s in ("503", "502", "500", "429", "timed out", "reset", "Incomplete", "EOF"))
+            if not transient or k == tries - 1: raise
+            time.sleep(1.5 * (k + 1))
+    raise last
+
 class EpsReader:
     """ECMWF ENS / AIFS ENS step: downloads the 50 member messages (HTTP ranges) and keeps running sums for 2 m temp and 500 mb
     height, plus (stage 4 extras) precip / snow / gust mean + 90th percentile, MSLP and 850 mb temp means, MUCAPE chance >= 500,
@@ -209,7 +230,7 @@ class EpsReader:
         url, zp, zs = ENS_SRC[kind]; base = url.format(d=f"{c:%Y%m%d}", h=c.hour, s=s)
         idx = [json.loads(l) for l in TM.get(base + ".index").decode().splitlines()]
         mem = [x for x in idx if x.get("type") in ("pf", "cf")]
-        def fetch(x): return x, TM.get(base + ".grib2", (x["_offset"], x["_offset"] + x["_length"] - 1))
+        def fetch(x): return x, _ens_member_blob(TM, base + ".grib2", (x["_offset"], x["_offset"] + x["_length"] - 1))
         def decode(blob):
             self.bytes += len(blob); g = ec.codes_new_from_message(blob)
             ni, nj = ec.codes_get(g, "Ni"), ec.codes_get(g, "Nj")
@@ -250,8 +271,17 @@ class EpsReader:
                     if len(xs) >= 40: break
                 if len(xs) < 40: continue
                 if kind == "aens" and name in ("tp", "sf"): sc = sc / 1000.0   # AIFS ENS precip / snow water come in kg/m2 (mm), IFS ENS in m
-                try: st = np.stack([self._crop(decode(blob) * sc + off).astype(np.float32) for x, blob in ex.map(fetch, xs)])
-                except Exception as e: print(f"{kind} f{s:03d} {name}: {str(e)[:100]}", flush=True); continue
+                st = None; last_e = None
+                for attempt in range(3):   # 12-19: retry the whole member stack; never publish a step that silently dropped this field
+                    try:
+                        st = np.stack([self._crop(decode(blob) * sc + off).astype(np.float32) for x, blob in ex.map(fetch, xs)])
+                        break
+                    except Exception as e:
+                        last_e = e
+                        print(f"{kind} f{s:03d} {name}: attempt {attempt + 1}/3 failed ({str(e)[:100]})", flush=True)
+                        time.sleep(2 * (attempt + 1))
+                if st is None:
+                    raise RuntimeError(f"{kind} f{s:03d} {name}: member fetch failed after retries ({last_e})")
                 if name in ("tp", "sf"): st = np.clip(st, 0, None)
                 if name == "tcc" and float(np.nanmax(st)) <= 1.01: st = st * 100.0   # fraction -> %
                 if MP and name in MEM_SCALE:
