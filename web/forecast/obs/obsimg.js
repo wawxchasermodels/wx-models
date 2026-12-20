@@ -25,7 +25,7 @@
      the same MRMS base reflectivity frames / loop, recoloured by precipitation type with the chase overlay's precip-type colours
      (rain greens -> yellow / red, snow blues, Mixed pinks / purples; light -> heavy). Type = NOAA/NWS NCEP MRMS precipitation type
      WMS https://opengeo.ncep.noaa.gov/geoserver/conus/conus_pcpn_typ/ows (every 2 min, ~2 h kept, CORS "*"), fetched for the same box,
-     size and time as each reflectivity frame (nearestValue picks the closest type scan). Cool stratiform (cyan) = Mixed, as on the
+     size and time as each reflectivity frame (nearestValue picks the closest type scan). 12-19 (Benjamin pt4284u): cool stratiform (cyan) is cool stratiform rain = Rain, no longer Mixed as on the
      chase overlay. The recolour is a WebGL pass (reflectivity colour -> intensity level via a lookup texture built from the MRMS
      colour scale, type colour -> rain / snow / Mixed), so no per-pixel CPU work. A frame whose type image is missing, late or empty is
      drawn as plain reflectivity. Radar and Precip type are two views of one radar loop (never both on).
@@ -595,7 +595,7 @@ const ObsImg = (() => {
         float k=0.;
         if(flagged){float ds=d2(p.rgb,vec3(200.,200.,200.)/255.),dm=d2(p.rgb,vec3(110.,255.,255.)/255.);
           float dr=min(min(d2(p.rgb,vec3(4.,80.,164.)/255.),d2(p.rgb,vec3(255.,51.,51.)/255.)),min(d2(p.rgb,vec3(160.,0.,160.)/255.),min(d2(p.rgb,vec3(0.,255.,0.)/255.),d2(p.rgb,vec3(0.,140.,0.)/255.))));
-          if(ds<=dm&&ds<=dr){k=2.;}else if(dm<=dr){k=1.;}}   // snow grey -> snow, cool stratiform cyan -> Mixed, everything else -> rain
+          if(ds<=dm&&ds<=dr){k=2.;}}   // 12-19: snow grey -> snow, everything else -> rain (MRMS cool stratiform cyan = cool stratiform RAIN, surface temp <= 5 C, not a mix)
         float a=min(1.,.66+.024*lv)*alpha;
         vec3 o=ramp(k,lv);gl_FragColor=vec4(o*a,a);return;}
       gl_FragColor=vec4(c.rgb*c.a*alpha*fa,c.a*alpha*fa);}`;
