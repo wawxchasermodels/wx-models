@@ -132,7 +132,8 @@ const ZFULL = (() => { try { return map.cameraForBounds(FULLB, { padding: 10 }).
 window.__zfull = ZFULL;
 map.touchZoomRotate.disableRotation();
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-map.on("moveend", () => { try { const c = map.getCenter(), v = JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom() }); sessionStorage.setItem(CAMK, v); localStorage.setItem(CAMK, v); } catch (e) { /* private mode */ } });
+let CAMHOLD = false;   // 12-22: set while the pass planning briefly uses the default camera, so the saved camera is not overwritten
+map.on("moveend", () => { if (CAMHOLD) return; try { const c = map.getCenter(), v = JSON.stringify({ c: [c.lng, c.lat], z: map.getZoom() }); sessionStorage.setItem(CAMK, v); localStorage.setItem(CAMK, v); } catch (e) { /* private mode */ } });
 window.__map = map;
 let mapIsLoaded = false; map.once("load", () => { mapIsLoaded = true; });   // 12-10: the load event used to be missed when it fired before the (late) listener below was attached
 window.__zoomReset = () => { try { localStorage.removeItem(CAMK); sessionStorage.removeItem(CAMK); } catch (e) {} map.fitBounds(frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3], { padding: 10, duration: 0 }); };
@@ -960,6 +961,13 @@ if (ZPASS < ZTOWN - 1e-6) {
   const ov = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   const area = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
   const named = TL.filter(t => t.poi === "pass" && POI_NAMED.test(t.n));
+  // 12-22 (Benjamin 9:52 PM PT: Zoomable blank and frozen on his iPhone): the screen obstacles below (title, zoom buttons, frame edges) are
+  // turned into map positions through the CURRENT camera. When the page opened on a saved camera zoomed in past about 5.75 on a phone they
+  // landed elsewhere, no placement was free of cost, and the side search below exploded (about a minute of frozen page, menus dead).
+  // Plan the passes on the default whole-state opening camera, the view this planning was made for, then put the saved camera back.
+  const camBack = (cam && isFinite(cam.z)) ? { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() } : null;
+  if (camBack) { CAMHOLD = true; try { map.fitBounds(FULLB, { padding: 10, duration: 0 }); } catch (e) { /* keep current camera */ } }
+  try {   // 12-22: the saved camera is put back even if the planning throws
   const OB = [];   // title block, colour key, zoom buttons, low-centre cards (iframe px): a pass label under the title is not drawn, and one under the key is hard to read
   { const o = map.getContainer().getBoundingClientRect();
     const he = document.querySelector(".hd"); if (he && he.offsetParent !== null) { const r = he.getBoundingClientRect(); OB.push([r.left - o.left - 4, r.top - o.top - 4, r.right - o.left + 4, r.bottom - o.top + 4, 6]); }
@@ -981,8 +989,9 @@ if (ZPASS < ZTOWN - 1e-6) {
     const OBz = OB.map(q => { const a = wpt(q[0], q[1]), c = wpt(q[2], q[3]); return [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1]), q[4]]; });
     for (const o of TL) if (!todo.includes(o) && drawn(o, z)) { let c = codeOfLow(o, z); if (o.poi === "pass" && PASSLOW.has(o) && z < startOf(o) - 1e-6) c = passLowCode(o, z) || c; if (c) occ.push([bx(o, c, sc), dt(o, sc), o.poi ? 1 : 4]); }
     const cands = todo.map(t => { const pref = t.side && ORDER.includes(t.side) ? t.side : "r"; return [pref, ...ORDER.filter(c => c !== pref)]; });
+    let cappedRun = false;
     const run = lists => {
-      let best = null, nodes = 0;
+      let best = null, nodes = 0, capped = false; cappedRun = false;   // 12-22: capped = the node budget ran out (see rec)
       const boxes = [];
       const selfCost = (k, c) => { const t = todo[k], b = bx(t, c, sc), d = dt(t, sc); let cc = 0;
         for (const [q, qd, w] of occ) { if (ov(b, q)) cc += w * area(b, q) + 40 * w; if (ov(b, qd)) cc += 60; if (ov(d, q)) cc += 10; }
@@ -992,18 +1001,36 @@ if (ZPASS < ZTOWN - 1e-6) {
         return cc; };
       const rec = (k, cost) => {
         if (best && cost >= best.cost) return;
-        if (++nodes > 400000) return;
+        // 12-22 (Benjamin 9:52 PM PT: Zoomable blank and frozen on his iPhone): this budget only returned from the current
+        // call, so the parent calls kept trying every other side and the search ran on for tens of millions of nodes (about a minute
+        // of frozen page on a phone). It now stops the whole search. The budget is only reached when the page opens on a saved
+        // camera zoomed in past about 5.75 on a phone, where the screen obstacles land elsewhere; the default opening view never reaches it.
+        if (++nodes > 400000) { capped = true; return; }
+        if (capped) return;
         if (k === todo.length) { best = { cost, pick: boxes.map(x => x[2]) }; return; }
         const t = todo[k];
         const scored = lists[k].map(c => [selfCost(k, c), c]).sort((x, y) => x[0] - y[0]);
-        for (const [cc, c] of scored) { boxes.push([bx(t, c, sc), dt(t, sc), c]); rec(k + 1, cost + cc); boxes.pop(); if (best && best.cost === 0) return; }
+        for (const [cc, c] of scored) { boxes.push([bx(t, c, sc), dt(t, sc), c]); rec(k + 1, cost + cc); boxes.pop(); if (capped || (best && best.cost === 0)) return; }
       };
       rec(0, 0);
+      if (capped) cappedRun = true;
       return best;
     };
     let best = run(cands);
-    if (!best || best.cost > 0) { const b2 = run(cands.map(l => l.concat(ORDER2.slice(8)))); if (b2 && (!best || b2.cost < best.cost)) best = b2; }
-    return best ? best.pick : todo.map(() => "r");
+    // 12-22: when the budget ran out, keep the best placement found (or a greedy one) instead of starting the larger second search
+    if (!cappedRun && (!best || best.cost > 0)) { const b2 = run(cands.map(l => l.concat(ORDER2.slice(8)))); if (b2 && (!best || b2.cost < best.cost)) best = b2; }
+    if (best) return best.pick;
+    // 12-22: budget ran out before any full placement: each pass in turn takes the cheapest side against the passes placed before it
+    { const pick = [], gb = [];
+      const gcost = (k, c) => { const t = todo[k], b = bx(t, c, sc), d = dt(t, sc); let cc = 0;
+        for (const [q, qd, w] of occ) { if (ov(b, q)) cc += w * area(b, q) + 40 * w; if (ov(b, qd)) cc += 60; if (ov(d, q)) cc += 10; }
+        for (const q of OBz) if (ov(b, q)) cc += q[4] * area(b, q) + 80 * q[4];
+        for (const [q, qd] of gb) { if (ov(b, q)) cc += area(b, q) + 40; if (ov(b, qd)) cc += 60; if (ov(d, q)) cc += 60; }
+        return cc; };
+      for (let k = 0; k < todo.length; k++) { const t = todo[k]; let bc = cands[k][0], bcost = Infinity;
+        for (const c of cands[k]) { const cc = gcost(k, c); if (cc < bcost) { bcost = cc; bc = c; } }
+        gb.push([bx(t, bc, sc), dt(t, sc)]); pick.push(bc); }
+      return pick; }
   };
   for (const z of zs) {
     const todo = named.filter(t => planTo(t) > z + 1e-6);
@@ -1012,6 +1039,7 @@ if (ZPASS < ZTOWN - 1e-6) {
     todo.forEach((t, k) => { const L = PASSLOW.get(t) || []; L.push([z, picks[k]]); PASSLOW.set(t, L); });
   }
   for (const t of named) if (PASSLOW.has(t)) { t.passFrom = planTo(t); if (!t.code) { t.code = PASSLOW.get(t)[0][1]; t.minZ = Infinity; } t.lowZ = Math.min(t.lowZ ?? Infinity, ZPASS); }
+  } finally { if (camBack) { try { map.jumpTo(camBack); } catch (e) { /* ignore */ } CAMHOLD = false; } }
 }
 // 12-10 (Benjamin: Pasco at the WA view on main and both Studio frames, Richland and Centralia on Studio vertical): the reference-town forcing is tied to the zoom when the
 // layout runs, which can be more zoomed in than the WA view, and the ZTOWN floor can push a reference town's first sweep step past that one forcing step. These three reference towns
