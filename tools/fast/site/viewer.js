@@ -1451,7 +1451,10 @@ window.__ptRateText = (D, code, sampler) => {   // "Snow 0.8 in/hr" for a precip
   const c = Math.round(code), ty = c >> 4, a = D && D.prx && D.prx[["rain", "snow", "sleet", "fzra"][ty]]; if (!a || c < 1 || !(c & 15)) return null;
   const v = sampler(a); return v === v ? `${["Rain", "Snow", "Sleet", "Freezing rain"][ty]} ${fmtRate(v)} in/hr` : null; };
 async function productFields(run, pid, f) {
-  const P = allProds(S.man.models[run.split("/")[0]])[pid], key = `${rk(run)}/${pid}/${f}` + (SMOOTH_PIDS.test(pid) && S.smooth ? "/sm" : "");
+  const P = (allProds(S.man.models[run.split("/")[0]]) || {})[pid], key = `${rk(run)}/${pid}/${f}` + (SMOOTH_PIDS.test(pid) && S.smooth ? "/sm" : "");
+  // 12-22: a draw that started before a tab change settled can pair the old run with the new product (HRRR run + waves, seen as the red
+  // "Cannot read properties of undefined (reading 'fields')" on Waves -> Washington). That hour has no map for this pair: treat it as no data.
+  if (!P) throw new Error("nodata:noprod");
   if (S.derived.has(key)) return cacheHit(S.derived, key);
   const p = (async () => {
     const F = {}; for (const n of P.fields) F[n] = await getField(run, n, f);
@@ -1940,6 +1943,7 @@ async function render(lite) {
   catch (e) {
     if (seq !== drawSeq) return;
     if (!String(e && e.message).startsWith("nodata:")) throw e;
+    if (String(e && e.message) === "nodata:noprod") return;   // 12-22: run and product from different tabs (see productFields): draw nothing, the settled state draws next
     S.derived.delete(`${rk(run)}/${pid}/${f}`);
     if (!window.__vjNoJump && !S.dragging) {   // while dragging the slider: no jumping under the finger (it jumps when you let go)
       let alt = null; try { alt = await findHour(run, pid, S.i, dir); } catch (err) { /* network: fall through to the message */ }
@@ -3971,7 +3975,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261222zoom1";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261222zoom2";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);

@@ -85,5 +85,37 @@ body.phone #towns .tw.poi-beach .lab,body.phone #towns .tw.poi-park .lab{-webkit
   <div id="tip"></div><div id="msg"></div>
   <div class="cred" id="cred"></div>
 </div>
-<script type="module" src="embed.js?v=20261222zoom1"></script>
+<script>
+/* 12-22 (Benjamin 9:46 PM PT: Zoomable down on phone): startup watch that does not depend on embed.js. A bad saved zoom spot is cleared
+   before the map reads it; if the map module never starts or fails, a message with a reload button shows instead of a blank frame;
+   if the map has not drawn its weather after 25 s, the same message shows (the map keeps trying underneath). */
+(() => {
+  const KEY = "zoom:cam:" + (new URLSearchParams(location.search).get("frame") || "web");
+  for (const st of [window.sessionStorage, window.localStorage]) {
+    try { const raw = st.getItem(KEY); if (raw == null || raw === "null") continue; const c = JSON.parse(raw);
+      const ok = c && Array.isArray(c.c) && isFinite(c.c[0]) && isFinite(c.c[1]) && Math.abs(c.c[1]) <= 85 && isFinite(c.z) && c.z >= 0 && c.z <= 24;
+      if (!ok) st.removeItem(KEY); } catch (e) { try { st.removeItem(KEY); } catch (e2) {} }
+  }
+  let tries = 0; try { tries = +sessionStorage.getItem("zoom:bootretry") || 0; } catch (e) {}
+  const show = why => {
+    if (window.__zoomReady) return;
+    const m = document.getElementById("msg"); if (!m) return;
+    m.textContent = ""; m.style.display = "block"; m.style.pointerEvents = "auto";
+    const t = document.createElement("div"); t.textContent = "The map did not finish loading."; m.appendChild(t);
+    const b = document.createElement("button"); b.type = "button"; b.textContent = "Reload map";
+    b.style.cssText = "margin-top:8px;padding:6px 14px;border-radius:8px;border:1px solid #6b5a2e;background:#2a2e38;color:#ffd27a;font:700 14px Montserrat,sans-serif";
+    b.onclick = () => { try { sessionStorage.removeItem(KEY); localStorage.removeItem(KEY); sessionStorage.setItem("zoom:bootretry", "0"); } catch (e) {} location.reload(); };
+    m.appendChild(b); m.dataset.why = why;
+  };
+  window.__zoomBootShow = show;
+  addEventListener("error", e => { if (e && e.target && e.target.tagName === "SCRIPT") setTimeout(() => show("script"), 500); }, true);
+  setTimeout(() => {
+    if (window.__zoomReady) { try { sessionStorage.removeItem("zoom:bootretry"); } catch (e) {} return; }
+    if (!window.__map && tries < 1) { try { sessionStorage.setItem("zoom:bootretry", String(tries + 1)); } catch (e) {} location.reload(); return; }
+    show("timeout");
+  }, 25000);
+  const clear = setInterval(() => { if (window.__zoomReady) { clearInterval(clear); const m = document.getElementById("msg"); if (m && m.dataset.why) { m.style.display = "none"; delete m.dataset.why; } try { sessionStorage.removeItem("zoom:bootretry"); } catch (e) {} } }, 1000);
+})();
+</script>
+<script type="module" src="embed.js?v=20261222zoom2"></script>
 </body></html>
