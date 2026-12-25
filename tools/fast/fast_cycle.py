@@ -11,19 +11,15 @@ import fast_encode as FE
 from upload_r2 import client, BUCKET, CT
 
 def avail(m, c, s):
-    import temp_maps as TM, menu_maps as M
-    # 10-31 (Benjamin: "pull ECMWF 9 km 12Z too"): the 9 km source URLs are registered by FE._patch_models, which only ran inside an
-    # encode; when the 0.25 deg run was already complete nothing had encoded yet, so every 9 km cycle read as "no cycle out" (the
-    # 06Z and 12Z 0.1 deg files were on the source). Register them here so the check sees them.
-    FE._patch_models(M)
+    RD = FE.RD
     try:
-        if m in FE.NOAA: u = M.MODELS[m]["url"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
+        if m in FE.NOAA: u = RD.MODELS[m]["url"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
         elif m in ("eps", "aens"): u = FE.ENS_SRC[m][0].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".index"
         elif m == "nbm": u = FE.NBM_URL.format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
-        elif m == "ifsw": u = FE.ESWL_URL.format(d=f"{c:%Y%m%d}", h=c.hour, st="wave", s=s) + ".index"   # 12-01 (Benjamin t3515u): experimental ECMWF swell rides the ECMWF job; its wave file is the source
-        elif m == "gfsw": u = FE.WW3_URL.format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"   # 11-03 NOAA WaveWatch III (GFS-Wave)
-        else: u = TM.MODELS[m]["url"]["sfc"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".index"
-        TM.get(u, (0, 10)); return True
+        elif m == "ifsw": u = FE.ESWL_URL.format(d=f"{c:%Y%m%d}", h=c.hour, st="wave", s=s) + ".index"
+        elif m == "gfsw": u = FE.WW3_URL.format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
+        else: u = RD.EC_MODELS[m]["url"]["sfc"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".index"
+        RD.get(u, (0, 10)); return True
     except Exception: return False
 
 RNG = None   # (lo, hi) from --steps: this job encodes only these forecast hours (12-13-26: the long 00/12Z EPS runs are split in two parallel jobs)
@@ -198,6 +194,15 @@ def main():
             if nxt and avail(m, c, nxt[0]):
                 nxt = [s for s in nxt if avail(m, c, s)] if not avail(m, c, nxt[-1]) else nxt
                 first = not (r0 or {}).get("steps")
+                if not first and not os.path.exists(f"{rd}/_acc_state.npz"):
+                    prev_s = r0["steps"][-1]; pf = prev_s["f"]
+                    for cn in ("kuch", "fzra", "asnow"):
+                        if cn in prev_s.get("ranges", {}) and not os.path.exists(f"{rd}/single/{cn}_f{pf:03d}.png"):
+                            try: s3.download_file(BUCKET, f"runs/{m}/{cyc}/single/{cn}_f{pf:03d}.png", f"{rd}/single/{cn}_f{pf:03d}.png")
+                            except Exception: pass
+                    if not os.path.exists(f"{rd}/single/pts_f{pf:03d}.json"):
+                        try: s3.download_file(BUCKET, f"runs/{m}/{cyc}/single/pts_f{pf:03d}.json", f"{rd}/single/pts_f{pf:03d}.json")
+                        except Exception: pass
                 run, new = FE.steps(m, cyc, nxt, D, W)   # 9 km: ~3 GB per worker (global 0.1 deg fields)
                 # steps() kept only the unbroken run of the chunk; rebuild the full list with the old steps
                 full = json.load(open(lp)); old = {x["f"]: x for x in ((r0 or {}).get("steps", []))}

@@ -10,6 +10,8 @@ Colors, levels, titles and layout come from house_style / temp_maps / menu_maps 
 import os, sys, json, argparse, datetime as dt, time, glob
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path: sys.path.insert(0, HERE)
+import readers as RD
 for p in (os.environ.get("WX_FORECAST_TOOLS"), os.path.join(HERE, "..", "forecast"), "/workspace/wx-models-site/live_main/tools/forecast"):
     if p and os.path.exists(os.path.join(p, "menu_maps.py")): sys.path.insert(0, os.path.abspath(p)); break
 
@@ -89,8 +91,7 @@ MINFO = {"rrfsna": dict(name="NOAA RRFS", site="RRFS NA", res="13 km", noaa=True
          "sla": dict(name="NOAA Sea Level Anomaly", site="NOAA Sea Height", res="0.25\u00b0 daily", noaa=True)}
 def as_model(m): return MODELS.get(m, {}).get("as_model", m)   # ifs9 = IFS (same fields / products / units), only the files differ
 def minfo(m):
-    import menu_maps as M
-    return MINFO.get(m) or M.MODELS[m]
+    return MINFO.get(m) or RD.MODELS[m]
 EPS_URL = "https://data.ecmwf.int/forecasts/{d}/{h:02d}z/ifs/0p25/enfo/{d}{h:02d}0000-{s}h-enfo-ef"
 AENS_URL = "https://data.ecmwf.int/forecasts/{d}/{h:02d}z/aifs-ens/0p25/enfo/{d}{h:02d}0000-{s}h-enfo-pf"
 ENS_SRC = {"eps": (EPS_URL, "gh", 1.0), "aens": (AENS_URL, "z", 1 / 9.80665)}   # 500 mb height: IFS ENS gh (m), AIFS ENS z (m2/s2)
@@ -100,16 +101,15 @@ class NbmReader:
     """NBM core step: exact idx-line lookups ("VAR:level:time:extra") with HTTP ranges. Values on the NDFD 2.5 km Lambert grid,
     row 0 = south (like HRRR)."""
     def __init__(self, c, s):
-        import temp_maps as TM
         self.c, self.s, self.bytes = c, s, 0; self.url = NBM_URL.format(d=f"{c:%Y%m%d}", h=c.hour, s=s)
-        self.idx = TM.get(self.url + ".idx").decode().splitlines()
+        self.idx = RD.get(self.url + ".idx").decode().splitlines()
     def get(self, var_level, tdesc, extra="", latlon=False):
-        import temp_maps as TM, eccodes as ec
+        import eccodes as ec
         for k, l in enumerate(self.idx):
             p = l.split(":")
             if len(p) > 6 and f"{p[3]}:{p[4]}" == var_level and p[5] == tdesc and p[6] == extra:
                 a = int(p[1]); b = int(self.idx[k + 1].split(":")[1]) - 1 if k + 1 < len(self.idx) else a + 40_000_000
-                blob = TM.get(self.url, (a, b)); self.bytes += len(blob); g = ec.codes_new_from_message(blob)
+                blob = RD.get(self.url, (a, b)); self.bytes += len(blob); g = ec.codes_new_from_message(blob)
                 nx, ny = ec.codes_get(g, "Nx"), ec.codes_get(g, "Ny"); v = ec.codes_get_values(g).reshape(ny, nx)
                 alt = ec.codes_get(g, "alternativeRowScanning") == 1   # NDFD grids: every other row runs east to west
                 fix = (lambda a: np.concatenate([a[:1], a[1:]], 0)) if not alt else (lambda a: np.where((np.arange(ny) % 2 == 1)[:, None], a[:, ::-1], a))
@@ -194,8 +194,10 @@ MEM_SCALE = {"2t": 10, "tp": 100, "sf": 10, "10fg": 1, "mx2t": 1, "mn2t": 1, "t8
 # Points only: 2 m T and 850 mb T are reused from the messages already read; sp and T at 1000/925/700/600/500 add 6 x 50 messages a step.
 KU_LEVS = (1000, 925, 850, 700, 600, 500)
 def kuchera_ratio(tmax):
+    """Official Kuchera (2006) / NOAA VLab snow-to-liquid ratio from column max T (K), capped [0, 30]."""
     tmax = np.asarray(tmax, float)
-    return np.clip(np.where(tmax > 271.16, 12 + 2 * (271.16 - tmax), 12 + (271.16 - tmax)), 0, None)
+    d = 271.16 - tmax
+    return np.clip(np.where(tmax > 271.16, 12.0 + 2.0 * d, 12.0 + d), 0.0, 30.0)
 SPAG_LEVELS = (5520, 5760)   # 552 / 576 dam member lines (trough / ridge)
 
 def _ens_member_blob(TM, url, rng, tries=4):
@@ -224,7 +226,8 @@ class EpsReader:
     member low centres and 500 mb member lines (spaghetti) on the model's cropped grid. f() = ensemble mean, extra() = the rest."""
     st = _NoSt()
     def __init__(self, c, s, kind="eps", crop=None, P=None):
-        import temp_maps as TM, eccodes as ec
+        import eccodes as ec
+        TM = RD
         from concurrent.futures import ThreadPoolExecutor
         self.c, self.s, self.bytes, self.crop = c, s, 0, crop
         url, zp, zs = ENS_SRC[kind]; base = url.format(d=f"{c:%Y%m%d}", h=c.hour, s=s)
@@ -438,129 +441,256 @@ def _lr75(R, m):   # 700-500 mb lapse rate, C/km
     t7, t5 = (np.asarray(R.f(k)[2], float) for k in ("T:700", "T:500")); z7, z5 = (np.asarray(R.f(k)[2], float) for k in ("Z:700", "Z:500"))
     return (t7 - t5) / np.maximum((z5 - z7) / 1000.0, 0.5)
 FRZP_LEVS = (1000, 925, 850, 700, 600, 500)
-def _frzp(R, m):   # 12-04 (Benjamin t3615u): ECMWF IFS / AIFS freezing level (ft, MSL) from pressure-level T and geopotential height (open data has no deg0l).
-    # Lowest level where T crosses 0 C going up (like HRRR's HGT:0C isotherm): linear in height between the 1000 / 925 / 850 / 700 / 600 / 500 hPa levels.
-    # T1000 <= 0 -> the 1000 hPa height (about sea level); no crossing up to 500 hPa -> the 500 hPa height. Points only (PT_ONLY): no map file is written.
+KU_LEVS_NOAA = (1000, 950, 925, 900, 850, 800, 750, 700, 600, 500)
+KU_LEVS_EC = (1000, 925, 850, 700, 600, 500)
+
+def _rh_from_q(t_c, q, p_hpa):
+    q = np.maximum(np.asarray(q, float), 0.0)
+    e = q * p_hpa / np.maximum(0.622 + 0.378 * q, 1e-6)
+    es = 6.112 * np.exp(17.67 * t_c / np.maximum(t_c + 243.5, 1.0))
+    return np.clip(100.0 * e / np.maximum(es, 1e-6), 1.0, 100.0)
+
+def _rh_from_td(t_c, td_c):
+    e = 6.112 * np.exp(17.67 * td_c / np.maximum(td_c + 243.5, 1.0))
+    es = 6.112 * np.exp(17.67 * t_c / np.maximum(t_c + 243.5, 1.0))
+    return np.clip(100.0 * e / np.maximum(es, 1e-6), 1.0, 100.0)
+
+def stull_wet_bulb_c(t_c, rh):
+    """Stull (2011) wet-bulb temperature (C) from air temperature (C) and RH (%), clamped <= t_c."""
+    t_c = np.asarray(t_c, float); rh = np.clip(np.asarray(rh, float), 1.0, 100.0)
+    tw = (t_c * np.arctan(0.151977 * np.sqrt(rh + 8.313659))
+          + np.arctan(t_c + rh) - np.arctan(rh - 1.676331)
+          + 0.00391838 * (rh ** 1.5) * np.arctan(0.023101 * rh) - 4.686035)
+    return np.minimum(tw, t_c)
+
+def profile_crossing_ft(z_sfc, val_sfc, sp_pa, levs, Z_list, V_list, thresh=0.0):
+    """Highest above-ground level (ft MSL) where a vertical profile crosses 'thresh' searching TOP-DOWN.
+    Masks underground pressure levels (sp_pa < lev*100 or Z <= z_sfc + 1 m), handles warm noses/inversions,
+    and extrapolates downward at 6.5 C/km when the entire above-ground column is <= thresh (e.g. cold mountain pass)."""
+    z_sfc = np.asarray(z_sfc, float); val_sfc = np.asarray(val_sfc, float)
+    sp = None if sp_pa is None else np.asarray(sp_pa, float)
+    nodes_z = [np.asarray(Z_list[k], float) for k in range(len(levs) - 1, -1, -1)] + [z_sfc]
+    nodes_v = [np.asarray(V_list[k], float) for k in range(len(levs) - 1, -1, -1)] + [val_sfc]
+    nodes_ok = []
+    for k in range(len(levs) - 1, -1, -1):
+        p_pa = levs[k] * 100.0
+        ok = np.isfinite(Z_list[k]) & np.isfinite(V_list[k]) & (Z_list[k] > z_sfc + 1.0)
+        if sp is not None: ok = ok & (sp >= p_pa)
+        nodes_ok.append(ok)
+    nodes_ok.append(np.isfinite(z_sfc) & np.isfinite(val_sfc))
+
+    out = np.full(z_sfc.shape, np.nan, float)
+    z_hi = np.full(z_sfc.shape, np.nan, float)
+    v_hi = np.full(z_sfc.shape, np.nan, float)
+    has_hi = np.zeros(z_sfc.shape, bool)
+    for zi, vi, oki in zip(nodes_z, nodes_v, nodes_ok):
+        top_warm = oki & (~has_hi) & (vi > thresh)
+        out = np.where(np.isnan(out) & top_warm, zi, out)
+        cross = oki & has_hi & np.isnan(out) & (v_hi <= thresh) & (vi > thresh)
+        w = (vi - thresh) / np.maximum(vi - v_hi, 1e-6)
+        out = np.where(cross, zi + w * (z_hi - zi), out)
+        z_hi = np.where(oki, zi, z_hi)
+        v_hi = np.where(oki, vi, v_hi)
+        has_hi = has_hi | oki
+
+    cold_all = np.isnan(out) & np.isfinite(z_sfc) & np.isfinite(val_sfc)
+    out = np.where(cold_all, np.maximum(0.0, z_sfc + (val_sfc - thresh) / 0.0065), out)
+    return np.clip(out * 3.28084, 0.0, 20000.0)
+
+def _frz_and_snwlvl(R, m):
+    """Unified terrain-aware top-down freezing level (T=0 C, ft MSL) and wet-bulb snow level (Tw=0.5 C, ft MSL)
+    across HRRR, RRFS, GFS, IFS, and AIFS."""
+    if m not in ("hrrr", "rrfs", "gfs", "ifs", "aifs"): raise KeyError("frz")
+    if "_frz_snw" in R.cache: return R.cache["_frz_snw"]
+    t2m_c = np.asarray(R.f("t2m")[2], float) - 273.15
+    try: td2m_c = np.asarray(R.f("td2m")[2], float) - 273.15
+    except KeyError: td2m_c = t2m_c
+    tw2m_c = stull_wet_bulb_c(t2m_c, _rh_from_td(t2m_c, td2m_c))
+    try: z_sfc = np.asarray(R.f("orog")[2], float)
+    except KeyError: z_sfc = np.zeros_like(t2m_c)
+    try: sp = np.asarray(R.f("sp")[2], float)
+    except KeyError: sp = None
+    levs, Z_list, T_list, Tw_list = [], [], [], []
+    for p in FRZP_LEVS:
+        try:
+            tp = np.asarray(R.f(f"T:{p}")[2], float) - 273.15
+            zp = np.asarray(R.f(f"Z:{p}")[2], float)
+        except KeyError:
+            continue
+        try:
+            qp = np.asarray(R.f(f"Q:{p}")[2], float)
+            rhp = _rh_from_q(tp, qp, float(p))
+        except KeyError:
+            try: rhp = np.asarray(R.f(f"RH:{p}")[2], float)
+            except KeyError: rhp = np.full_like(tp, 80.0)
+        levs.append(p); Z_list.append(zp); T_list.append(tp); Tw_list.append(stull_wet_bulb_c(tp, rhp))
+    if not levs: raise KeyError("frz")
+    frz = profile_crossing_ft(z_sfc, t2m_c, sp, levs, Z_list, T_list, thresh=0.0)
+    snw = np.minimum(frz, profile_crossing_ft(z_sfc, tw2m_c, sp, levs, Z_list, Tw_list, thresh=0.5))
+    R.cache["_frz_snw"] = (frz, snw)
+    return frz, snw
+
+def _frz(R, m): return _frz_and_snwlvl(R, m)[0]
+def _snwlvl(R, m): return _frz_and_snwlvl(R, m)[1]
+def _frzp(R, m):
     if m not in ("ifs", "aifs"): raise KeyError("frzp")
-    T = [np.asarray(R.f(f"T:{p}")[2], float) - 273.15 for p in FRZP_LEVS]; Z = [np.asarray(R.f(f"Z:{p}")[2], float) for p in FRZP_LEVS]
-    out = np.where(T[0] <= 0, Z[0], np.nan)
-    for k in range(len(FRZP_LEVS) - 1):
-        hit = np.isnan(out) & (T[k] > 0) & (T[k + 1] <= 0); w = T[k] / np.maximum(T[k] - T[k + 1], 1e-6)
-        out = np.where(hit, Z[k] + w * (Z[k + 1] - Z[k]), out)
-    out = np.where(np.isnan(out) & (T[-1] > 0), Z[-1], out)
-    out = np.where(np.isfinite(T[0]) & np.isfinite(Z[0]), out, np.nan)
-    return np.clip(out * 3.28084, 0, 20000)
+    return _frz(R, m)
+
 def _lr03(R, m):   # 0-3 km AGL lapse rate, C/km: 2 m temp vs the temperature 3 km above the model ground (pressure levels, linear in height)
     if m not in ("hrrr", "rrfs"): raise KeyError("lr03")
     zs = np.asarray(R.f("orog")[2], float); ts = np.asarray(R.f("t2m")[2], float); zt = zs + 3000.0
-    levs = (1000, 925, 850, 700, 500); Z = [np.asarray(R.f(f"Z:{p}")[2], float) for p in levs]; T = [np.asarray(R.f(f"T:{p}")[2], float) for p in levs]
+    Z, T = [], []
+    for p in (1000, 925, 850, 750, 700, 600, 500, 400):
+        try: Z.append(np.asarray(R.f(f"Z:{p}")[2], float)); T.append(np.asarray(R.f(f"T:{p}")[2], float))
+        except KeyError: continue
     t3 = np.full(zs.shape, np.nan)
-    for k in range(len(levs) - 1):
+    for k in range(len(Z) - 1):
         hit = np.isnan(t3) & (Z[k] <= zt) & (Z[k + 1] >= zt); w = (zt - Z[k]) / np.maximum(Z[k + 1] - Z[k], 1.0)
         t3 = np.where(hit, T[k] + w * (T[k + 1] - T[k]), t3)
     return (ts - t3) / 3.0
+
 def _asnow(R, m):
-    if m == "ifs": return np.clip(_ec("sf")(R, m), 0, None) * 393.701   # ECMWF snowfall (m water) at 10:1, run total
-    # AIFS (Benjamin 10-31 1:49 AM "verify snow map and just use that"): its open data has sf too, in kg/m2 (mm water), not m;
-    # same 10:1 (mm / 25.4 x 10). Checked 00Z 10-31 F24: global mean 0.45 mm vs IFS 0.43 mm.
+    if m == "ifs": return np.clip(_ec("sf")(R, m), 0, None) * 393.701
     if m == "aifs": return np.clip(_ec("sf")(R, m), 0, None) * 0.393701
     if m not in ("hrrr", "rrfs"): raise KeyError("asnow")
     return np.asarray(R.acc0("ASNOW:surface")[2], float) / 0.0254
+
 def _prev_step(m, c, s):
     st = [0] + [x for x in steps_for(m, c.hour) if x < s]; return st[-1]
+
 def _inc(R, m, what):
-    """Water (in) that fell in this output interval: run total now minus at the previous step. what: "tp" (all precip) or "sf" (ECMWF snow water)."""
+    """Water (in) that fell in this output interval: run total now minus at the previous step. what: 'tp' or 'sf'."""
     k = f"_inc_{what}"
     if k in R.cache: return R.cache[k]
-    import menu_maps as M, temp_maps as TM
     s0 = _prev_step(m, R.c, R.s)
     if m in NOAA:
         now = np.asarray(R.acc0("APCP:surface")[2], float) / 25.4
-        prev = 0.0 if s0 == 0 else np.asarray(M.Reader(getattr(R, "m", m), R.c, s0).acc0("APCP:surface")[2], float) / 25.4
+        prev = 0.0 if s0 == 0 else np.asarray(RD.Reader(getattr(R, "m", m), R.c, s0).acc0("APCP:surface")[2], float) / 25.4
     else:
-        uf = 1 / 25.4 if m == "aifs" else 39.3701   # 12-16: AIFS open-data tp / sf come in kg/m2 (mm water), IFS in m
+        uf = 1 / 25.4 if m == "aifs" else 39.3701
         now = np.asarray(R.st.field(what)[2], float) * uf
-        prev = 0.0 if s0 == 0 else np.asarray(TM.Step(R.m, R.c, s0).field(what)[2], float) * uf
+        prev = 0.0 if s0 == 0 else np.asarray(RD.Step(R.m, R.c, s0).field(what)[2], float) * uf
     R.cache[k] = r = np.clip(now - prev, 0, None); return r
-def _tmax_col(R, m):   # warmest of 2 m and above-ground 925, 850, 700 and 500 mb (K), for the Kuchera ratio
+
+def _gfs_ptype_frac(R, key):
+    """Interval-averaged GFS precip-type fraction (0..1) from GRIB2 'ave' records, de-averaging 6 h buckets at F006/F012/...
+    into exact 3 h sub-bucket fractions when the preceding step is s-3. Falls back to instantaneous flag if ave is missing."""
+    ck = f"_gfs_frac_{key}"
+    if ck in R.cache: return R.cache[ck]
+    try:
+        a_now = np.clip(np.asarray(R.ave(key)[2], float), 0.0, 1.0)
+        s0 = _prev_step("gfs", R.c, R.s)
+        if R.s % 6 == 0 and s0 == R.s - 3 and s0 > 0:
+            a_prev = np.clip(np.asarray(RD.Reader(getattr(R, "m", "gfs"), R.c, s0).ave(key)[2], float), 0.0, 1.0)
+            frac = np.clip(2.0 * a_now - a_prev, 0.0, 1.0)
+        else:
+            frac = a_now
+    except Exception:
+        frac = (np.asarray(R._idx(key, R.url)[2], float) > 0.5).astype(float)
+    R.cache[ck] = frac
+    return frac
+
+def _gsnow_inc(R, m):
+    """GFS 10:1 snowfall increment (in) for this step: 10 * interval_APCP * interval_CSNOW_ave (pre-accumulated into 'asnow')."""
+    if m != "gfs": raise KeyError("gsnow_inc")
+    return 10.0 * _inc(R, "gfs", "tp") * _gfs_ptype_frac(R, "CSNOW:surface")
+
+def _tmax_col(R, m):
+    """Warmest temperature (K) of 2 m and above-ground pressure levels (1000..500 mb) for the Kuchera ratio."""
     t = np.asarray(R.f("t2m")[2], float)
     try: sp = np.asarray(R.f("sp")[2], float)
     except KeyError: sp = None
-    for lev in (925, 850, 700, 500):
-        tl = np.asarray(R.f(f"T:{lev}")[2], float)
+    levs = KU_LEVS_NOAA if m in NOAA else KU_LEVS_EC
+    for lev in levs:
+        try: tl = np.asarray(R.f(f"T:{lev}")[2], float)
+        except KeyError: continue
         if sp is not None: tl = np.where(sp >= lev * 100.0, tl, -np.inf)
         t = np.maximum(t, tl)
     return t
+
 def _hrrr_swe_inc(R):
-    """12-19 Kuchera fix: HRRR snow water (in) in this output interval = run-total accumulated snowfall water
-    WEASD (0-N hour acc) now minus at the previous step, like the old site's HRRR Kuchera (menu_maps). APCP x CSNOW counted
-    melting / mixed rain in snow-flagged hours as snow. Falls back to APCP x CSNOW if the WEASD record is missing."""
+    """HRRR snow water (in) in this output interval from run-total WEASD (0-N hour acc) de-accumulation."""
     k = "_inc_weasd"
     if k in R.cache: return R.cache[k]
-    import menu_maps as M
     try:
         s0 = _prev_step(R.m, R.c, R.s)
         now = np.asarray(R.acc0("WEASD:surface")[2], float) / 25.4
-        prev = 0.0 if s0 == 0 else np.asarray(M.Reader(R.m, R.c, s0).acc0("WEASD:surface")[2], float) / 25.4
+        prev = 0.0 if s0 == 0 else np.asarray(RD.Reader(R.m, R.c, s0).acc0("WEASD:surface")[2], float) / 25.4
         r = np.clip(np.nan_to_num(now - prev, nan=0.0), 0, None)
     except Exception as e:
         print(f"[kinc] hrrr WEASD unavailable at F{R.s} ({e}); falling back to APCP x CSNOW", flush=True)
         r = _inc(R, "hrrr", "tp") * (np.asarray(R._idx(M_NO("csnow"), R.url)[2], float) > 0.5)
     R.cache[k] = r
     return r
+
 def _rrfs_swe_inc(R, m):
-    """12-19 Kuchera fix: RRFS snow water (in) in this output interval, gated by the model's own accumulated snowfall
-    ASNOW (0-N hour acc) increment so rain/mix hours where ASNOW=0 never produce phantom Kuchera snow. The snow water is the
-    interval APCP (12-20: no longer capped at ASNOW/10, because RRFS ASNOW is a variable-ratio depth)."""
+    """RRFS / RRFS-NA snow water (in) in this output interval: interval APCP where ASNOW grows, capped at ASNOW/4
+    during rain-dominated mixed hours (CRAIN > 0.5) to prevent rain contamination while preserving pure wet snow."""
     k = "_inc_rrfs_swe"
     if k in R.cache: return R.cache[k]
-    import menu_maps as M
     try:
         s0 = _prev_step(R.m, R.c, R.s)
         now = np.asarray(R.acc0("ASNOW:surface")[2], float) / 0.0254
-        prev = 0.0 if s0 == 0 else np.asarray(M.Reader(R.m, R.c, s0).acc0("ASNOW:surface")[2], float) / 0.0254
+        prev = 0.0 if s0 == 0 else np.asarray(RD.Reader(R.m, R.c, s0).acc0("ASNOW:surface")[2], float) / 0.0254
         das = np.clip(np.nan_to_num(now - prev, nan=0.0), 0.0, None)
         ap = _inc(R, m, "tp")
-        # 12-20 WBWP-221 (Benjamin: "Ours should match WeatherBELL's numbers"): RRFS ASNOW is the model's own snowfall DEPTH with a
-        # variable snow-to-liquid ratio (about 4-7:1 in the near-freezing lowlands, 13-16:1 in the cold Cascades), not 10:1. Dividing the
-        # ASNOW increment by 10 therefore treated wet lowland snow as partly rain and cut Puget Sound Kuchera by about 40%
-        # (RRFS 06Z 12-20 F24 Seattle 6.7 in vs WeatherBELL 10.6-12.2). Keep the ASNOW gate (rain hours with ASNOW=0 stay 0) and use the
-        # interval precipitation as the snow water, like WeatherBELL and like HRRR (WEASD) / ECMWF (sf) snow water.
-        r = np.where(das > 0.001, ap, 0.0)
+        try: crain = np.asarray(R._idx(M_NO("crain"), R.url)[2], float) > 0.5
+        except Exception: crain = np.zeros_like(ap, dtype=bool)
+        swe = np.where(crain, np.minimum(ap, das / 4.0), ap)
+        r = np.where(das > 0.001, swe, 0.0)
     except Exception as e:
         print(f"[kinc] {R.m} ASNOW unavailable at F{R.s} ({e}); falling back to APCP x CSNOW", flush=True)
         r = _inc(R, m, "tp") * (np.asarray(R._idx(M_NO("csnow"), R.url)[2], float) > 0.5)
     R.cache[k] = r
     return r
+
 def _kinc(R, m):
-    """Kuchera snowfall (in) in this output interval: snow water x ratio, ratio = 12 + (271.16 - Tmax) (x2 below 271.16 K), Tmax =
-    warmest of 2 m / 925 / 850 / 700 / 500 mb. Snow water: ECMWF sf; NOAA precip where the categorical snow flag is set.
-    (old site: Kuchera snow; Benjamin: Kuchera for the Cascade passes)"""
-    # 12-16 (Benjamin t4166u "Yes", Kuchera for AIFS): + aifs, same formula as IFS; AIFS open data has sf + 2 m / 925 / 850 / 700 / 500 mb T
-    # (6-hourly steps, so each increment is the 6 h snow water x the ratio at the end of the step).
+    """Kuchera snowfall (in) in this output interval: snow water x ratio, where ratio = 12 + 2*(271.16 - Tmax) for
+    Tmax > 271.16 K (warm side 2x slope) and 12 + (271.16 - Tmax) for Tmax <= 271.16 K (cold side 1x slope), capped [0, 30]."""
     if m not in ("hrrr", "rrfs", "rrfsna", "gfs", "ifs", "aifs"): raise KeyError("kinc")
     if m in ("ifs", "aifs"): swe = _inc(R, m, "sf")
     elif m == "hrrr": swe = _hrrr_swe_inc(R)
     elif m in ("rrfs", "rrfsna"): swe = _rrfs_swe_inc(R, m)
-    else: swe = _inc(R, m, "tp") * (np.asarray(R._idx(M_NO("csnow"), R.url)[2], float) > 0.5)
-    tm = _tmax_col(R, m); d = 271.16 - tm
-    # 12-19 Kuchera fix: official Kuchera branches (NOAA VLab): 2x slope on the WARM side (Tmax > -2 C), 1x on the cold side.
-    # The old line doubled the cold side instead, inflating near-freezing lowland ratios (~9-10:1 instead of ~6:1).
-    ratio = np.clip(np.where(tm > 271.16, 12.0 + 2.0 * d, 12.0 + d), 0.0, 30.0)
-    return swe * ratio
+    else: swe = _inc(R, m, "tp") * _gfs_ptype_frac(R, "CSNOW:surface")
+    return swe * kuchera_ratio(_tmax_col(R, m))
+
+def fram_ilr(tw_c, rate_in_hr, wind_kt):
+    """FRAM (Sanders & Barjenbruch 2016) ice-to-liquid ratio (0..1) from wet-bulb temp (C), precip rate (in/hr), and wind (kt)."""
+    tw = np.asarray(tw_c, float); r = np.asarray(rate_in_hr, float); w = np.maximum(np.asarray(wind_kt, float), 0.0)
+    ilr_p = np.clip(0.058 * np.power(np.maximum(r, 1e-4), -0.58), 0.15, 1.0)
+    ilr_t = np.where(tw <= 0.0, np.clip(0.35 - 0.22 * tw, 0.35, 1.0), np.clip(0.35 * (1.0 - tw / 0.5), 0.0, 0.35))
+    ilr_w = np.clip(0.025 * w + 0.52, 0.30, 1.0)
+    ilr = np.where(tw <= -0.35, 0.70 * ilr_p + 0.29 * ilr_t + 0.01 * ilr_w, 0.50 * ilr_t + 0.49 * ilr_p + 0.01 * ilr_w)
+    return np.where((tw <= 0.5) & (r > 0.0), np.clip(ilr, 0.0, 1.0), 0.0)
+
 def _fzinc(R, m):
-    """Freezing rain (in of water) in this output interval: precip where the type is freezing rain / drizzle."""
+    """FRAM freezing rain ice accretion (in) in this output interval."""
     if m not in ("hrrr", "rrfs", "gfs", "ifs"): raise KeyError("fzinc")
-    if m in NOAA: fz = np.asarray(R._idx(M_NO("cfrzr"), R.url)[2], float) > 0.5
-    else: fz = np.isin(np.rint(np.asarray(R.f("ptype")[2], float)), (3, 12))
-    return _inc(R, m, "tp") * fz
+    if m == "gfs": fz = _gfs_ptype_frac(R, "CFRZR:surface")
+    elif m in NOAA: fz = (np.asarray(R._idx(M_NO("cfrzr"), R.url)[2], float) > 0.5).astype(float)
+    else: fz = np.isin(np.rint(np.asarray(R.f("ptype")[2], float)), (3, 12)).astype(float)
+    liq = _inc(R, m, "tp") * fz
+    if not np.any(liq > 0): return liq
+    dt_hr = max(1.0, float(R.s - _prev_step(m, R.c, R.s)))
+    rate = liq / dt_hr
+    t2m_c = np.asarray(R.f("t2m")[2], float) - 273.15
+    try: td2m_c = np.asarray(R.f("td2m")[2], float) - 273.15
+    except KeyError: td2m_c = t2m_c
+    tw_c = stull_wet_bulb_c(t2m_c, _rh_from_td(t2m_c, td2m_c))
+    try:
+        u10 = np.asarray(R.f("u10")[2], float); v10 = np.asarray(R.f("v10")[2], float)
+        wkt = np.hypot(u10, v10) * 1.94384
+    except KeyError:
+        wkt = np.full_like(t2m_c, 10.0)
+    return liq * fram_ilr(tw_c, rate, wkt)
 WAVE_URL = "https://data.ecmwf.int/forecasts/{d}/{h:02d}z/ifs/0p25/wave/{d}{h:02d}0000-{s}h-wave-fc"
 def _wave(R, m):
     """ECMWF IFS wave model (WAM, open data 0.25 deg; the old site's 0.1 deg wave files are no longer published): significant wave
     height (ft), mean wave direction as a unit vector pointing where the waves travel, mean period (s). Land = swh -0.5 (drawn as land)."""
     if m != "ifs": raise KeyError("wave")
     if "_wave" in R.cache: return R.cache["_wave"]
-    import temp_maps as TM, eccodes as ec
+    import eccodes as ec
+    TM = RD
     base = WAVE_URL.format(d=f"{R.c:%Y%m%d}", h=R.c.hour, s=R.s)
     try: idx = [json.loads(l) for l in TM.get(base + ".index").decode().splitlines()]
     except Exception as e:
@@ -589,7 +719,8 @@ ESWL_URL = "https://data.ecmwf.int/forecasts/{d}/{h:02d}z/ifs/0p25/{st}/{d}{h:02
 ESWL_BANDS = (("h1012", 11.0), ("h1214", 13.0), ("h1417", 15.5), ("h1721", 19.0), ("h2125", 23.0), ("h2530", 27.5))
 ESWL_WIND_AGE, ESWL_MIN_FRAC = 1.2, 0.15
 def _ec_grid(base, idx, par):
-    import temp_maps as TM, eccodes as ec
+    import eccodes as ec
+    TM = RD
     r = next((x for x in idx if x["param"] == par), None)
     if r is None: raise KeyError("eswl " + par)
     g = ec.codes_new_from_message(TM.get(base + ".grib2", (r["_offset"], r["_offset"] + r["_length"] - 1)))
@@ -612,7 +743,7 @@ def _eswl(R, m):
     """Model "ifsw": experimental ECMWF swell period (s) and swell height >= 10 s (ft), plus the mean wave direction as arrows (two copies, one per packed product). Land -0.5."""
     if m != "ifsw": raise KeyError("eswl")
     if "_eswl" in R.cache: return R.cache["_eswl"]
-    import temp_maps as TM
+    TM = RD
     d, h = f"{R.c:%Y%m%d}", R.c.hour; wb = ESWL_URL.format(d=d, h=h, st="wave", s=R.s); ob = ESWL_URL.format(d=d, h=h, st="oper", s=R.s)
     try:
         widx = [json.loads(l) for l in TM.get(wb + ".index").decode().splitlines()]; oidx = [json.loads(l) for l in TM.get(ob + ".index").decode().splitlines()]
@@ -638,7 +769,8 @@ def _ww3(R, m):
     the waves travel, primary (partition 1) swell period (s; land -0.5) and its travel direction. Same layout as _wave (lon -180..180)."""
     if m != "gfsw": raise KeyError("ww3")
     if "_ww3" in R.cache: return R.cache["_ww3"]
-    import temp_maps as TM, eccodes as ec
+    import eccodes as ec
+    TM = RD
     url = WW3_URL.format(d=f"{R.c:%Y%m%d}", h=R.c.hour, s=R.s)
     idx = TM.get(url + ".idx").decode().splitlines(); out = {}
     for name, vl in WW3_PARS.items():
@@ -672,11 +804,20 @@ def _ivt(R, m):
     qu, qv = [], []
     for lev in IVT_P:
         q = np.asarray(R.f(f"Q:{lev}")[2], float); u = np.asarray(R.f(f"U:{lev}")[2], float); v = np.asarray(R.f(f"V:{lev}")[2], float)
-        ok = 1.0 if sp is None else (sp >= lev * 100.0)
-        qu.append(q * u * ok); qv.append(q * v * ok)
+        qu.append(q * u); qv.append(q * v)
     P = np.array(IVT_P, float) * 100.0
-    iu = sum((qu[k] + qu[k + 1]) / 2 * (P[k] - P[k + 1]) for k in range(len(P) - 1)) / 9.80665
-    iv = sum((qv[k] + qv[k + 1]) / 2 * (P[k] - P[k + 1]) for k in range(len(P) - 1)) / 9.80665
+    iu = np.zeros_like(qu[0]); iv = np.zeros_like(qv[0])
+    for k in range(len(P) - 1):
+        if sp is None:
+            dp = P[k] - P[k + 1]
+            qu_b, qv_b = qu[k], qv[k]
+        else:
+            p_bot = np.minimum(sp, P[k])
+            dp = np.maximum(0.0, p_bot - P[k + 1])
+            qu_b = np.where(sp >= P[k], qu[k], qu[k + 1])
+            qv_b = np.where(sp >= P[k], qv[k], qv[k + 1])
+        iu = iu + 0.5 * (qu_b + qu[k + 1]) * dp / 9.80665
+        iv = iv + 0.5 * (qv_b + qv[k + 1]) * dp / 9.80665
     R.cache["_ivt"] = r = (iu, iv); return r
 def _tcc(R, m):
     t = np.asarray(R.f("tcc")[2], float); return np.clip(t * 100.0 if np.nanmax(t) <= 1.01 else t, 0, 100)
@@ -702,7 +843,7 @@ def _ltgp(R, m):
     """ECMWF lightning-potential PROXY (not flash density): convective precip in the last 6 h (3 h at F+3), in inches,
     kept only where MUCAPE >= 100 J/kg. ECMWF open data has no lightning field (checked 10-29-26)."""
     if m != "ifs": raise KeyError("ltgp")
-    import temp_maps as TM
+    TM = RD
     cp = _ec("cp")(R, m); s0 = R.s - 6
     if s0 > 0:
         try: cp = cp - np.asarray(TM.Step(R.m, R.c, s0).field("cp")[2], float)
@@ -729,7 +870,7 @@ def _prt_aifs(R, m):
     00-12Z index: tp, cp, sf only), so the type is derived the way the site's ECMWF MSLP + precipitation (qpf) product already does it for AIFS:
     the snowfall share of the 6 h period ending at the valid time, sf / tp (>= 70 % snow, 30-70 % mix, else rain). Rate = the 6 h mean of tp
     (in/h). Not available from AIFS, so never drawn: freezing rain / ice (that needs the instantaneous ptype). tp and sf are kg m-2 (mm)."""
-    import temp_maps as TM, house_style as HS
+    TM = RD; HS = RD
     s0 = _prev_step(m, R.c, R.s); per = max(1, R.s - s0)
     tp1 = np.asarray(R.st.field("tp")[2], float); sf1 = np.asarray(R.st.field("sf")[2], float)
     if s0 > 0:
@@ -742,16 +883,14 @@ def _prt_aifs(R, m):
     b = np.digitize(rate, PRT_EDGES) + 1
     return np.where(rate >= PRT_EDGES[0], typ * 16 + b, 0).astype(float)
 def M_NO(k):
-    import menu_maps as M
-    return M.NO[k]
+    return RD.NO[k]
 
 def _dsnod(R, m):
     """HRRR snow depth change since the run started (in): model snow depth now minus at F+0, so melt and settling count
     (Benjamin 10-26: melt-aware snow depth change for the Cascade pass view)."""
     if m not in ("hrrr", "rrfs"): raise KeyError("dsnod")
-    import menu_maps as M
     a = np.asarray(R._idx("SNOD:surface", R.url)[2], float)
-    R0 = M.Reader(getattr(R, "m", m), R.c, 0); b = np.asarray(R0._idx("SNOD:surface", R0.url)[2], float)
+    R0 = RD.Reader(getattr(R, "m", m), R.c, 0); b = np.asarray(R0._idx("SNOD:surface", R0.url)[2], float)
     return np.clip((a - b) * 39.3701, -60, 60)
 
 FIELDS = {   # name: (getter, units)
@@ -766,8 +905,9 @@ FIELDS = {   # name: (getter, units)
     "vis":  (_f("vis", lambda w: np.clip(w / 1609.34, 0, 10)), "mi"),
     "ir":   (_ir, "C"),
     "refc": (_refc, "dBZ"),
-    "frz":  (_raw("HGT:0C isotherm", lambda z: np.clip(z * 3.28084, 0, 20000)), "ft"),
-    "frzp": (_frzp, "ft"),   # IFS / AIFS only, points only (PT_ONLY); the Pass Forecaster keeps reading "frz" (HRRR / RRFS / GFS)
+    "frz":  (_frz, "ft"),
+    "snwlvl": (_snwlvl, "ft"),
+    "frzp": (_frzp, "ft"),   # backward-compat alias for older cached JS
     "apcp": (_apcp, "in"),
     "asnow": (_asnow, "in"),
     # stage 1 (Benjamin 10-29-26 7:36 PM): instability + lightning
@@ -790,7 +930,7 @@ FIELDS = {   # name: (getter, units)
     "d2m": (_f("td2m", lambda k: (k - 273.15) * 1.8 + 32), "F"),
     "pw": (_f("pwat", lambda v: v / 25.4), "in"),
     "prt": (_prt, "code"),
-    "kinc": (_kinc, "in"), "fzinc": (_fzinc, "in"),
+    "kinc": (_kinc, "in"), "fzinc": (_fzinc, "in"), "gsnow_inc": (_gsnow_inc, "in"),
     "swh": (lambda R, m: _wv(R, m)["swh"], "ft"), "wdu": (lambda R, m: _wv(R, m)["wdu"], "1"), "wdv": (lambda R, m: _wv(R, m)["wdv"], "1"),
     "swper": (lambda R, m: _ww3(R, m)["swper"], "s"), "swdu": (lambda R, m: _ww3(R, m)["swdu"], "1"), "swdv": (lambda R, m: _ww3(R, m)["swdv"], "1"),
     "eswp": (lambda R, m: _eswl(R, m)["eswp"], "s"), "eswh": (lambda R, m: _eswl(R, m)["eswh"], "ft"), "eswu": (lambda R, m: _eswl(R, m)["eswu"], "1"),
@@ -823,7 +963,7 @@ IFS9_SKIP = {"swh", "wdu", "wdv"}   # ECMWF waves are 0.25 deg only (separate WA
 # x ratio from the warmest of 2 m / 925 / 850 / 700 / 500 mb T, all from the 9 km files). Pulls just those 4 T messages from the 0.1 deg
 # pressure-level file by byte range (~8 MB per step), not the whole file.
 IFS9_ONLY = {"t2m", "gust", "u10", "v10", "apcp", "asnow", "kinc"}
-SQRT_FIELDS = {"apcp", "asnow", "apcp90", "asnow90", "nq1", "nq6", "ns6", "ltgp", "kinc", "fzinc"}
+SQRT_FIELDS = {"apcp", "asnow", "apcp90", "asnow90", "nq1", "nq6", "ns6", "ltgp", "kinc", "fzinc", "kuch", "fzra", "gsnow_inc"}
 def q8(a, lo, hi): return np.clip(np.rint((a - lo) / (hi - lo) * 255), 0, 255).astype(np.uint8)
 def rng(a):
     lo, hi = float(np.floor(np.nanmin(a))), float(np.ceil(np.nanmax(a))); return lo, max(hi, lo + 1)
@@ -832,7 +972,7 @@ def roll_ll(v):   # global lat/lon: lon -180.. -> 0..360 (0.25 deg: 1440 columns
     return np.roll(v, -(v.shape[1] // 2), axis=1) if v.shape[1] in (1440, 3600) else v
 
 PT_ONLY = ("frzp",)   # sampled at the town / pass points only: no map PNG (no new R2 files)
-PT_FIELDS = ("frzp", "t2m", "d2m", "pw", "kinc", "fzinc", "gust", "u10", "v10", "mslp", "apcp", "asnow", "tcc", "frz", "dsnod", "refc", "t850", "mucape",
+PT_FIELDS = ("frzp", "snwlvl", "t2m", "d2m", "pw", "kinc", "fzinc", "kuch", "fzra", "gust", "u10", "v10", "mslp", "apcp", "asnow", "tcc", "frz", "dsnod", "refc", "t850", "mucape",
              "nq1", "nq6", "ns6", "tstm", "maxt", "mint", "t2sd", "p32")
 def meteo_extra_slots(m, crop):
     """Crop-relative slots for METEO_POINTS (Astoria, Newport OR, Mt. Baker Ski Area, Harts). Skips a point outside this model's crop."""
@@ -885,12 +1025,10 @@ def sample_pts(a, P):
 def step_job(args):
     m, c_str, s, crop, out, P = args if len(args) == 6 else (*args, None)
     ptv = {}
-    import menu_maps as M
     from PIL import Image
     c = dt.datetime.strptime(c_str, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc)
     i0, i1, j0, j1 = crop; t = time.time(); ranges, sizes, q = {}, {}, {}
-    _patch_models(M)
-    try: R = EpsReader(c, s, m, crop, P) if m in ("eps", "aens") else NbmReader(c, s) if m == "nbm" else _WaveOnlyR(c, s) if m in ("gfsw", "ifsw") else M.Reader(m, c, s)
+    try: R = EpsReader(c, s, m, crop, P) if m in ("eps", "aens") else NbmReader(c, s) if m == "nbm" else _WaveOnlyR(c, s) if m in ("gfsw", "ifsw") else RD.Reader(m, c, s)
     except Exception as e: return s, None, str(e), 0, 0
     mg = as_model(m)   # getters see "ifs" for ifs9 (same params / units); R reads the 0.1 deg files
     for name, (get, units) in (NBM_FIELDS if m == "nbm" else dict(FIELDS, **ENS_FIELDS) if m in ("eps", "aens") else FIELDS).items():
@@ -1990,8 +2128,80 @@ def static(m, out, views_only=None, x2_only=False):
     print(f"{m} static done, crop {[i0, i1, j0, j1]}", flush=True)
 
 # ------------------------------------------------------------------------------------------------ steps
+
+def _decode_field_png(rd, s_meta, name):
+    """Decode one encoded step field PNG (grayscale or RGB pack, linear or sqrt) back to float64 array."""
+    from PIL import Image
+    f = s_meta["f"]; rng_ = s_meta["ranges"][name]
+    lo, hi = float(rng_[0]), float(rng_[1]); is_sqrt = len(rng_) > 2 and rng_[2] == 2
+    pk = (s_meta.get("packs") or {}).get(name)
+    if pk:
+        arr = np.asarray(Image.open(f"{rd}/single/{pk[0]}_f{f:03d}.png"), float)[..., pk[1]]
+    else:
+        arr = np.asarray(Image.open(f"{rd}/single/{name}_f{f:03d}.png"), float)
+    u = arr / 255.0
+    if is_sqrt: u = u * u
+    return lo + u * (hi - lo)
+
+def _accumulate_run_fields(m, rd, ordered, meta, P):
+    """Pre-accumulate per-step increments ('kinc'->'kuch', 'fzinc'->'fzra', and for GFS 'gsnow_inc'->'asnow')
+    into cumulative run-total SQRT PNGs so the browser fetches 1-2 PNGs instead of 50-120."""
+    from PIL import Image
+    pairs = [("kinc", "kuch"), ("fzinc", "fzra")]
+    if m == "gfs": pairs.append(("gsnow_inc", "asnow"))
+    state_p = f"{rd}/_acc_state.npz"
+    state = dict(np.load(state_p)) if os.path.exists(state_p) else {}
+    changed = False
+    for inc_n, cum_n in pairs:
+        if not any(inc_n in s_["ranges"] and cum_n not in s_["ranges"] for s_ in ordered):
+            continue
+        acc = None; pt_acc = None; last_f = None
+        if f"{cum_n}_arr" in state and f"{cum_n}_f" in state:
+            acc = np.asarray(state[f"{cum_n}_arr"], float)
+            last_f = int(state[f"{cum_n}_f"])
+            if f"{cum_n}_pt" in state: pt_acc = np.asarray(state[f"{cum_n}_pt"], float)
+        for s_ in ordered:
+            f = s_["f"]
+            if cum_n in s_["ranges"]:
+                if last_f is None or f > last_f:
+                    png_p = f"{rd}/single/{cum_n}_f{f:03d}.png"
+                    if os.path.exists(png_p):
+                        acc = _decode_field_png(rd, s_, cum_n); last_f = f
+                        pts_p = f"{rd}/single/pts_f{f:03d}.json"
+                        if P and os.path.exists(pts_p):
+                            pv = json.load(open(pts_p)).get(cum_n)
+                            if pv is not None: pt_acc = np.array([0.0 if x is None else float(x) for x in pv], float)
+                continue
+            if inc_n not in s_["ranges"]:
+                break
+            if f != ordered[0]["f"] and acc is None:
+                break
+            inc_arr = np.clip(_decode_field_png(rd, s_, inc_n), 0.0, None)
+            acc = inc_arr if acc is None else (acc + inc_arr)
+            lo_, hi_ = rng(acc)
+            a8 = q8(np.sqrt(np.clip((acc - lo_) / (hi_ - lo_), 0, 1)), 0, 1)
+            Image.fromarray(a8, "L").save(f"{rd}/single/{cum_n}_f{f:03d}.png", optimize=True)
+            s_["ranges"][cum_n] = [lo_, hi_, 2]
+            if f in meta: meta[f]["ranges"][cum_n] = [lo_, hi_, 2]
+            pts_p = f"{rd}/single/pts_f{f:03d}.json"
+            if P and os.path.exists(pts_p):
+                ptd = json.load(open(pts_p))
+                if inc_n in ptd:
+                    iv = np.array([0.0 if x is None else float(x) for x in ptd[inc_n]], float)
+                    pt_acc = iv if pt_acc is None else (pt_acc + iv)
+                    ptd[cum_n] = [round(float(x), 2) for x in pt_acc]
+                else:
+                    ptd[cum_n] = sample_pts(acc, P)
+                json.dump(ptd, open(pts_p, "w"), separators=(",", ":"))
+            last_f = f; changed = True
+        if acc is not None and last_f is not None:
+            state[f"{cum_n}_arr"] = acc; state[f"{cum_n}_f"] = np.array(last_f, dtype=np.int32)
+            if pt_acc is not None: state[f"{cum_n}_pt"] = pt_acc
+    if changed and state:
+        np.savez_compressed(state_p, **state)
+
 def steps(m, cycle, want, out, workers, only_missing=True, deadline=None):
-    import temp_maps as TM, menu_maps as M
+    TM = RD
     man = json.load(open(f"{out}/manifest.json")); crop = man["models"][m]["crop"]; i0, i1, j0, j1 = crop
     c = dt.datetime.strptime(cycle, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc)
     rd = f"{out}/runs/{m}/{cycle}"; os.makedirs(rd + "/single", exist_ok=True)
@@ -2023,6 +2233,7 @@ def steps(m, cycle, want, out, workers, only_missing=True, deadline=None):
     for s in want:
         if s in meta: ordered.append(meta[s])
         else: break
+    _accumulate_run_fields(m, rd, ordered, meta, P)
     fields = sorted({k for s_ in ordered for k in s_["ranges"]})
     MM = minfo(m)
     run = dict(model=m, cycle=cycle, init=c.isoformat(), base=f"runs/{m}/{cycle}", fields=fields, grid=dict(ny=i1 - i0, nx=j1 - j0),
