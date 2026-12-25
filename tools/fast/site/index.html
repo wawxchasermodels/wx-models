@@ -7,8 +7,8 @@
 try { const q = new URLSearchParams(location.search), keys = ["run", "model", "prod", "view", "f", "valid", "obs", "mg", "embed", "id", "slim", "studio", "clean", "make", "cmpstudio"];
   const zoom = q.get("view") === "zoomable" || (!location.hash && !keys.some(k => q.has(k)));
   if (zoom && !q.get("studio")) { const add = (rel, href, as) => { const l = document.createElement("link"); l.rel = rel; l.href = href; if (as) l.as = as; document.head.appendChild(l); };
-    add("preload", "slayers/zoom/embed.html?v=20261222zoom2", "document");
-    add("modulepreload", "slayers/zoom/embed.js?v=20261222zoom2");
+    add("preload", "slayers/zoom/embed.html?v=20261225meteo1", "document");
+    add("modulepreload", "slayers/zoom/embed.js?v=20261225meteo1");
     add("modulepreload", "slayers/zoom/vendor/maplibre-gl.mjs");
     add("preload", "slayers/zoom/data/towns.json", "fetch"); } } catch (e) {}
 </script>

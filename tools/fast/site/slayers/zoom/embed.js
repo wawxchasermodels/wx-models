@@ -1585,6 +1585,31 @@ function phonePassFix() {
   RT.sig = [HDR.l, HDR.t, HDR.r, HDR.b].concat(KEYTOWN.flat()).map(v => Math.round(v)).join(",");
   RT.hv = [HDR.l, HDR.t, HDR.r, HDR.b].concat(KEYTOWN.flat());
   if (!best) return;
+  // 12-25: portrait phone whole-state view. The side search adds a flat penalty for any touch, so a corner clip
+  // (Tacoma / Snoqualmie Pass, about 2.5 x 0.8 px) can win over another existing side whose boxes only graze
+  // by <= 0.5 px, which the label guard allows. If the chosen pass label overlaps a drawn label by more than
+  // 0.5 px on both axes, switch that pass to another existing side that does not. The marker stays on the pass.
+  if (PSL >= 1 && best.pick.length === inFrame.length) {
+    const raw = (t, q) => { const c = q.c !== undefined ? q.c : q; const ox = q.ox || 0, oy = q.oy || 0; const p = map.project([t.lon, t.lat]); const [dx, dy] = ANCH[c](t.w, t.o); const h = hOf(t), y0 = p.y + dy + adjY(c, h) + oy; return [p.x + dx + ox, y0, p.x + dx + ox + t.w, y0 + h]; };
+    const hit = (a, b) => (Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 0.5) && (Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 0.5);
+    const picks = best.pick.slice();
+    for (let k = 0; k < inFrame.length; k++) {
+      const t = inFrame[k];
+      const others = towns.concat(inFrame.map((o, j) => j === k ? null : raw(o, picks[j])).filter(Boolean));
+      if (!others.some(q => hit(raw(t, picks[k]), q))) continue;
+      let repl = null;
+      for (const c of ORDER_RT) {
+        const q = { c, ox: 0, oy: 0 };
+        const b = raw(t, q);
+        if (b[0] < 2 || b[1] < 2 || b[2] > W - 2 || b[3] > H - 2) continue;
+        if (ui.some(u => hit(b, u))) continue;
+        if (others.some(o => hit(b, o))) continue;
+        repl = q; break;
+      }
+      if (repl) picks[k] = repl;
+    }
+    best = { cost: best.cost, pick: picks };
+  }
   RT.sides = new Map(inFrame.map((t, k) => [t, best.pick[k].c]));
   RT.off = new Map(inFrame.map((t, k) => [t, [best.pick[k].ox || 0, best.pick[k].oy || 0]]));
   RT.cost = best.cost;
