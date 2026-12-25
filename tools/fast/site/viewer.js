@@ -1476,30 +1476,38 @@ async function productFields(run, pid, f) {
     } else if (P.clim) {   // anomaly: field minus the 1991-2020 normal at the valid time (static climatology, see climAt)
       const fld = P.anom || "z500", C = await climAt(run, P.clim, S.runs[run].steps.find(x => x.f === f).valid), z = F[fld].v, o = new Float32Array(z.length);
       for (let k = 0; k < z.length; k++) o[k] = z[k] - C[k]; out.fill = fld === "z500" ? blur(o, g.w, g.h, 1.0) : o;
-    } else if (P.window && (P.wmax || P.wsum || P.wmin)) {   // highest value over the steps in the last N hours (incl. this one)
-      const fld = P.wfield || P.fields[0], fs = S.runs[run].steps.map(x => x.f).filter(x => x > f - P.window && x <= f && (!P.wstep || (f - x) % P.wstep === 0));
+    } else if (P.window && (P.wmax || P.wsum || P.wmin)) {   // highest/sum/min over steps in the last N hours (incl. this one)
+      const fld = P.wfield || P.fields[0], runFields = new Set(S.runs[run].fields || []);
+      const cumMap = { kinc: "kuch", fzinc: "fzra" }, cumFld = P.wsum ? cumMap[fld] : null;
+      if (cumFld && runFields.has(cumFld)) {   // fast path: 1-2 PNGs from backend pre-accumulated run total
+        const prev = f - P.window;
+        if (prev < 0 && !P.sofar) throw new Error(`nodata:${cumFld}`);
+        const a = (await getField(run, cumFld, f)).v;
+        if (prev <= 0 || P.sofar) { out.fill = a; }
+        else if (!S.runs[run].steps.find(x => x.f === prev)) throw new Error(`nodata:${cumFld}`);
+        else { const b = (await getField(run, cumFld, prev)).v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = Math.max(0, a[k] - b[k]); out.fill = o; }
+      } else {
+      const fs = S.runs[run].steps.map(x => x.f).filter(x => x > f - P.window && x <= f && (!P.wstep || (f - x) % P.wstep === 0));
       if (f - P.window < 0 && !P.sofar) throw new Error(`nodata:${fld}`);
       if (P.wstep && f % P.wstep) throw new Error(`nodata:${fld}`);   // NBM sums of 6 h amounts: only at 6-hourly valid times
-      const arrs = await Promise.all(fs.map(x => getField(run, fld, x).then(r => r.v, () => null))), ok = arrs.filter(Boolean);
-      if (!ok.length) throw new Error(`nodata:${fld}`);
+      const fetchStep = x => getField(run, fld, x).then(r => r.v, () => getField(run, fld, x).then(r => r.v, () => null));
+      const arrs = await Promise.all(fs.map(fetchStep)), ok = arrs.filter(Boolean);
+      if (!ok.length || (P.wsum && ok.length !== fs.length)) throw new Error(`nodata:${fld}`);   // never silently drop hours from a sum
       const o = new Float32Array(ok[0]);
-      if (P.wsum) { for (const a of ok.slice(1)) for (let k = 0; k < o.length; k++) o[k] += a[k]; }   // per-interval amounts -> total
+      if (P.wsum) { for (const a of ok.slice(1)) for (let k = 0; k < o.length; k++) o[k] += a[k]; }
       else if (P.wmin) { for (const a of ok.slice(1)) for (let k = 0; k < o.length; k++) if (a[k] < o[k]) o[k] = a[k]; }
       else for (const a of ok.slice(1)) for (let k = 0; k < o.length; k++) if (a[k] > o[k]) o[k] = a[k];
       if (P.wscale) for (let k = 0; k < o.length; k++) if (o[k] >= 0) o[k] *= P.wscale;   // e.g. max wave = 1.86 x significant height (land stays < 0)
       out.fill = o;
+      }
     } else if (P.window) {   // amount in the last N hours = run total now minus run total N hours ago (stage 2, browser-only)
       const fld = P.wfield || "apcp", a = F[fld].v, prev = f - P.window;
       if (prev < 0 || (prev > 0 && !S.runs[run].steps.find(x => x.f === prev))) throw new Error(`nodata:${fld}`);
       if (prev === 0) out.fill = a;
       else { const b = (await getField(run, fld, prev)).v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = Math.max(0, a[k] - b[k]); out.fill = o; }
-    } else if (P.fill === "feels") {   // NWS wind chill (T <= 50F, wind > 3 mph) / heat index (T >= 80F, Rothfusz), else air temp
+    } else if (P.fill === "feels") {   // NWS wind chill (T <= 50F, w >= 3 mph) / full NWS Steadman+Rothfusz heat index
       const T = F.t2m.v, D_ = F.d2m.v, u = F.u10.v, v = F.v10.v, o = new Float32Array(T.length);
-      for (let k = 0; k < T.length; k++) { const t = T[k], w = Math.hypot(u[k], v[k]) * 1.15078;
-        if (t <= 50 && w > 3) { const p = Math.pow(w, 0.16); o[k] = 35.74 + 0.6215 * t - 35.75 * p + 0.4275 * t * p; }
-        else if (t >= 80) { const es = Math.exp(17.625 * ((D_[k] - 32) / 1.8) / (243.04 + (D_[k] - 32) / 1.8)), e0 = Math.exp(17.625 * ((t - 32) / 1.8) / (243.04 + (t - 32) / 1.8)), R = Math.min(100, 100 * es / e0);
-          o[k] = -42.379 + 2.04901523 * t + 10.14333127 * R - 0.22475541 * t * R - 0.00683783 * t * t - 0.05481717 * R * R + 0.00122874 * t * t * R + 0.00085282 * t * R * R - 0.00000199 * t * t * R * R; }
-        else o[k] = t; }
+      for (let k = 0; k < T.length; k++) o[k] = MeteoMath.feelsGridValue(T[k], D_[k], u[k], v[k]);
       out.fill = o;
     } else if (P.fill === "fog") {   // old site's fog risk index (0-100): near-saturation x light wind (+ model visibility), damped in rain
       const T = F.t2m.v, D_ = F.d2m.v, u = F.u10.v, v = F.v10.v, o = new Float32Array(T.length), has = new Set(S.runs[run].fields);
@@ -1516,7 +1524,12 @@ async function productFields(run, pid, f) {
       out.fill = o;
     } else if (P.fill === "hmax") { const a = F.swh.v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = a[k] < 0 ? a[k] : a[k] * 1.86; out.fill = o;
     } else if (P.fill === "thick") { const a = F.z500.v, b = F.z1000.v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = (a[k] - b[k]) / 10; out.fill = blur(o, g.w, g.h, 1.0);
-    } else if (P.fill === "snowlvl") { const a = F.frz.v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = Math.max(0, a[k] - 1000); out.fill = o; }
+    } else if (P.fill === "snowlvl") {
+      const hasSnw = new Set(S.runs[run].fields || []).has("snwlvl");
+      const snwF = hasSnw ? await getField(run, "snwlvl", f).then(r => r.v, () => null) : null;
+      if (snwF) { out.fill = snwF; }
+      else { const a = F.frz.v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = Math.max(0, a[k] - MeteoMath.DEFAULT_FRZ_SNOW_OFFSET); out.fill = o; }
+    }
     else if (P.fill === "prt" && F.prt && !Q.get("ptraw")) { const lone = !/^(hrrr|rrfs)/.test(run.split("/")[0]); out.fill = prtSmooth(F.prt.v, g.w, g.h, lone);   // 11-12 precip type smoothing (?ptraw=1: as encoded)
       if (SMOOTH_PIDS.test(pid) && S.smooth) out.fill = prtSmoothLight(prtSmooth(out.fill, g.w, g.h, lone), g.w, g.h); }   // 12-08 Smoothing on: a 2nd type pass + light rate-band smoothing
     else if (P.fill === "refc" && F.refc && SMOOTH_PIDS.test(pid) && S.smooth) out.fill = refcSmooth(F.refc.v, g.w, g.h, /^(hrrr|rrfs)$/.test(run.split("/")[0]) ? 0.75 : 0.6, P.min_show ?? 5);
@@ -3511,9 +3524,10 @@ function mgTown(D, name) {   // per-step values of one town; derived wind / incr
   const P = D.points[i], col = k => D.d.map(o => (o[k] ? o[k][i] : null)), has = k => D.d.some(o => o[k] && o[k][i] != null);
   const T = { P, f: D.steps.map(s => s.f), t: D.steps.map(s => s.valid) };
   if (has("t2m")) T.t2m = col("t2m").map(v => v == null ? v : v + (P.c || 0));
+  if (has("d2m")) T.d2m = col("d2m").map((v, k) => MeteoMath.correctDewpointF(v, P.c || 0, T.t2m ? T.t2m[k] : null));
   if (has("t2sd")) T.t2sd = col("t2sd"); if (has("p32")) T.p32 = col("p32");
   if (has("u10")) { const u = col("u10"), v = col("v10"); T.wind = u.map((x, k) => x == null ? null : Math.hypot(x, v[k]) * 2.23694 / 1.94384); T.wdir = u.map((x, k) => x == null ? null : (Math.atan2(-x, -v[k]) * 180 / Math.PI + 360) % 360); }
-  if (has("gust")) T.gust = col("gust"); if (has("tcc")) T.tcc = col("tcc"); if (has("mslp")) T.mslp = col("mslp"); if (has("frz")) T.frz = col("frz"); if (has("frzp")) T.frzp = col("frzp");   // frzp: ECMWF IFS / AIFS, derived from pressure levels; the Pass Forecaster table reads T.frz only
+  if (has("gust")) T.gust = col("gust"); if (has("tcc")) T.tcc = col("tcc"); if (has("mslp")) T.mslp = col("mslp"); if (has("frz")) T.frz = col("frz"); if (has("frzp")) T.frzp = col("frzp"); if (has("snwlvl")) T.snwlvl = col("snwlvl");
   const inc = a => a.map((x, k) => x == null ? null : Math.max(0, k ? x - (a[k - 1] ?? 0) : x));   // run totals -> per-step amounts
   if (has("apcp")) T.pcp = inc(col("apcp")); else if (has("nq1")) T.pcp = col("nq1").map((x, k) => (T.f[k] <= 36 ? x : null)), T.pcp6 = col("nq6");
   if (has("asnow")) T.snow = inc(col("asnow"));
@@ -3684,7 +3698,7 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
       if (p32) { const s2 = scale(0, 100); line(p32, s2, "#7fd1ff", 1.5, [2, 3]); axis(0, 100, s2, "%", true, "#7fd1ff"); fzNote(); { c.font = `700 ${small ? 10 : 12}px Montserrat`; const lab = "chance \u2264 32\u00b0F (right axis)", px0 = fzX + fzW + 10, fits = L + 6 + px0 + c.measureText(lab).width < W - Rm - 4; label(lab, "#7fd1ff", fits ? px0 : 0, fits ? fzY : fzY + rowH); } }
       // 12-05 (Benjamin t3636u): daily hi/lo numbers off the line; values are in the shared cursor readout
     } else if (kind === "frz") {   // blue = 0°C height, light blue = snow level (approx., -1,000 ft), bold dashed white = pass summit
-      const elev = PASS_ELEV[MG.town], frz = T.frz || T.frzp, snw = frz.map(v => v == null ? null : Math.max(0, v - MG_FRZ_SNOW));
+      const elev = PASS_ELEV[MG.town], frz = T.frz || T.frzp, snw = MeteoMath.snowLevelSeries(frz, T.snwlvl), hasTrueSnw = !!(T.snwlvl && T.snwlvl.some(v => v != null));
       let lo = elev - 3000, hi = elev + 3000; for (const v of [...frz, ...snw, ...pvFrz.map(q => q[1]), ...pvFrz.map(q => Math.max(0, q[1] - MG_FRZ_SNOW))]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
       lo = Math.max(0, lo); hi += Math.max(200, 0.06 * (hi - lo)); const sc = scale(lo, hi), fs = small ? 9 : 11;
       c.strokeStyle = "#2c3039"; c.lineWidth = 1; c.font = `500 ${fs}px Montserrat`; c.fillStyle = "#a7abb3"; c.textBaseline = "middle";
@@ -3696,7 +3710,7 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
       const taken = [], halo = (s, x, yy, color, px, align, base) => { c.font = `700 ${px}px Montserrat`; c.textAlign = align; c.textBaseline = base; c.lineJoin = "round"; c.lineWidth = 3; c.strokeStyle = "#1d2027"; c.strokeText(s, x, yy); c.fillStyle = color; c.fillText(s, x, yy);
         const w = c.measureText(s).width, r = { x: align === "left" ? x : align === "right" ? x - w : x - w / 2, y: base === "bottom" ? yy - px : yy, w, h: px }; c.textAlign = "left"; return r; };
       const hit = r => taken.some(q => r.x < q.x + q.w + 4 && q.x < r.x + r.w + 4 && r.y < q.y + q.h + 2 && q.y < r.y + r.h + 2);
-      const dx = label("Freezing level ft", "#5fa8ff"), dx2 = label("Snow level (approx.)", "#8fd3ff", dx);
+      const dx = label("Freezing level ft", "#5fa8ff"), dx2 = label(hasTrueSnw ? "Snow level (wet-bulb)" : "Snow level (approx.)", "#8fd3ff", dx);
       taken.push({ x: L + 3, y: y0 + 2, w: dx + dx2, h: small ? 14 : 16 });
       // pass line labelled at both ends; phones: name left, height right so the two never meet
       const pAbove = (elev - lo) / (hi - lo) < 0.9, pyy = yp + (pAbove ? -4 : 4), pb = pAbove ? "bottom" : "top", ppx = small ? 10 : 12, pl = `${MG.town} ${elev.toLocaleString("en-US")} ft`;
@@ -3759,7 +3773,7 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
   }
   c.textAlign = "left";
   window.__mgAxisInfo = window.__mgAxisInfo || {};
-  const fzA = T.frz || T.frzp, snA = fzA && fzA.map(v => v == null ? null : Math.max(0, v - MG_FRZ_SNOW));
+  const fzA = T.frz || T.frzp, snA = MeteoMath.snowLevelSeries(fzA, T.snwlvl);
   cv.__hover = { W, H, L, R: W - Rm, t: T.t.map(Date.parse), f: T.f, pans: hoverPans, t2m: T.t2m, t2sd: T.t2sd || null,
     frz: fzA || null, snow: snA || null, elev: (PASS_ELEV[MG.town] || 0), pass: MG.town,
     s6: hS6, srun: hSrun, pinc: hPinc, prun: hPrun, pstep: hPstep, gust: T.gust || null, wind: T.wind || null };
@@ -3770,7 +3784,7 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
 // 12-05 (Benjamin t3636u): one shared vertical crosshair across every panel. Mouse = hover; touch = drag
 // horizontally without blocking vertical page scroll. The line and tip are DOM overlays, so Save image stays clean.
 // Studio export canvases (id studio_h) never bind this. Snaps to the nearest model step.
-const MG_FRZ_MODELS = new Set(["hrrr", "rrfs", "ifs", "aifs"]), MG_FRZ_SNOW = 1000, MG_FRZ_EVERY = 12;
+const MG_FRZ_MODELS = new Set(["hrrr", "rrfs", "gfs", "ifs", "aifs"]), MG_FRZ_SNOW = MeteoMath.DEFAULT_FRZ_SNOW_OFFSET, MG_FRZ_EVERY = 12;
 function mgChartRows(G, i) {
   const t = G.t[i], has = k => G.pans.some(p => p.kind === k);
   const last = a => { if (!a) return null; for (let j = i; j >= 0; j--) if (a[j] != null) return a[j]; return null; };
@@ -3962,7 +3976,7 @@ function obsOpen() {
   $("obsov").hidden = false; try { if (!Q.get("studio") && !Q.get("embed")) sessionStorage.setItem("vw:obs", "1"); } catch (e) { /* private mode */ }
   obsLoad = obsLoad || new Promise((ok, bad) => {
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "obs/obs.css"; document.head.appendChild(l);
-    const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20261219obspt2"; sc.onerror = bad; document.body.appendChild(sc);
+    const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20261225meteo1"; sc.onerror = bad; document.body.appendChild(sc);
     // 11-03: radar + GOES-West layers (obs/obsimg.js, off by default); the obs map still opens if it fails to load
     sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261219obspt2"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); };
   });

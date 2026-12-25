@@ -308,11 +308,12 @@ const Obs = (() => {
   }
   const needDay = () => S.on.has("hi") || S.on.has("lo") || S.on.has("pk");
 
-  /* ---- wind chill / heat index (NWS formulas) ---- */
+  /* ---- wind chill / heat index (NWS formulas, shared via MeteoMath) ---- */
   function feels(t, ktWind, rh) {
+    if (window.MeteoMath) return window.MeteoMath.feelsObs(t, ktWind, rh);
     if (t == null) return null;
     const v = ktWind == null ? null : ktWind * 1.150779;
-    if (t <= 50 && v != null && v > 3) { const p = Math.pow(v, 0.16); return { v: 35.74 + 0.6215 * t - 35.75 * p + 0.4275 * t * p, k: "wc" }; }
+    if (t <= 50 && v != null && v >= 3) { const p = Math.pow(v, 0.16); return { v: 35.74 + 0.6215 * t - 35.75 * p + 0.4275 * t * p, k: "wc" }; }
     if (t >= 80 && rh != null) {
       let hi = 0.5 * (t + 61 + (t - 68) * 1.2 + rh * 0.094);
       if ((hi + t) / 2 >= 80) {

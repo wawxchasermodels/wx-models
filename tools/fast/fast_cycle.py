@@ -11,32 +11,42 @@ import fast_encode as FE
 from upload_r2 import client, BUCKET, CT
 
 def avail(m, c, s):
-    import temp_maps as TM, menu_maps as M
-    # 10-31 (Benjamin: "pull ECMWF 9 km 12Z too"): the 9 km source URLs are registered by FE._patch_models, which only ran inside an
-    # encode; when the 0.25 deg run was already complete nothing had encoded yet, so every 9 km cycle read as "no cycle out" (the
-    # 06Z and 12Z 0.1 deg files were on the source). Register them here so the check sees them.
-    FE._patch_models(M)
+    RD = FE.RD
     try:
-        if m in FE.NOAA: u = M.MODELS[m]["url"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
+        if m in FE.NOAA: u = RD.MODELS[m]["url"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
         elif m in ("eps", "aens"): u = FE.ENS_SRC[m][0].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".index"
         elif m == "nbm": u = FE.NBM_URL.format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
-        elif m == "gfsw": u = FE.WW3_URL.format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"   # 11-03 NOAA WaveWatch III (GFS-Wave)
-        else: u = TM.MODELS[m]["url"]["sfc"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".index"
-        TM.get(u, (0, 10)); return True
+        elif m == "ifsw": u = FE.ESWL_URL.format(d=f"{c:%Y%m%d}", h=c.hour, st="wave", s=s) + ".index"
+        elif m == "gfsw": u = FE.WW3_URL.format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".idx"
+        else: u = RD.EC_MODELS[m]["url"]["sfc"].format(d=f"{c:%Y%m%d}", h=c.hour, s=s) + ".index"
+        RD.get(u, (0, 10)); return True
     except Exception: return False
+
+RNG = None   # (lo, hi) from --steps: this job encodes only these forecast hours (12-13-26: the long 00/12Z EPS runs are split in two parallel jobs)
+
+def mine_for(m, hour):
+    """(forecast hours this job encodes of a cycle at 'hour', is_part). is_part: the --steps range leaves out the cycle's first step, so
+    the job is a later half: it publishes its step files plus a part_LO-HI.json list and never touches run.json or the manifest."""
+    want = FE.steps_for(m, hour)
+    if not RNG: return want, False
+    mine = [s for s in want if RNG[0] <= s <= RNG[1]]
+    return mine, bool(mine) and want[0] not in mine
+
+def part_key(m, cyc): return f"runs/{m}/{cyc}/part_{RNG[0]}-{RNG[1]}.json"
 
 def target_cycle(m):
     now = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
     for b in range(0, 36):
         c = now - dt.timedelta(hours=b)
-        if c.hour in FE.MODELS[m]["cycles"] and avail(m, c, FE.MODELS[m]["steps"][0]): return c
+        if c.hour in FE.MODELS[m]["cycles"] and mine_for(m, c.hour)[0] and avail(m, c, FE.MODELS[m]["steps"][0]): return c
 
 MORE = set(); WORK = {}
+GEO_BLOCKED = []   # 11-28 t3440u: runs the alignment gate kept out of the manifest
 LASTMAN = {}
 MAN_EVERY = 300   # s between manifest rewrites while a run is coming in (run.json is updated every chunk)
 # --watch: minutes after the cycle time when the first step is usually out (measured 10-31 from R2 upload times and the
 # NOAA / ECMWF open-data files); watching starts WATCH_EARLY min before that, and stops WATCH_SPAN h after it or when complete
-DUE_MIN = {"hrrr": 45, "rrfs": 60, "rrfsna": 70, "nbm": 55, "gfs": 200, "ifs": 330, "ifs9": 420, "aifs": 320, "eps": 380, "aens": 350, "gfsw": 215}
+DUE_MIN = {"hrrr": 45, "rrfs": 60, "rrfsna": 70, "nbm": 55, "gfs": 200, "ifs": 330, "ifs9": 510, "ifsw": 345, "aifs": 320, "eps": 380, "aens": 350, "gfsw": 215}
 WATCH_EARLY, WATCH_SPAN = 60, 6
 
 def run_due(s3, m):
@@ -47,10 +57,49 @@ def run_due(s3, m):
         if c.hour not in FE.MODELS[m]["cycles"]: continue
         t0 = c + dt.timedelta(minutes=DUE_MIN.get(m, 60))
         if not (t0 - dt.timedelta(minutes=WATCH_EARLY) <= now <= t0 + dt.timedelta(hours=WATCH_SPAN)): continue
+        mine, is_part = mine_for(m, c.hour)
+        if not mine: continue
         try: r = json.loads(s3.get_object(Bucket=BUCKET, Key=f"runs/{m}/{c:%Y%m%d%H}/run.json")["Body"].read())
-        except Exception: return True
-        if not r.get("complete"): return True
+        except Exception: r = None
+        if r is not None and r.get("complete"): continue
+        if is_part:   # a later half is done when its own part file says so
+            try:
+                if json.loads(s3.get_object(Bucket=BUCKET, Key=part_key(m, f"{c:%Y%m%d%H}"))["Body"].read()).get("complete"): continue
+            except Exception: pass
+        return True
     return False
+
+NEWEST = {}   # model -> the newest cycle one() chose this pass (catch-up only looks at cycles older than it)
+
+def catchup_cycles(s3, m, hours, newest):
+    """12-13-26 (Benjamin t4039u/t4040u: the 12Z ECMWF runs were never published because the chain stopped while they were out, and the
+    encoder only ever looked at the newest cycle). Older cycles, newest first, inside the last 'hours' h that are missing or incomplete in
+    R2, whose first step is still on the source, and that would still be listed once added (inside the newest 'keep' runs), so nothing is
+    published only to be pruned again. A complete run is never touched; a cycle that is gone from the source costs one cheap check."""
+    now = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
+    keep = FE.MODELS[m]["keep"]
+    pre = {o["Prefix"].split("/")[2] for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/", Delimiter="/").get("CommonPrefixes", [])}
+    present = {r for r in pre if "Contents" in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/{r}/run.json", MaxKeys=1)}
+    out = []
+    for b in range(1, int(hours) + 1):
+        c = now - dt.timedelta(hours=b)
+        if c.hour not in FE.MODELS[m]["cycles"] or (newest is not None and c >= newest): continue
+        cyc = f"{c:%Y%m%d%H}"
+        try:
+            if json.loads(s3.get_object(Bucket=BUCKET, Key=f"runs/{m}/{cyc}/run.json")["Body"].read()).get("complete"): continue
+        except Exception: pass
+        pool = sorted(present | {cyc} | ({f"{newest:%Y%m%d%H}"} if newest is not None else set()))
+        if cyc not in pool[-keep:]: continue                      # older than the runs the site keeps: it would be pruned right away
+        if not avail(m, c, FE.MODELS[m]["steps"][0]): continue    # gone from the source (or not out)
+        out.append(c)
+    return out
+
+def would_stay(s3, m, cyc):
+    """True when run 'cyc' of model m would still be inside the newest 'keep' runs of the manifest once it is in R2 (else it is pruned again)."""
+    keep = FE.MODELS[m]["keep"]
+    pre = {o["Prefix"].split("/")[2] for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/", Delimiter="/").get("CommonPrefixes", [])}
+    present = {r for r in pre if "Contents" in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/{r}/run.json", MaxKeys=1)}
+    return cyc in sorted(present | {cyc})[-keep:]
 
 def update_manifest(s3, fn, tries=8):
     """Read-modify-write manifest.json with an ETag check (If-Match), so parallel model jobs never overwrite each other."""
@@ -69,27 +118,47 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--models", default="hrrr,gfs,ifs,aifs"); ap.add_argument("--minutes", type=float, default=40)
     ap.add_argument("--workers", type=int, default=4); ap.add_argument("--out", default=os.path.join(HERE, "data")); ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--watch", action="store_true"); ap.add_argument("--every", type=float, default=60)
-    a = ap.parse_args(); t_end = time.time() + a.minutes * 60; D = a.out; os.makedirs(D, exist_ok=True)
+    ap.add_argument("--cycle", default="", help="comma list of cycles YYYYMMDDHH: work only on exactly these (catch-up jobs, one cycle per job)")
+    ap.add_argument("--catchup-hours", type=float, default=0, help="also fill missing/incomplete OLDER cycles from the last N hours (0 = newest cycle only)")
+    ap.add_argument("--steps", default="", help="LO-HI: encode only these forecast hours of each cycle (a later half publishes part_LO-HI.json; the half with the first step owns run.json and absorbs the parts)")
+    a = ap.parse_args(); global RNG
+    if a.steps: RNG = tuple(int(x) for x in a.steps.split("-"))
+    t_end = time.time() + a.minutes * 60; D = a.out; os.makedirs(D, exist_ok=True)
     s3 = client(); s3.download_file(BUCKET, "manifest.json", f"{D}/manifest.json")
     models = a.models.split(",")
     # ECMWF 9 km (ifs9) rides the ECMWF job (no workflow change): after "ifs", once its static layers are in the manifest
     if "ifs" in models and "ifs9" not in models: models.insert(models.index("ifs") + 1, "ifs9")
+    # 12-01 (Benjamin t3515u "go for it"): experimental ECMWF swell period / height (ifsw) rides the ECMWF job too (no workflow change): after ifs9, once its static layers are in the manifest
+    if "ifs" in models and "ifsw" not in models: models.insert(models.index("ifs") + 2, "ifsw")
     # 11-02 (Benjamin 10:32 AM): models listed in env FAST_PAUSED (comma list, set in fast-models.yml) are skipped entirely.
     # ECMWF 9 km is paused: its source kept answering 503 and the ECMWF job hit the 50 min timeout. Re-enable: remove ifs9 there.
     paused = {x.strip() for x in os.environ.get("FAST_PAUSED", "").split(",") if x.strip()}
     if paused & set(models): print("paused (FAST_PAUSED):", sorted(paused & set(models)), flush=True); models = [x for x in models if x not in paused]
-    def one(m):
+    def one(m, c=None):
         if time.time() > t_end - 120: print("time budget used up", flush=True); MORE.add(m); return
         if m not in json.load(open(f"{D}/manifest.json")).get("models", {}): print(m, "no static layers in R2 yet, skipped", flush=True); return
-        c = target_cycle(m)
+        if c is None:
+            c = target_cycle(m); NEWEST[m] = c
         if not c: print(m, "no cycle out", flush=True); return
-        cyc = f"{c:%Y%m%d%H}"; key = f"runs/{m}/{cyc}/run.json"; rd = f"{D}/runs/{m}/{cyc}"; os.makedirs(rd + "/single", exist_ok=True)
+        cyc = f"{c:%Y%m%d%H}"; rkey = f"runs/{m}/{cyc}/run.json"; rd = f"{D}/runs/{m}/{cyc}"; os.makedirs(rd + "/single", exist_ok=True)
+        want = FE.steps_for(m, c.hour)            # every step of the run
+        mine, is_part = mine_for(m, c.hour)       # the steps THIS job encodes (all of them unless --steps)
+        if not mine: print(m, cyc, f"no steps in {RNG[0]}-{RNG[1]} for this cycle, skipped", flush=True); return
+        # 12-13-26 split run (EPS 00/12Z: hours 3-144 and 150-360 in two parallel jobs): the half with the first step owns run.json and the
+        # manifest; a later half encodes its steps, uploads the step files and then its part file (runs/m/cyc/part_LO-HI.json, same step
+        # entries as run.json). The owner folds the part files into run.json (absorb) and marks the run complete only when every step is in.
+        key = part_key(m, cyc) if is_part else rkey
+        order = mine if is_part else want         # what the local run.json (or part file) is built over; its "complete" = all of these
+        if is_part:
+            try:
+                if json.loads(s3.get_object(Bucket=BUCKET, Key=rkey)["Body"].read()).get("complete"): print(m, cyc, "complete in R2", flush=True); return
+            except Exception: pass
+        lp = f"{rd}/run.json"
         try:
-            s3.download_file(BUCKET, key, f"{rd}/run.json"); r0 = json.load(open(f"{rd}/run.json"))
+            s3.download_file(BUCKET, key, lp); r0 = json.load(open(lp))
             if r0.get("complete"): print(m, cyc, "complete in R2", flush=True); return
         except Exception: r0 = None
-        print(m, cyc, "has", len((r0 or {}).get("steps", [])), "steps in R2", flush=True)
-        want = FE.steps_for(m, c.hour)
+        print(m, cyc, "has", len((r0 or {}).get("steps", [])), "steps in R2" + (f" (part {RNG[0]}-{RNG[1]})" if is_part else ""), flush=True)
         # 10-31 frame at a time (Benjamin 11:48 AM "roll hour data one frame at a time the moment the data is available"): a chunk is
         # only as many hours as there are workers, all encoded in parallel, so each chunk takes about one hour's encode time; when
         # the job is caught up with the source only the hours that are out are in the chunk (usually one), and each goes live
@@ -97,42 +166,89 @@ def main():
         # most every MAN_EVERY s in between (the viewer follows an open run through its run.json), to keep R2 writes low.
         W = min(a.workers, 2) if m == "ifs9" else a.workers
         chunk = W
+        def absorb():
+            """Owner of run.json: take in the steps the other half published (part_*.json); only the unbroken run from the first step goes live."""
+            nonlocal r0
+            if is_part or not os.path.exists(lp): return False
+            got = {}
+            for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/{cyc}/part_").get("Contents", []):
+                try:
+                    for x in json.loads(s3.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read()).get("steps", []): got[x["f"]] = x
+                except Exception as e: print(m, cyc, "part file unreadable (ignored):", o["Key"], repr(e)[:100], flush=True)
+            full = json.load(open(lp)); old = {x["f"]: x for x in full["steps"]}
+            if not any(f not in old for f in got): return False
+            old.update(got); ordered = []
+            for s_ in want:
+                if s_ in old: ordered.append(old[s_])
+                else: break
+            if len(ordered) <= len(full["steps"]): return False   # what the other half has is not next in line yet
+            full.update(steps=ordered, fields=sorted({k for x in ordered for k in x["ranges"]}), complete=len(ordered) == len(want), expected=len(want))
+            json.dump(full, open(lp, "w"), indent=1); r0 = full
+            print(m, cyc, f"took in the other half: {len(ordered)}/{len(want)} steps", flush=True); return True
         while True:
             if time.time() >= t_end - 60: MORE.add(m); break   # budget ran out with hours left -> ask for a re-dispatch
-            have = {x["f"] for x in (json.load(open(f"{rd}/run.json"))["steps"] if os.path.exists(f"{rd}/run.json") else [])}
-            nxt = [s for s in want if s not in have][:chunk]
-            if not nxt or not avail(m, c, nxt[0]): break
-            nxt = [s for s in nxt if avail(m, c, s)] if not avail(m, c, nxt[-1]) else nxt
-            first = not (r0 or {}).get("steps")
-            run, new = FE.steps(m, cyc, nxt, D, W)   # 9 km: ~3 GB per worker (global 0.1 deg fields)
-            # steps() kept only the unbroken run of the chunk; rebuild the full list with the old steps
-            full = json.load(open(f"{rd}/run.json")); old = {x["f"]: x for x in ((r0 or {}).get("steps", []))}
-            for x in full["steps"]: old[x["f"]] = x
-            ordered = []
-            for s in want:
-                if s in old: ordered.append(old[s])
-                else: break
-            for k_ in ("points", "pts_file"):
-                if k_ in json.load(open(f"{rd}/run.json")): full[k_] = json.load(open(f"{rd}/run.json"))[k_]
-            full.update(steps=ordered, fields=sorted({k for x in ordered for k in x["ranges"]}), complete=len(ordered) == len(want), expected=len(want))
-            json.dump(full, open(f"{rd}/run.json", "w"), indent=1); r0 = full
-            if not new: break
+            absorbed = absorb()
+            have = {x["f"] for x in (json.load(open(lp))["steps"] if os.path.exists(lp) else [])}
+            nxt = [s for s in mine if s not in have][:chunk]
+            new = []; first = False
+            if nxt and avail(m, c, nxt[0]):
+                nxt = [s for s in nxt if avail(m, c, s)] if not avail(m, c, nxt[-1]) else nxt
+                first = not (r0 or {}).get("steps")
+                if not first and not os.path.exists(f"{rd}/_acc_state.npz"):
+                    prev_s = r0["steps"][-1]; pf = prev_s["f"]
+                    for cn in ("kuch", "fzra", "asnow"):
+                        if cn in prev_s.get("ranges", {}) and not os.path.exists(f"{rd}/single/{cn}_f{pf:03d}.png"):
+                            try: s3.download_file(BUCKET, f"runs/{m}/{cyc}/single/{cn}_f{pf:03d}.png", f"{rd}/single/{cn}_f{pf:03d}.png")
+                            except Exception: pass
+                    if not os.path.exists(f"{rd}/single/pts_f{pf:03d}.json"):
+                        try: s3.download_file(BUCKET, f"runs/{m}/{cyc}/single/pts_f{pf:03d}.json", f"{rd}/single/pts_f{pf:03d}.json")
+                        except Exception: pass
+                run, new = FE.steps(m, cyc, nxt, D, W)   # 9 km: ~3 GB per worker (global 0.1 deg fields)
+                # steps() kept only the unbroken run of the chunk; rebuild the full list with the old steps
+                full = json.load(open(lp)); old = {x["f"]: x for x in ((r0 or {}).get("steps", []))}
+                for x in full["steps"]: old[x["f"]] = x
+                ordered = []
+                for s in order:
+                    if s in old: ordered.append(old[s])
+                    else: break
+                for k_ in ("points", "pts_file"):
+                    if k_ in json.load(open(lp)): full[k_] = json.load(open(lp))[k_]
+                full.update(steps=ordered, fields=sorted({k for x in ordered for k in x["ranges"]}), complete=len(ordered) == len(order), expected=len(order))
+                json.dump(full, open(lp, "w"), indent=1); r0 = full
+                if not new and not absorbed: break
+            elif absorbed: full = json.load(open(lp)); ordered = full["steps"]
+            elif RNG and not is_part and a.cycle and not nxt and not (r0 or {}).get("complete"):   # once-only catch-up of the first half: wait for the other half
+                time.sleep(20); continue
+            else: break
             files = [f"runs/{m}/{cyc}/single/{f}" for f in os.listdir(f"{rd}/single") if any(f.endswith(f"_f{s:03d}.png") or f.endswith(f"_f{s:03d}.json") for s in new)]
             if not a.dry_run:
                 from concurrent.futures import ThreadPoolExecutor
                 with ThreadPoolExecutor(16) as ex: list(ex.map(lambda k: s3.upload_file(f"{D}/{k}", BUCKET, k, ExtraArgs={"ContentType": "application/json" if k.endswith(".json") else "image/png"}), files))
-                s3.upload_file(f"{rd}/run.json", BUCKET, key, ExtraArgs={"ContentType": "application/json"})
-                if first or full["complete"] or time.time() - LASTMAN.get(m, 0) >= MAN_EVERY:
+                s3.upload_file(lp, BUCKET, key, ExtraArgs={"ContentType": "application/json"})   # step files first, then the list that points at them
+                if not is_part and (first or full["complete"] or time.time() - LASTMAN.get(m, 0) >= MAN_EVERY):
                     publish_manifest(s3, D, m, prog=(cyc, ordered[-1]["f"] if ordered else None, want[-1], full["complete"])); LASTMAN[m] = time.time()
-            print(f"{m} {cyc}: uploaded {len(files)} files, {len(ordered)}/{len(want)} steps live", flush=True); WORK[m] = WORK.get(m, 0) + len(new)
+            print(f"{m} {cyc}: uploaded {len(files)} files, {len(ordered)}/{len(order)} steps live" + (f" (part {RNG[0]}-{RNG[1]}, the run is published by the other half)" if is_part else ""), flush=True); WORK[m] = WORK.get(m, 0) + len(new)
             for f in files: os.remove(f"{D}/{f}")   # keep the runner disk small
             if full["complete"]:
-                if not a.dry_run:
-                    try: write_agg(s3, m, cyc, full, f"{rd}/run.json", key)
+                if not a.dry_run and not is_part:
+                    try: write_agg(s3, m, cyc, full, lp, rkey)
                     except Exception as e: print(m, cyc, "aggregate town files failed (site falls back to per-step files):", e, flush=True)
                 break
 
-    for m in models: one(m)
+    if a.cycle:   # 12-13-26: exactly these cycles, no newest-cycle logic (the planner starts one catch-up job per missing cycle)
+        for m in models:
+            for cyc in [x.strip() for x in a.cycle.split(",") if x.strip()]:
+                c = dt.datetime.strptime(cyc, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc)
+                if c.hour not in FE.MODELS[m]["cycles"]: print(m, cyc, "not a cycle of this model, skipped", flush=True); continue
+                if not would_stay(s3, m, cyc): print(m, cyc, "older than the runs the site keeps, skipped", flush=True); continue
+                one(m, c)
+    for m in ([] if a.cycle else models):
+        one(m)
+        if a.catchup_hours > 0 and m not in MORE:
+            try: todo = catchup_cycles(s3, m, a.catchup_hours, NEWEST.get(m))
+            except Exception as e: print(m, "catch-up check failed (newest cycle already handled):", repr(e)[:200], flush=True); todo = []
+            if todo: print(m, "catch-up cycles:", ",".join(f"{c:%Y%m%d%H}" for c in todo), flush=True)
+            for c in todo: one(m, c)
     # --watch (10-31): keep polling (every --every s) while a model has a run due or in progress, so a new run starts within
     # about a minute of its first hours being out instead of waiting for the next (throttled, ~40 min apart) cron run
     while a.watch and time.time() < t_end - 180:
@@ -170,6 +286,21 @@ def publish_manifest(s3, D, m, prog=None):
     keep = FE.MODELS[m]["keep"]
     pre = {o["Prefix"].split("/")[2] for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/", Delimiter="/").get("CommonPrefixes", [])}
     present = sorted(r for r in pre if "Contents" in s3.list_objects_v2(Bucket=BUCKET, Prefix=f"runs/{m}/{r}/run.json", MaxKeys=1))
+    # 11-28-26 (Benjamin t3439u/t3440u "Make sure that NEVER happens"): a run is listed only if it is on the manifest's frame
+    # (grid = crop) and the manifest's town slots sit on their real lat/lon (geo_gate.py). A run that fails is left out of the map and
+    # meteogram lists (the site keeps the previous runs), is never pruned or slimmed here (nothing deleted), and is reported loudly.
+    # A crash in the gate itself never blocks publishing (logged).
+    if prog:
+        try:
+            import geo_gate
+            rjp = f"{D}/runs/{m}/{prog[0]}/run.json"
+            gp = geo_gate.check(json.load(open(f"{D}/manifest.json")), m, json.load(open(rjp))) if os.path.exists(rjp) else []
+            for x in gp: print("GEO GATE BLOCKED:", x, flush=True)
+            if gp and f"{m}/{prog[0]}" not in GEO_BLOCKED: GEO_BLOCKED.append(f"{m}/{prog[0]}")
+        except Exception as e:
+            print("geo gate error (not blocking):", repr(e)[:200], flush=True)
+    held = {b.split("/", 1)[1] for b in GEO_BLOCKED if b.split("/", 1)[0] == m}
+    present_all = list(present); present = [r for r in present if r not in held]
     # 10-31 (keep 2 -> 4): a run already slimmed (map images deleted, marker .../slim) must never come back into the map list
     def is_slim(r):
         try: s3.head_object(Bucket=BUCKET, Key=f"runs/{m}/{r}/slim"); return True
@@ -198,7 +329,7 @@ def publish_manifest(s3, D, m, prog=None):
         xr[:] = (mn.get("runs_x") or {}).pop(m, None) or []
         if "runs_x" in mn and not mn["runs_x"]: del mn["runs_x"]
     man = update_manifest(s3, both)
-    for old in [r for r in xr if r not in present]:
+    for old in [r for r in xr if r not in present_all]:
         ks = [o["Key"] for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=f"runs/{m}/{old}/") for o in pg.get("Contents", [])]
         for i in range(0, len(ks), 1000): s3.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": k} for k in ks[i:i + 1000]]})
         print("pruned preview run", m, old, len(ks), "objects", flush=True)
@@ -217,6 +348,7 @@ def publish_manifest(s3, D, m, prog=None):
 if __name__ == "__main__":
     main()
     print("more work left:", sorted(MORE) or "none", flush=True)
+    if GEO_BLOCKED: print("::error::GEO GATE kept these runs off the site (misaligned frame or label slots):", ", ".join(GEO_BLOCKED), flush=True)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f: f.write(f"more={'true' if MORE else 'false'}\n")
     sys.stdout.flush(); os._exit(0)

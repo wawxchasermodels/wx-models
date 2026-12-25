@@ -187,8 +187,8 @@ function townSeries(D, name) {   // per-step values of one place (same derivatio
   const T = { P, f: D.st.map((s) => s.f), x: D.st.map((s) => Date.parse(s.valid)) };
   const corr = (a) => a.map((v) => (v == null ? v : v + (P.c || 0)));
   if (has("t2m")) T.t2m = corr(col("t2m"));
-  if (has("d2m")) T.d2m = corr(col("d2m"));
-  for (const k of ["t2sd", "p32", "gust", "tcc", "mslp", "frz", "frzp", "t850", "mucape", "pw", "tstm", "dsnod"]) if (has(k)) T[k] = col(k);
+  if (has("d2m")) T.d2m = col("d2m").map((v, k) => MeteoMath.correctDewpointF(v, P.c || 0, T.t2m ? T.t2m[k] : null));
+  for (const k of ["t2sd", "p32", "gust", "tcc", "mslp", "frz", "frzp", "snwlvl", "t850", "mucape", "pw", "tstm", "dsnod"]) if (has(k)) T[k] = col(k);
   if (has("maxt")) T.maxt = corr(col("maxt")); if (has("mint")) T.mint = corr(col("mint"));
   if (has("u10")) { const u = col("u10"), v = col("v10"); T.wind = u.map((x, k) => (x == null ? null : Math.hypot(x, v[k]) * 2.23694 / 1.94384)); }
   const inc = (a) => a.map((x, k) => (x == null ? null : Math.max(0, k ? x - (a[k - 1] ?? 0) : x)));
@@ -660,7 +660,7 @@ function sdFill(x, mean, sd, color) {
 // Blue = model 0°C height, light blue = snow level (approx., freezing - 1,000 ft), bold dashed white = pass summit, labelled
 // at both ends; values every 12 h (00/12Z, nearest 100 ft) just above the line; 250 ft grid, numbers every 1,000 ft both sides.
 // Drag / hover / press-and-hold readout on the page (bindFrzReadout). Not GFS / AIFS / AIFS ENS.
-const FRZ_SECS = new Set(["hrrr", "rrfs", "ifs", "aifs"]);   // ifs / aifs: derived "frzp" (12-04 t3615u); never GFS / EPS / AIFS ENS
+const FRZ_SECS = new Set(["hrrr", "rrfs", "gfs", "ifs", "aifs"]);   // ifs / aifs: derived "frzp" (12-04 t3615u); never GFS / EPS / AIFS ENS
 // Pass summit elevations, ft (same table as viewer.js PASS_ELEV: WSDOT MountainPass feed, DriveBC summits)
 const PASS_ELEV = { Snoqualmie: 3022, Stevens: 4061, White: 4500, Chinook: 5430, Blewett: 4102, Sherman: 5575, Satus: 3107, Harts: 6200,
                     "Mt. Baker Ski Area": 4300, Wauconda: 4310, Disautel: 3252, Coquihalla: 4081, Allison: 4403, Duffey: 4199 };
@@ -679,16 +679,17 @@ function haloText(F, s, x, y, color, pt, align, base) {
   return { x: x0, y: y0, w, h };
 }
 // x: valid ms, frz: ft per step; ens: {p10, p25, p75, p90} (ft) for EPS. Returns a figPanels panel or null.
-function frzPanel(x, frz, pname, ens, pv) {
+function frzPanel(x, frz, pname, ens, pv, snwlvl) {
   const elev = PASS_ELEV[pname]; if (!elev || !frz || !frz.some(fin)) return null;
-  const snow = frz.map((v) => (fin(v) ? Math.max(0, v - FRZ_SNOW_OFFSET) : null)), passLab = `${pname} ${elev.toLocaleString("en-US")} ft`;
+  const hasTrueSnw = !!(snwlvl && snwlvl.some(fin));
+  const snow = MeteoMath.snowLevelSeries(frz, snwlvl), passLab = `${pname} ${elev.toLocaleString("en-US")} ft`;
   const items = [];
   if (ens && ens.p10) items.push({ t: "fill", x, lo: ens.p10, hi: ens.p90, color: K.COLD, alpha: 0.16, label: "Freezing 10\u201390%" });
   if (ens && ens.p25) items.push({ t: "fill", x, lo: ens.p25, hi: ens.p75, color: K.COLD, alpha: 0.3, label: "Freezing 25\u201375%" });
   if (pv && !pv.pr) items.push({ t: "line", x, y: x.map(() => null), color: K.COLD, lw: 2, dash: "--", alpha: 0.75, label: `Freezing level, ${pv.tag}: none in that run` });   // older IFS / AIFS runs were encoded before the frzp field
   if (pv && pv.pr) items.push({ t: "line", x: pv.pr.x, y: pv.pr.y.map((v) => Math.max(0, v - FRZ_SNOW_OFFSET)), color: K.SNOW, lw: 1.5, dash: "--", alpha: 0.6, label: `Snow level, ${pv.tag}` },
     { t: "line", x: pv.pr.x, y: pv.pr.y, color: K.COLD, lw: 2, dash: "--", alpha: 0.6, label: `Freezing level, ${pv.tag}` });
-  items.push({ t: "line", x, y: snow, color: K.SNOW, lw: 1.7, label: "Snow level (approx.)" },
+  items.push({ t: "line", x, y: snow, color: K.SNOW, lw: 1.7, label: hasTrueSnw ? "Snow level (wet-bulb)" : "Snow level (approx.)" },
     { t: "line", x, y: frz, color: K.COLD, lw: 2.5, label: ens ? "Freezing level (ens. mean)" : "Freezing level" },
     { t: "hline", y: elev, color: K.INK, lw: 2.8, dash: [7, 4], label: passLab });
   const rng = frzRange([frz, snow, ens && ens.p10, ens && ens.p90, pv && pv.pr && pv.pr.y, pv && pv.pr && pv.pr.y.map((v) => Math.max(0, v - FRZ_SNOW_OFFSET))], elev);
@@ -752,7 +753,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
       items = dressTemp(items, cut(T.t2m), T.t2sd ? cut(T.t2sd) : null);
       panels.push({ kind: "temp", ylab: "\u00b0F", legend: "upper right", items, hover: { t2m: cut(T.t2m), t2sd: T.t2sd ? cut(T.t2sd) : null, x } });
     }
-    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null, pvFrzArg); if (fp) { fp.kind = "frz"; panels.push(fp); } }
+    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null, pvFrzArg, T.snwlvl ? cut(T.snwlvl) : null); if (fp) { fp.kind = "frz"; panels.push(fp); } }
     // 12-07: passes get the same snowfall panel as the Pass Forecaster chart (temperature, freezing level, snowfall, precip, gusts); the Surface Summary had none.
     if (town.pt.k === "pass" && T.snow) {
       const sn = cut(T.snow), SN = T.snowTot ? cut(T.snowTot).map((v) => v || 0) : null, s6x = [], s6 = [];
@@ -792,7 +793,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
       items = dressTemp(items, cut(T.t2m), T.t2sd ? cut(T.t2sd) : null);
       panels.push({ kind: "temp", ylab: "\u00b0F", legend: "upper left", items, hover: { t2m: cut(T.t2m), t2sd: T.t2sd ? cut(T.t2sd) : null, x } });
     }
-    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null, pvFrzArg); if (fp) { fp.kind = "frz"; panels.push(fp); } }
+    if (FRZ_SECS.has(sec.id) && town.pt.k === "pass" && (T.frz || T.frzp)) { const fp = frzPanel(x, cut(T.frz || T.frzp), pn, null, pvFrzArg, T.snwlvl ? cut(T.snwlvl) : null); if (fp) { fp.kind = "frz"; panels.push(fp); } }
     if (A) {   // precip by type: the fast data has snow (water = snow / 10) and freezing rain amounts, the rest is rain
       const sn = T.snow ? cut(T.snow) : null, fz = T.fzinc ? cut(T.fzinc) : null;
       const sw = Pinc.map((p, i) => Math.min(p, sn ? (sn[i] || 0) / 10 : 0)), fr = Pinc.map((p, i) => Math.min(p - sw[i], fz ? fz[i] || 0 : 0)), rn = Pinc.map((p, i) => Math.max(0, p - sw[i] - fr[i]));
