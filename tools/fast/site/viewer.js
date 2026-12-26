@@ -1424,7 +1424,7 @@ const WX_WORK = (() => {
   const defs = new Map(), pool = [], queue = [];
   const arrayIds = new WeakMap();
   let arraySeq = 0;
-  let seq = 0, url = null, retryTimer = null, disabled = typeof Worker === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined" || !URL.createObjectURL;
+  let seq = 0, url = null, retryTimer = null, idleTimer = null, lastWork = 0, disabled = typeof Worker === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined" || !URL.createObjectURL;
   const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   const cores = navigator.hardwareConcurrency || 4;
   const max = coarse ? (cores >= 6 ? 2 : 1) : Math.max(1, Math.min(cores >= 8 ? 4 : 3, cores - 1));
@@ -1544,6 +1544,7 @@ const WX_WORK = (() => {
         job.resolve(result);
       }
       dispatch();
+      releaseWhenIdle();
     };
     worker.onerror = ev => { ev.preventDefault && ev.preventDefault(); stats.failed++; failAll(); };
     worker.onmessageerror = () => { stats.failed++; failAll(); };
@@ -1611,9 +1612,27 @@ const WX_WORK = (() => {
       }
     }
   }
+  // Free worker threads and their duplicate arrays once model preparation stops (for example when Studio switches to satellite loops).
+  function releaseWhenIdle() {
+    lastWork = performance.now();
+    if (idleTimer) return;
+    const check = () => {
+      idleTimer = null;
+      if (!pool.length) return;
+      const wait = 5000 - (performance.now() - lastWork);
+      if (queue.length || pool.some(w => w.job) || wait > 0) {
+        idleTimer = setTimeout(check, Math.max(1000, wait));
+        return;
+      }
+      for (const w of pool) { try { w.worker.terminate(); } catch (err) {} }
+      pool.length = 0; stats.workers = 0;
+    };
+    idleTimer = setTimeout(check, 5000);
+  }
   function run(op, data, fb, meta = null, stage = 0, extra = null) {
     if (disabled) return Promise.resolve().then(fb);
     return new Promise((resolve, reject) => {
+      lastWork = performance.now();
       queue.push(Object.assign({ id: ++seq, out: "a" + (++arraySeq), data, inputs: inputs(data), queuedAt: performance.now(), op, fallback: fb, meta, stage, resolve, reject }, extra || {}));
       dispatch();
     });
