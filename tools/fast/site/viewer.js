@@ -497,13 +497,20 @@ window.prodTitle = prodTitle; window.prodValid = prodValid; window.is12hHiLo = i
 // Wash/Rainy on SR 20) merged from slayers/static/wa_pass_extras.json so they do not wait on a
 // re-encode. Studio Washington (wide) uses wawide_s2.json instead.
 let WA_PASS_EXTRAS = null;
+// Site-bundled HRRR pass and Studio slots were built on the former PNW crop [584, 1059, 0, 649].
+function hrrrSiteSlot(man, t) {
+  const cr = ((man.models || {}).hrrr || {}).crop;
+  if (!cr || (cr[0] === 584 && cr[2] === 0) || !Number.isFinite(t.fi) || !Number.isFinite(t.fj)) return t;
+  return Object.assign({}, t, { fi: t.fi + 584 - cr[0], fj: t.fj - cr[2] });
+}
 function applyWaPassExtras(man, ex) {
   if (!ex || !ex.models) return man;
   for (const [m, slots] of Object.entries(ex.models)) {
     const V = ((man.models || {})[m] || {}).views || {};
     if (!V.wa || !slots || !slots.length) continue;
     const have = new Set((V.wa.towns || []).map(t => t.name));
-    const add = slots.filter(s => !have.has(s.name));
+    let add = slots.filter(s => !have.has(s.name));
+    if (m === "hrrr") add = add.map(t => hrrrSiteSlot(man, t));
     if (add.length) V.wa = Object.assign({}, V.wa, { towns: (V.wa.towns || []).concat(add) });
   }
   return man;
@@ -515,6 +522,13 @@ function extraPassLabels(vid, items) {
   return add.length ? (items || []).concat(add) : items;
 }
 function addStudioViews(man, sv) {
+  const hw = WAWIDE_S2 && WAWIDE_S2.models && WAWIDE_S2.models.hrrr;
+  const hc = ((man.models || {}).hrrr || {}).crop;
+  if (Q.get("studio") && hw && Array.isArray(hw.towns) && hc && (hc[0] !== 584 || hc[2] !== 0)) {
+    WAWIDE_S2 = Object.assign({}, WAWIDE_S2, { models: Object.assign({}, WAWIDE_S2.models, {
+      hrrr: Object.assign({}, hw, { towns: hw.towns.map(t => hrrrSiteSlot(man, t)) })
+    }) });
+  }
   // 10-31 7:55 PM (Benjamin: "city labels on the new washington wide are way too big"): the global models now get a real view
   // made for Studio (tools/fast/studio_views.py -> static/studio_views.json, not in manifest.json): its own basemap and town layer
   // drawn at the size the Studio frames show it. Models without one (HRRR / RRFS / NBM) keep the high-res Pacific NW map as before.
