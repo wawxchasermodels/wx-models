@@ -28,8 +28,8 @@ EC_MODELS = {
                  url={"sfc": E + "aifs-single/0p25/oper/{d}{h:02d}0000-{s}h-oper-fc",
                       "pl":  E + "aifs-single/0p25/oper/{d}{h:02d}0000-{s}h-oper-fc"}),
     "ifs9": dict(site="ECMWF 9 km", name="ECMWF IFS", res="9 km",
-                 url={"sfc": "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/{d}/{h:02d}z/0p1-beta/oper/{d}{h:02d}0000-{s}h-oper-fc",
-                      "pl":  "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/{d}/{h:02d}z/0p1-beta/oper/{d}{h:02d}0000-{s}h-oper-fc"}),
+                 url={"sfc": E + "ifs/0p1/oper/{d}{h:02d}0000-{s}h-oper-fc-sfc",
+                      "pl":  E + "ifs/0p1/oper/{d}{h:02d}0000-{s}h-oper-fc-pl"}),
 }
 
 HRRR = "https://noaa-hrrr-bdp-pds.s3.amazonaws.com/hrrr.{d}/conus/hrrr.t{h:02d}z.wrfsfcf{s:02d}.grib2"
@@ -88,6 +88,13 @@ OPEN_DATA_MIRRORS = (
 
 
 def _mirror_urls(url):
+    for m in OPEN_DATA_MIRRORS:
+        if url.startswith(m + "/") and "/ifs/0p1/oper/" in url[len(m):]:
+            # ECMWF 9 km: prefer ECMWF's own server; the S3 mirror has returned intermittent 503s.
+            rest = url[len(m):]
+            return [o + rest for o in ("https://data.ecmwf.int/forecasts",
+                                       "https://storage.googleapis.com/ecmwf-open-data",
+                                       "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com")]
     for m in OPEN_DATA_MIRRORS:
         if url.startswith(m + "/"):
             rest = url[len(m):]
