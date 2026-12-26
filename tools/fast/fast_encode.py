@@ -1416,6 +1416,11 @@ def static(m, out, views_only=None, x2_only=False):
             else:
                 i0, i1, j0, j1 = expanded
                 print("crop kept/extended from", oc, "->", [i0, i1, j0, j1], flush=True)
+    if m == "hrrr":
+        # Benjamin 2026-12-25: publish the full HRRR CONUS grid (all 48 states and HRRR's true western offshore edge),
+        # not the Pacific NW view crop. Step PNGs, LUTs, town slots and climatology all follow this crop.
+        i0, i1, j0, j1 = 0, ny_, 0, nx_
+        print("hrrr crop forced to full CONUS", [i0, i1, j0, j1], flush=True)
     os.makedirs(f"{out}/static", exist_ok=True)
     for vid, (fi, fj, ang) in luts.items():
         np.stack([fi - i0, fj - j0, ang], -1).astype("<f4").tofile(f"{out}/static/lut_{m}_{vid}.bin")
