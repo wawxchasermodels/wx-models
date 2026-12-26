@@ -287,6 +287,71 @@ function bundleFor(z, urgent) {
   p.then(b => { if (BUN.get(k) !== p) return; BVAL.set(k, b); BSZ.set(k, 2e5); bTrim(); }, () => {});
   bTrim(); return p;
 }
+// 12-26 perf3: prepare large Zoomable hours in the page's worker pool, using the same contour and pressure-centre functions.
+let wxZoomRegistered = false;
+function wxZoomBundle(d) {
+  wxZoomInit();
+  const G = gridOf(d.md, d.w, d.h), G1 = d.mate ? gridOf(d.mate.md, d.mate.w, d.mate.h) : null;
+  const c = { P: d.P, pid: d.pid, G, G1, md: d.md, D: { iso: d.iso, raw: { mslp: d.mslp ? { v: d.mslp } : null } },
+    D1: d.mate ? { iso: d.mate.iso, raw: { mslp: d.mate.mslp ? { v: d.mate.mslp } : null } } : null,
+    mate: d.mate ? { run: d.mate.run } : null };
+  const out = {};
+  if (d.fill) out.tex0 = toTex(d.fill);
+  if (d.mate && d.mate.fill) out.tex1 = toTex(d.mate.fill);
+  if (d.needIso) {
+    const iso = isoFC(c);
+    out.iso = iso ? { fc: iso.fc, feats: iso.feats, I: iso.I, ms: iso.ms } : null;
+  }
+  if (d.needHL) {
+    let hl = hlCentres(G, c.D, c.md, d.par);
+    if (G1) for (const q of hlCentres(G1, c.D1, d.mate.md, d.par)) {
+      const [fi, fj] = G.ij(q[1], q[0]);
+      if (!(fi >= 2 && fj >= 2 && fi <= G.h - 3 && fj <= G.w - 3)) hl.push(q);
+    }
+    out.hl = hl;
+  }
+  return out;
+}
+async function wxPrepareZoom(b, sk, urgent) {
+  const W = API.work;
+  if (!W || !W.enabled() || b.G.w * b.G.h <= 400000) return false;
+  if (!wxZoomRegistered) {
+    W.constant("D2R", D2R); W.constant("LCC", LCC); W.constant("NODATA", NODATA); W.constant("isoMask", {});
+    // isoMask must be a Map in the worker; wxZoomInit replaces this placeholder once.
+    for (const [k, f] of Object.entries({ gridOf, gridInv, sampleAt, contourLines, mateSkip, seamBlend, isoFC, blurNaN, hlCentres, wxZoomBundle })) W.register(k, f);
+    W.register("toTex", toTex);
+    W.register("wxZoomInit", function wxZoomInit() { if (!(self.isoMask instanceof Map)) self.isoMask = new Map(); });
+    wxZoomRegistered = true;
+  }
+  const D = b.D, P = b.P, par = hlSet(map.getZoom());
+  const isoK = "iso|" + sk, hlK = "hl|" + par.join(",") + "|" + sk;
+  const wantHL = !!((P.hl || (P.isobars && (P.isobars.field || "mslp") === "mslp")) && D.iso && !P.lows);
+  const needIso = !!(P.isobars && D.iso && b.pid !== "eswp" && !SHR.m.has(isoK));
+  const needHL = wantHL && !SHR.m.has(hlK);
+  const d = { md: b.md, w: b.G.w, h: b.G.h, pid: b.pid,
+    P: { isobars: P.isobars || null }, fill: texCache.has(D.fill) ? null : D.fill,
+    iso: needIso || needHL ? D.iso : null, mslp: needHL && D.raw && D.raw.mslp ? D.raw.mslp.v : null,
+    needIso, needHL, par, mate: null };
+  if (b.mate) {
+    const D1 = b.D1;
+    d.mate = { run: b.mate.run, md: API.model(b.mate.run), w: b.G1.w, h: b.G1.h,
+      fill: texCache.has(D1.fill) ? null : D1.fill,
+      iso: needIso || needHL ? D1.iso : null,
+      mslp: needHL && D1.raw && D1.raw.mslp ? D1.raw.mslp.v : null };
+  }
+  let out;
+  try {
+    out = await W.run("zoom", d, () => null, { run: b.z.run, f: b.z.f, urgent: !!urgent }, 3);
+  } catch (err) { return false; }
+  if (!out) return false;
+  if (out.tex0 && !texCache.has(D.fill)) texCache.set(D.fill, out.tex0);
+  if (out.tex1 && b.mate && !texCache.has(b.D1.fill)) texCache.set(b.D1.fill, out.tex1);
+  if (needIso) shared(isoK, () => out.iso ? Object.assign(out.iso, { D, G: b.G, G1: b.G1, D1: b.D1 }) : null);
+  if (needHL) shared(hlK, () => out.hl);
+  b.wxPrepared = true;
+  return true;
+}
+
 async function buildBundle(z, key, urgent) {
   const md = API.model(z.run), P = API.prod(z.run, z.pid); if (!P) throw new Error("noprod");
   const D = await API.field(z.run, z.pid, z.f);
@@ -294,8 +359,9 @@ async function buildBundle(z, key, urgent) {
   let mate = null; try { mate = await API.mate(z.run, z.pid, z.f); } catch (e) { mate = null; }
   const G1 = mate ? gridOf(API.model(mate.run), mate.D.w, mate.D.h) : null;
   const b = { key, z: Object.assign({}, z), md, P, D, G, mate, G1, D1: mate && mate.D, pid: z.pid };
-  const y = urgent ? () => 0 : idle;
+  let y = urgent ? () => 0 : idle;
   const sk = key + "|" + (mate ? mate.run + "@" + mate.f : "");   // Studio frames share this work (same page, same fields): each hour is contoured once
+  if (await wxPrepareZoom(b, sk, urgent)) y = () => 0;
   await y(); b.tex0 = texOf(D.fill); b.tex1 = mate ? texOf(mate.D.fill) : null;
   await y(); b.iso = shared("iso|" + sk, () => isoFC(b));
   b.frz = null;   // 12-19 (Benjamin pt4224u): no 32 F dashed freezing contour in Zoomable
@@ -331,15 +397,31 @@ function prefetch(z) {
   warm(z); clearTimeout(pfTimer); const job = ++pfJob; pfTimer = setTimeout(async () => {
     let fs = []; try { fs = API.steps(z.run) || []; } catch (e) { return; } const i0 = fs.indexOf(z.f); if (i0 < 0) return;
     const order = [], seen = new Set([i0]), add = j => { if (j >= 0 && j < fs.length && !seen.has(j)) { seen.add(j); order.push(j); } };
-    for (let d = 1; d <= 4; d++) add(i0 + d * lastDir); for (let d = 1; d <= 3; d++) add(i0 - d * lastDir);
+    const bg = !!(API.work && API.work.enabled() && CUR.G && CUR.G.w * CUR.G.h > 400000);
+    for (let d = 1; d <= (bg ? 8 : 4); d++) add(i0 + d * lastDir); for (let d = 1; d <= 3; d++) add(i0 - d * lastDir);
     const far = hasMate(z.run) ? MATE_WIN : fs.length;   // with an RRFS NA mate: the hours near you only (memory), else the whole run
     for (let d = 5; d <= far; d++) { add(i0 + d * lastDir); add(i0 - d * lastDir); }
     for (const j of order) { if (job !== pfJob) return;
       // while you are stepping, pause heavy bundle builds so the active frame stays 60fps
-      while (performance.now() - lastApplyT < (Math.abs(j - i0) > 2 ? 250 : 120)) { await sleep(60); if (job !== pfJob) return; }
+      const ahead = (j - i0) * lastDir;
+      const workerAhead = bg && ahead > 0 && ahead <= 8;
+      while (!workerAhead && performance.now() - lastApplyT < (Math.abs(j - i0) > 2 ? 250 : 120)) { await sleep(60); if (job !== pfJob) return; }
       const zz = Object.assign({}, z, { f: fs[j] }); if (BSZ.has(bkey(zz))) continue;
-      try { await bundleFor(zz, false); } catch (e) { /* hour with no map */ } await idle(); }
-  }, 90);
+      if (bg && ahead > 0 && ahead <= 8) {
+        // Two neighboring hours can be prepared together; the shared worker pool limits total concurrency.
+        const next = order[order.indexOf(j) + 1];
+        const jobs = [bundleFor(zz, false).catch(() => {})];
+        if (next !== undefined && (next - i0) * lastDir > 0 && (next - i0) * lastDir <= 8) {
+          const zn = Object.assign({}, z, { f: fs[next] });
+          if (!BSZ.has(bkey(zn))) jobs.push(bundleFor(zn, false).catch(() => {}));
+        }
+        await Promise.all(jobs);
+        await sleep(0);
+      } else {
+        try { await bundleFor(zz, false); } catch (e) { /* hour with no map */ }
+        if (bg) await sleep(0); else await idle();
+      } }
+  }, API.work && API.work.enabled() && CUR.G && CUR.G.w * CUR.G.h > 400000 ? 0 : 90);
 }
 async function apply(z) {
   if (!z) return; const key = bkey(z); if (key === CUR.key && GL.ready) { header(z); return; }
@@ -794,6 +876,8 @@ function drawLegend(P, pid) {   // 12-09: same color widths (P.kw) and tick numb
 }
 addEventListener("keydown", e => { if (e.key === "Escape") { try { if (parent !== window && parent.__studioExit) parent.dispatchEvent(new parent.KeyboardEvent("keydown", { key: "Escape" })); } catch (err) { /* not in Studio */ } return; }   // 12-10 PM: Esc inside a Zoomable Studio frame goes to the Studio page (cancel a pin / panel, else leave Studio)
   if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === " ") { e.preventDefault(); try { API.key(e.key, e.repeat); } catch (err) { /* page gone */ } } });
+addEventListener("keyup", e => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") { try { API.keyUp && API.keyUp(e.key); } catch (err) { /* page gone */ } } });
+addEventListener("blur", () => { try { API.keyUp && API.keyUp(); } catch (err) { /* page gone */ } });
 // hover readout
 window.__prxRefresh = () => { const e = window.__lastMM; if (e && $("tip").style.display === "block") map.fire("mousemove", e); };   // the readout follows an hour change / the late-arriving hourly rates
 map.on("mousemove", e => {
@@ -908,10 +992,21 @@ function layoutTowns() {
   // 12-19: threshold 98,000 keeps Yakima (99,287) and Bellingham (99,662) ahead of pass placement so White/Chinook Pass cannot block Yakima until z=6.4
   const TL1 = TL.filter(t => !t.sm && !t.poi).sort(byPop), TLB = TL1.filter(t => (t.pop || 0) >= 98000), TLS = TL1.filter(t => !((t.pop || 0) >= 98000));
   const TPN = TL.filter(t => t.poi === "pass" && POI_NAMED.test(t.n)), TLP_ = TL.filter(t => t.poi && !TPN.includes(t)), TL2 = TL.filter(t => t.sm).sort(byPop), forcedBy = new Map();   // 3 passes: towns (as before the passes / peaks existed), then passes / peaks / beaches / parks, then the extra tiers
+  // Reuse each zoom level's collision index across town groups, adding only towns placed since its last use.
+  const layoutIndexes = new Map();
   for (const cur of [TLB, TPN, TLS, TLP_, TL2]) for (let z = 4.6; z <= 12.51; z += 0.1) {   // unchanged from the town-number version: same placement at the Pacific NW views
     // spatial hash of everything placed so far, at this zoom and at two higher ones (a label must stay clear while zooming in)
-    const H = steps.map(k => { const sc = SC(z + k), g = new Map(), add = (b, o) => { for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const key = gx * 100003 + gy; (g.get(key) || g.set(key, []).get(key)).push(b); } };
-      for (const t of placed) { add(boxAt(t, t.code, sc)); add(dotAt(t, sc)); } return { sc, g, add }; });
+    let index = layoutIndexes.get(z);
+    if (!index) {
+      const H0 = steps.map(k => { const sc = SC(z + k), g = new Map(), add = (b, o) => { for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const key = gx * 100003 + gy; (g.get(key) || g.set(key, []).get(key)).push(b); } };
+      return { sc, g, add }; });
+      index = { H: H0, n: 0 }; layoutIndexes.set(z, index);
+    }
+    const H = index.H;
+    for (; index.n < placed.length; index.n++) {
+      const t = placed[index.n];
+      for (const h of H) { h.add(boxAt(t, t.code, h.sc)); h.add(dotAt(t, h.sc)); }
+    }
     const near = (h, b) => { for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const l = h.g.get(gx * 100003 + gy); if (l) for (const o of l) if (hit(b, o)) return true; } return false; };
     const zF = cur === TLP_ || cur === TPN ? ZTOWN : zForce, forceNow = cur !== TL2 && !forcedBy.get(cur) && z >= zF - 0.09 - 1e-6; if (forceNow) forcedBy.set(cur, true);
     for (const t of cur) {
@@ -920,7 +1015,7 @@ function layoutTowns() {
       for (const c of order) {
         if (H.every(h => !near(h, boxAt(t, c, h.sc)) && !near(h, dotAt(t, h.sc)))) {
           // the new label must also clear itself against the dots of towns placed in this same sweep (they are already in `placed` only next step)
-          t.code = c; t.minZ = z; placed.push(t); for (const h of H) { h.add(boxAt(t, c, h.sc)); h.add(dotAt(t, h.sc)); } break;
+          t.code = c; t.minZ = z; placed.push(t); for (const h of H) { h.add(boxAt(t, c, h.sc)); h.add(dotAt(t, h.sc)); } index.n = placed.length; break;
         }
       }
       // 12-18 (Benjamin t4205u "glitch in how many towns are showing up in zoomable at this range"): a reference town is never forced onto the map
@@ -934,6 +1029,7 @@ function layoutTowns() {
       }
     }
   }
+  layoutIndexes.clear();
   window.__townLayout = TL.filter(t => t.code).length;
   // Zoomed out below 4.6 (North America view): a placed town keeps its side if it is clear there; otherwise it may take another side of its dot,
   // so the big towns (tried first) survive the continental view and lesser towns drop out. Sides are decided once, so nothing blinks while zooming.
@@ -963,7 +1059,61 @@ function layoutTowns() {
     }
   }
 }
-layoutTowns();
+// 12-26 perf3: the exact same town / pass placement runs in its own worker, so the page can keep decoding and drawing weather.
+// Text widths are measured here with the loaded fonts; only the resulting placement is copied back.
+async function layoutTownsAsync() {
+  if (typeof Worker === "undefined" || typeof Blob === "undefined" || !URL.createObjectURL) { layoutTowns(); return; }
+  let worker = null, url = null;
+  try {
+    const widths = {};
+    const measure = (txt, wt) => { const key = wt + "|" + txt; if (!(key in widths)) widths[key] = tw(txt, wt); };
+    measure("888", 800);
+    for (const t of TL) { const pk = t.poi && PK[t.poi]; measure(t.n, pk ? pk.wt : 600); }
+    const zoom = map.getZoom();
+    const source = "self.onmessage=ev=>{try{const d=ev.data;" +
+      "const {TL,TWN,PK,POI_NAMED,PSL,SMK,PH,TH,ORDER,ZTOWN,NA_MINZ,p0,p1}=d;" +
+      "const ANCH=" + dAnchor + ";" +
+      "const map={getZoom:()=>d.zoom},window={};" +
+      "const tw=(txt,wt)=>d.widths[wt+'|'+txt];" +
+      layoutTowns.toString() + ";" +
+      "layoutTowns();" +
+      "self.postMessage({rows:TL.map(t=>[t.w,t.code,t.minZ,t.lowZ,t.lowCode,t.lowSet,t.swZ]),count:window.__townLayout});" +
+      "}catch(e){self.postMessage({error:String(e&&e.message||e)});}};";
+    url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    worker = new Worker(url);
+    const result = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("layout timeout")), 10000);
+      const done = (fn, v) => { clearTimeout(timer); fn(v); };
+      worker.onmessage = ev => ev.data.error ? done(reject, new Error(ev.data.error)) : done(resolve, ev.data);
+      worker.onerror = ev => { ev.preventDefault(); done(reject, new Error("layout worker failed")); };
+      worker.onmessageerror = () => done(reject, new Error("layout worker message failed"));
+      try { worker.postMessage({ TL, TWN, PK, POI_NAMED, PSL, SMK, PH, TH, ORDER, ZTOWN, NA_MINZ, p0: { x: p0.x, y: p0.y }, p1: { x: p1.x, y: p1.y }, zoom, widths }); }
+      catch (e) { done(reject, e); }
+    });
+    if (!result.rows || result.rows.length !== TL.length) throw new Error("layout result mismatch");
+    const keys = ["w", "code", "minZ", "lowZ", "lowCode", "lowSet", "swZ"];
+    TL.forEach((t, i) => keys.forEach((k, j) => { const v = result.rows[i][j]; if (v !== undefined) t[k] = v; }));
+    window.__townLayout = result.count;
+    window.__townLayoutWorker = true;
+  } catch (e) {
+    layoutTowns();
+  } finally {
+    if (worker) worker.terminate();
+    if (url) URL.revokeObjectURL(url);
+  }
+}
+const dAnchor = "{" + Object.entries(ANCH).map(([k, f]) => JSON.stringify(k) + ":" + f.toString()).join(",") + "}";
+// Start preparing the opening hour and the hours after it while the labels are being placed.
+if (!frame && !matchMedia("(pointer: coarse)").matches && API.work && API.work.enabled()) {
+  try {
+    const z0 = API.state(), md0 = z0 && API.model(z0.run);
+    if (md0 && md0.gnx * md0.gny > 400000) {
+      const fs0 = API.steps(z0.run), i0 = fs0.indexOf(z0.f);
+      for (let d = 0; d <= 3 && i0 >= 0 && i0 + d < fs0.length; d++) bundleFor(Object.assign({}, z0, { f: fs0[i0 + d] }), d === 0).catch(() => {});
+    }
+  } catch (e) { /* the normal map load will prepare the hours */ }
+}
+await layoutTownsAsync();
 // 12-16 (Benjamin: Snoqualmie Pass on Zoomable at the state view): Snoqualmie sits between the Seattle / Bellevue / Kent labels, so collision kept it off until zoom 6.3.
 // From the state view (ZTOWN) it shows with the other passes.
 for (const t of TL) if (t.poi === "pass" && t.n === "Snoqualmie Pass" && t.minZ > ZTOWN + 1e-6) { t.code = "a"; t.minZ = ZTOWN; t.lowZ = Math.min(t.lowZ ?? ZTOWN, ZTOWN); }

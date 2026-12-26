@@ -1313,7 +1313,30 @@ function setLists() {   // products this run carries (all their fields present),
   S.runMenu && S.runMenu();   // 11-03 (t2228u): Runs picker follows the open tab
 }
 function fill(sel, opts, cur) { sel.innerHTML = opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join(""); }
-function stepKey(k, rep) { S.scrubAt = performance.now(); if (rep && (S.busy || rafOn)) return; go(k === "ArrowRight" ? 1 : -1); }
+function zoomSettleLater() {
+  clearTimeout(S.zTimer);
+  S.zTimer = setTimeout(() => {
+    const since = performance.now() - (S.scrubAt || 0);
+    if (S.zoomable && !Q.get("studio") && since < 280) { zoomSettleLater(); return; }
+    S.zTimer = null; S.zFull = true; draw();
+  }, 280);
+}
+// Keep at most one held-key repeat for the Zoomable map. Each hour is still rendered in order;
+// releasing the key discards the pending repeat.
+let pendingZoomKey = null;
+function zoomKeyFast() { return S.zoomable && !Q.get("studio") && !window.__vjNoJump && !S.dragging; }
+function releaseZoomKey(k) { if (!k || (pendingZoomKey && pendingZoomKey.k === k)) pendingZoomKey = null; }
+addEventListener("keyup", e => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") releaseZoomKey(e.key); });
+addEventListener("blur", () => releaseZoomKey());
+function stepKey(k, rep) {
+  S.scrubAt = performance.now(); S.keyDir = k === "ArrowRight" ? 1 : -1;
+  if (rep && (S.busy || rafOn)) {
+    if (zoomKeyFast()) pendingZoomKey = { k, run: S.run, prod: S.prod, view: S.view };
+    return;
+  }
+  pendingZoomKey = null;
+  go(k === "ArrowRight" ? 1 : -1);
+}
 function go(d, wrap) { const n = S.runs[S.run].steps.length; S.i = wrap ? (S.i + d + n) % n : Math.min(n - 1, Math.max(0, S.i + d)); $("step").value = S.i; draw(); }
 
 // ---------------------------------------------------------------- static per view
@@ -1394,21 +1417,284 @@ function cacheTrim(M, cap) {
   for (const k of [...M.keys()]) { if (tot <= cap * 0.85) break; if (!sz.has(k) || cacheNear(k)) continue; M.delete(k); V.delete(k); tot -= sz.get(k); }
 }
 window.__cacheBytes = () => { const o = {}; for (const [n, M] of [["pix", pixCache], ["fields", S.fields], ["derived", S.derived]]) { const V = CVAL.get(M), seen = new Set(); let t = 0; if (V) for (const v of V.values()) t += cbytes(v, seen, 0); o[n] = [M.size, Math.round(t / 1e6)]; } return o; };
+// 12-26 perf3: large model grids (full CONUS HRRR is 1799 x 1059) are decoded, smoothed and contoured off the UI thread.
+// Workers run the same functions as the page, so values, colors, contours and labels are unchanged. If workers are unavailable,
+// every operation falls back to the original main-thread calculation.
+const WX_WORK = (() => {
+  const defs = new Map(), pool = [], queue = [];
+  const arrayIds = new WeakMap();
+  let arraySeq = 0;
+  let seq = 0, url = null, retryTimer = null, disabled = typeof Worker === "undefined" || typeof Blob === "undefined" || typeof URL === "undefined" || !URL.createObjectURL;
+  const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  const cores = navigator.hardwareConcurrency || 4;
+  const max = coarse ? (cores >= 6 ? 2 : 1) : Math.max(1, Math.min(cores >= 8 ? 4 : 3, cores - 1));
+  const stats = { done: 0, failed: 0, workers: 0, savedBytes: 0 };
+  function register(name, fn) { if (!defs.has(name)) defs.set(name, fn.toString()); }
+  function constant(name, value) { if (!defs.has(name)) defs.set(name, JSON.stringify(value)); }
+  function priority(job) {
+    const m = job.meta; let p = 60;
+    try {
+      if (m && m.run === S.run) {
+        const steps = S.runs[S.run].steps, i = steps.findIndex(x => x.f === m.f);
+        if (i >= 0) {
+          const d = (i - S.i) * (S.keyDir || 1);
+          p = d === 0 ? 0 : d > 0 ? d * 2 : 5 - d * 3;
+        }
+      }
+    } catch (err) { /* page starting */ }
+    if (m && m.urgent) p = Math.min(p, 1);
+    // finish an hour already in the pipeline before starting another one at a similar distance
+    return p - (job.stage || 0) * 0.2;
+  }
+  function fallback(job) {
+    Promise.resolve().then(job.fallback).then(job.resolve, job.reject);
+  }
+  function failAll() {
+    disabled = true;
+    for (const w of pool) {
+      try { w.worker.terminate(); } catch (err) {}
+      if (w.job) { clearTimeout(w.job.timer); fallback(w.job); w.job = null; }
+    }
+    pool.length = 0;
+    while (queue.length) fallback(queue.shift());
+  }
+  function make() {
+    if (!url) {
+      const boot = () => {
+        const ops = {};
+        const cache = new Map();
+        let cacheBytes = 0;
+        const keep = (id, arr, limit) => {
+          if (!ArrayBuffer.isView(arr) || !limit) return;
+          if (cache.has(id)) return;
+          cache.set(id, arr); cacheBytes += arr.byteLength;
+          while (cacheBytes > limit && cache.size) {
+            const k = cache.keys().next().value;
+            cacheBytes -= cache.get(k).byteLength; cache.delete(k);
+          }
+        };
+        const unpack = o => {
+          if (!o || typeof o !== "object" || ArrayBuffer.isView(o) || o instanceof Blob) return o;
+          if (o.__wxRef) {
+            const v = cache.get(o.__wxRef);
+            if (!v) throw new Error("worker cache miss");
+            return v;
+          }
+          if (Array.isArray(o)) return o;
+          const out = {};
+          for (const k of Object.keys(o)) out[k] = unpack(o[k]);
+          return out;
+        };
+        self.onmessage = async ev => {
+          const m = ev.data;
+          try {
+            if (m.defs) for (const [k, src] of Object.entries(m.defs)) self[k] = (0, eval)("(" + src + ")");
+            if (!ops.pixels) {
+              ops.pixels = async d => {
+                const im = await wxDecodeImage(d.blob);
+                if (d.spec) {
+                  const T = d.spec.T || 1, h = T > 1 ? im.h / T : im.h, n = im.w * h;
+                  im.field = wxExtractField(im.px, n, d.spec.ch0 + d.spec.tile * n * 4, d.spec.range);
+                }
+                return im;
+              };
+              ops.field = d => wxExtractField(d.px, d.n, d.ch, d.range);
+              ops.derive = d => wxDerive(d);
+              ops.zoom = d => wxZoomBundle(d);
+            }
+            const result = await ops[m.op](unpack(m.data));
+            const retained = [];
+            if (m.limit) {
+              if (m.op === "field") { keep(m.out + ":value", result, m.limit); retained.push("value"); }
+              else if (m.op === "pixels" || m.op === "derive") {
+                for (const k of ["px", "field", "fill", "iso"]) if (result && ArrayBuffer.isView(result[k])) {
+                  if (k === "px" && result.field) continue;
+                  if (k === "field" && m.noFieldCache) continue;
+                  keep(m.out + ":" + k, result[k], m.limit); retained.push(k);
+                }
+              }
+            }
+            const transfer = [];
+            const take = (o, k) => {
+              if (!retained.includes(k) && ArrayBuffer.isView(o) && o.buffer instanceof ArrayBuffer && !transfer.includes(o.buffer)) transfer.push(o.buffer);
+            };
+            take(result, "value");
+            if (result && typeof result === "object" && !ArrayBuffer.isView(result) && !Array.isArray(result)) {
+              for (const k of ["px", "field", "fill", "iso", "tex0", "tex1"]) take(result[k], k);
+            }
+            self.postMessage({ id: m.id, result, retained, cached: [...cache.keys()] }, transfer);
+          } catch (err) { self.postMessage({ id: m.id, error: String(err && err.message || err), cached: [...cache.keys()] }, []); }
+        };
+      };
+      url = URL.createObjectURL(new Blob(["(" + boot.toString() + ")();"], { type: "text/javascript" }));
+    }
+    const worker = new Worker(url), w = { worker, job: null, sent: new Set(), cache: new Set() };
+    worker.onmessage = ev => {
+      const job = w.job; if (!job || job.id !== ev.data.id) return;
+      clearTimeout(job.timer); w.job = null;
+      w.cache = new Set(ev.data.cached || []);
+      if (ev.data.error) { stats.failed++; fallback(job); }
+      else {
+        stats.done++;
+        const result = ev.data.result;
+        for (const k of ev.data.retained || []) {
+          const arr = k === "value" ? result : result[k];
+          if (ArrayBuffer.isView(arr)) arrayIds.set(arr, job.out + ":" + k);
+        }
+        job.resolve(result);
+      }
+      dispatch();
+    };
+    worker.onerror = ev => { ev.preventDefault && ev.preventDefault(); stats.failed++; failAll(); };
+    worker.onmessageerror = () => { stats.failed++; failAll(); };
+    pool.push(w); stats.workers = pool.length;
+    return w;
+  }
+  function inputs(o, out = [], depth = 0) {
+    if (!o || typeof o !== "object" || depth > 2) return out;
+    if (ArrayBuffer.isView(o)) { out.push(o); return out; }
+    if (o instanceof Blob || Array.isArray(o)) return out;
+    for (const k of Object.keys(o)) inputs(o[k], out, depth + 1);
+    return out;
+  }
+  function cachedBytes(job, w) {
+    let n = 0;
+    for (const a of job.inputs) { const id = arrayIds.get(a); if (id && w.cache.has(id)) n += a.byteLength; }
+    return n;
+  }
+  function pack(o, w, depth = 0) {
+    if (!o || typeof o !== "object" || depth > 2) return o;
+    if (ArrayBuffer.isView(o)) {
+      const id = arrayIds.get(o);
+      if (id && w.cache.has(id)) { stats.savedBytes += o.byteLength; return { __wxRef: id }; }
+      return o;
+    }
+    if (o instanceof Blob || Array.isArray(o)) return o;
+    const out = {};
+    for (const k of Object.keys(o)) out[k] = pack(o[k], w, depth + 1);
+    return out;
+  }
+  function dispatch() {
+    if (disabled) return;
+    while (queue.length) {
+      const ordered = queue.map((job, i) => ({ job, i, p: priority(job) })).sort((a, b) => a.p - b.p || a.i - b.i);
+      let job = null, w = null;
+      for (const entry of ordered) {
+        const j = entry.job;
+        let free = pool.filter(x => !x.job);
+        if (!free.length && pool.length >= max) return;
+        // Prefer the worker that already holds this hour's arrays, avoiding copies from the UI thread.
+        let owner = null, owned = 0;
+        for (const x of pool) { const n = cachedBytes(j, x); if (n > owned) { owned = n; owner = x; } }
+        if (owner && !owner.job) { job = j; w = owner; break; }
+        if (owner && owner.job && owned >= 4e6 && performance.now() - j.queuedAt < 80) continue;
+        if (!free.length && pool.length < max) {
+          try { free = [make()]; } catch (err) { failAll(); return; }
+        }
+        if (free.length) { job = j; w = free[0]; break; }
+      }
+      if (!job) {
+        if (queue.length && !retryTimer) retryTimer = setTimeout(() => { retryTimer = null; dispatch(); }, 80);
+        return;
+      }
+      queue.splice(queue.indexOf(job), 1);
+      w.job = job;
+      try {
+        const send = {};
+        for (const [k, src] of defs) if (!w.sent.has(k)) { send[k] = src; w.sent.add(k); }
+        const data = pack(job.data, w);
+        const limit = job.meta && job.meta.noCache ? 0 : (coarse ? 24e6 : 64e6);
+        job.timer = setTimeout(() => { stats.failed++; failAll(); }, 30000);
+        w.worker.postMessage({ id: job.id, op: job.op, data, defs: send, out: job.out, limit, noFieldCache: !!(job.meta && job.meta.noFieldCache) });
+      } catch (err) {
+        clearTimeout(job.timer); w.job = null; stats.failed++; fallback(job);
+      }
+    }
+  }
+  function run(op, data, fb, meta = null, stage = 0, extra = null) {
+    if (disabled) return Promise.resolve().then(fb);
+    return new Promise((resolve, reject) => {
+      queue.push(Object.assign({ id: ++seq, out: "a" + (++arraySeq), data, inputs: inputs(data), queuedAt: performance.now(), op, fallback: fb, meta, stage, resolve, reject }, extra || {}));
+      dispatch();
+    });
+  }
+  return { register, constant, run, enabled: () => !disabled, stats, pool };
+})();
+window.__wxWork = WX_WORK.stats;
+
+async function wxDecodeImage(blob) {
+  const bm = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+  const w = bm.width, h = bm.height;
+  const cv = new OffscreenCanvas(w, h), cx = cv.getContext("2d", { willReadFrequently: true });
+  cx.drawImage(bm, 0, 0); bm.close();
+  const px = cx.getImageData(0, 0, w, h).data;
+  cv.width = cv.height = 1;
+  return { px, w, h };
+}
+function wxExtractField(px, n, ch, range) {
+  const [lo, hi] = range, sc = (hi - lo) / 255, out = new Float32Array(n), lut = new Float32Array(256);
+  // image row 0 = first (southern) grid row: the encoder writes the grid as-is
+  for (let b = 0; b < 256; b++) {
+    if (range[2] === 2) { const d = hi - lo, q = b / 255; lut[b] = lo + q * q * d; }
+    else lut[b] = lo + b * sc;
+  }
+  for (let k = 0; k < n; k++) out[k] = lut[px[k * 4 + ch]];
+  return out;
+}
+function wxDerive(d) {
+  const out = {};
+  if (d.prt) {
+    let f = d.raw ? d.prt : prtSmooth(d.prt, d.w, d.h, d.lone);
+    if (!d.raw && d.smooth) f = prtSmoothLight(prtSmooth(f, d.w, d.h, d.lone), d.w, d.h);
+    out.fill = f;
+  }
+  if (d.iso) {
+    const src = d.iso, sc = d.scale || 1, a = new Float32Array(src.length);
+    for (let k = 0; k < a.length; k++) a[k] = src[k] * sc;
+    out.iso = blur(a, d.w, d.h, d.sigma);
+    if (d.sea) for (let k = 0; k < a.length; k++) if (!(src[k] > 0)) out.iso[k] = NaN;
+  }
+  return out;
+}
+function wxLargePNG(head) {
+  if (head.length < 24) return false;
+  const b = new Uint8Array(head);
+  if (b[0] !== 137 || b[1] !== 80 || b[2] !== 78 || b[3] !== 71) return false;
+  const dv = new DataView(head);
+  return dv.getUint32(16) * dv.getUint32(20) > 400000;
+}
+
 let _decOC = null, _decCX = null;
-function getPixels(url) {   // one fetch + decode per image, shared by every field packed in it
+function wxRegisterViewer() {
+  if (wxRegisterViewer.done) return; wxRegisterViewer.done = true;
+  for (const [k, f] of Object.entries({ wxDecodeImage, wxExtractField, wxDerive, blurCore, blur, prtSmooth, prtSmoothLight })) WX_WORK.register(k, f);
+}
+const wxFused = new WeakMap();
+function getPixels(url, meta = null, spec = null) {   // one fetch + decode per image, shared by every field packed in it
   if (pixCache.has(url)) return cacheHit(pixCache, url);
   const p = (async () => {
     const t0 = performance.now(); let r = null, fe = null;
     for (let i = 0; i < 4; i++) { try { r = await fetch(url, i ? { cache: "reload" } : undefined); if (r.ok || r.status === 404) break; fe = new Error(`${url}: HTTP ${r.status}`); } catch (e) { fe = e; r = null; } await new Promise(res => setTimeout(res, 300 * 2 ** i)); }   // 12-10: retry with backoff (404 = no such hour, no retry)
     if (!r) throw fe; if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
     const blob = await r.blob(), t1 = performance.now();
-    const bm = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
-    const w = bm.width, h = bm.height;
-    if (!_decOC || _decOC.width !== w || _decOC.height !== h) { _decOC = new OffscreenCanvas(w, h); _decCX = _decOC.getContext("2d", { willReadFrequently: true }); }
-    _decCX.drawImage(bm, 0, 0); bm.close();
-    const px = _decCX.getImageData(0, 0, w, h).data;
+    const decodeMain = async () => {
+      const bm = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+      const w = bm.width, h = bm.height;
+      if (!_decOC || _decOC.width !== w || _decOC.height !== h) { _decOC = new OffscreenCanvas(w, h); _decCX = _decOC.getContext("2d", { willReadFrequently: true }); }
+      _decCX.drawImage(bm, 0, 0); bm.close();
+      const px = _decCX.getImageData(0, 0, w, h).data;
+      return { px, w, h };
+    };
+    let decoded;
+    if (WX_WORK.enabled() && typeof OffscreenCanvas !== "undefined" && wxLargePNG(await blob.slice(0, 24).arrayBuffer())) {
+      wxRegisterViewer();
+      decoded = await WX_WORK.run("pixels", { blob, spec }, decodeMain, meta, 0);
+    } else decoded = await decodeMain();
+    const { px, w, h } = decoded;
+    const result = { px, w, h, bytes: blob.size };
+    if (decoded.field && spec) wxFused.set(result, { key: spec.key, v: decoded.field });
     S.timings.push({ key: url, bytes: blob.size, fetch: t1 - t0, decode: performance.now() - t1 });
-    return { px, w, h, bytes: blob.size };
+    return result;
   })();
   p.catch(() => pixCache.delete(url)); return cachePut(pixCache, url, p, CACHE_CAP.pix);
 }
@@ -1420,12 +1706,19 @@ function getField(run, name, f) {
     if (!Rfield || !Rfield.steps) throw new Error(`nodata:${name}`);
     const st = Rfield.steps.find(s => s.f === f);
     if (!st || !st.ranges[name]) throw new Error(`nodata:${name}`);
-    const [url, ch0, tile] = fieldURL(run, name, f), I0 = await getPixels(url), T = S.runs[run].tiles || 1;
+    const [url, ch0, tile] = fieldURL(run, name, f), T = S.runs[run].tiles || 1;
+    const spec = { key, ch0, tile, T, range: st.ranges[name] };
+    const I0 = await getPixels(url, { run, f, noFieldCache: !!DOMAIN_MASK[run.split("/")[0]] }, spec);
     const I = T > 1 ? { w: I0.w, h: I0.h / T, bytes: I0.bytes } : I0, ch = ch0 + tile * I.w * I.h * 4;   // tile k = rows k*h .. (k+1)*h-1
-    const [lo, hi] = st.ranges[name], sc = (hi - lo) / 255, n = I.w * I.h, out = new Float32Array(n), px = I0.px;
-    // image row 0 = first (southern) grid row: the encoder writes the grid as-is
-    if (st.ranges[name][2] === 2) { const d = hi - lo; for (let k = 0; k < n; k++) { const q = px[k * 4 + ch] / 255; out[k] = lo + q * q * d; } }   // sqrt-coded precip
-    else for (let k = 0; k < n; k++) out[k] = lo + px[k * 4 + ch] * sc;
+    const n = I.w * I.h, px = I0.px;
+    const extractMain = () => wxExtractField(px, n, ch, st.ranges[name]);
+    let out;
+    const fused = wxFused.get(I0);
+    if (fused && fused.key === key) { out = fused.v; wxFused.delete(I0); }
+    else if (n > 400000 && WX_WORK.enabled()) {
+      wxRegisterViewer();
+      out = await WX_WORK.run("field", { px, n, ch, range: st.ranges[name] }, extractMain, { run, f, noCache: !!DOMAIN_MASK[run.split("/")[0]] }, 1);
+    } else out = extractMain();
     const G = S.runs[run].grid;
     if (DOMAIN_MASK[run.split("/")[0]]) { const DM = await domainMask(run.split("/")[0]); if (DM && DM.w === I.w && DM.h === I.h) for (let k = 0; k < n; k++) if (DM.m[k]) out[k] = NaN; }   // 11-15: outside the RRFS NA domain = no data (was the field minimum)
     if (S.runs[run].half && G) return { v: upHalf(out, I.w, I.h, G.nx, G.ny), w: G.nx, h: G.ny, bytes: I.bytes };   // 0.5 deg member files -> the 0.25 deg crop grid
@@ -1565,6 +1858,17 @@ async function productFields(run, pid, f) {
     P.fields.forEach((n, idx) => { F[n] = reqF[idx]; });
     (P.opt || []).forEach((n, idx) => { if (optF[idx]) F[n] = optF[idx]; });   // optional (e.g. 300 mb heights: newer runs only)
     const g = F[P.fields[0]]; const out = { w: g.w, h: g.h, raw: F };
+    let wxDerived = null;
+    const wxIso = P.isobars && F[P.isobars.field || "mslp"] ? F[P.isobars.field || "mslp"].v : null;
+    const wxPrt = P.fill === "prt" && F.prt && !Q.get("ptraw") ? F.prt.v : null;
+    if ((wxPrt || wxIso) && g.w * g.h > 400000 && WX_WORK.enabled()) {
+      wxRegisterViewer();
+      const I = P.isobars;
+      const d = { w: g.w, h: g.h, prt: wxPrt, lone: !/^(hrrr|rrfs)/.test(run.split("/")[0]),
+        smooth: !!(SMOOTH_PIDS.test(pid) && S.smooth), iso: wxIso,
+        scale: I && I.scale, sigma: I && I.sigma, sea: !!(I && I.sea_only) };
+      wxDerived = await WX_WORK.run("derive", d, () => wxDerive(d), { run, f }, 2);
+    }
     if (P.fill === "wspd") {   // wind speed from u/v (kt); MSLP + 10 m wind shows mph, upper-level winds kt
       const [un, vn] = P.wind || ["u10", "v10"], u = F[un].v, v = F[vn].v, sp = new Float32Array(u.length), mul = P.spd_mult ?? (2.23694 / 1.94384);
       for (let k = 0; k < u.length; k++) sp[k] = Math.hypot(u[k], v[k]) * mul;
@@ -1635,13 +1939,15 @@ async function productFields(run, pid, f) {
       if (snwF) { out.fill = snwF; }
       else { const a = F.frz.v, o = new Float32Array(a.length); for (let k = 0; k < a.length; k++) o[k] = Math.max(0, a[k] - MeteoMath.DEFAULT_FRZ_SNOW_OFFSET); out.fill = o; }
     }
+    else if (wxDerived && wxPrt) out.fill = wxDerived.fill;
     else if (P.fill === "prt" && F.prt && !Q.get("ptraw")) { const lone = !/^(hrrr|rrfs)/.test(run.split("/")[0]); out.fill = prtSmooth(F.prt.v, g.w, g.h, lone);   // 11-12 precip type smoothing (?ptraw=1: as encoded)
       if (SMOOTH_PIDS.test(pid) && S.smooth) out.fill = prtSmoothLight(prtSmooth(out.fill, g.w, g.h, lone), g.w, g.h); }   // 12-08 Smoothing on: a 2nd type pass + light rate-band smoothing
     else if (P.fill === "refc" && F.refc && SMOOTH_PIDS.test(pid) && S.smooth) out.fill = refcSmooth(F.refc.v, g.w, g.h, /^(hrrr|rrfs)$/.test(run.split("/")[0]) ? 0.75 : 0.6, P.min_show ?? 5);
     else out.fill = F[P.fill] ? F[P.fill].v : g.v;
     if (P.lows && F.mslp) out.mslpRaw = F.mslp.v;   // ensemble-mean lows (L + central pressure)
     if (P.lows || P.spag) out.ens = await fetch(`${DATA}runs/${run}/single/ens_f${String(f).padStart(3, "0")}.json`).then(r => r.ok ? r.json() : null, () => null);
-    if (P.isobars && F[P.isobars.field || "mslp"]) { const I = P.isobars, src = F[I.field || "mslp"].v, sc = I.scale || 1, a = new Float32Array(src.length);
+    if (wxDerived && wxIso) out.iso = wxDerived.iso;
+    else if (P.isobars && F[P.isobars.field || "mslp"]) { const I = P.isobars, src = F[I.field || "mslp"].v, sc = I.scale || 1, a = new Float32Array(src.length);
       for (let k = 0; k < a.length; k++) a[k] = src[k] * sc; out.iso = blur(a, g.w, g.h, I.sigma);
       if (I.sea_only) for (let k = 0; k < a.length; k++) if (!(src[k] > 0)) out.iso[k] = NaN; }   // 11-03 swell period lines: none over land / no swell
     if (pid === "ptype" && F.prt) { out._rates = [run, f]; if (rateNow(run, f)) wantRates(out); }   // 12-14: rates only for the hour on screen (they were worked out for every preloaded hour: 6 more fields + 4 grids per hour)
@@ -1972,9 +2278,15 @@ function urlNow() {
     q.set("prod", S.prod); q.set("view", vq); q.set("run", S.run); q.delete("model"); if (fNow !== null) q.set("f", fNow);
     urlAt = Date.now(); history.replaceState(null, "", u);
     if (!Q.get("embed") && !Q.get("id") && !Q.get("slim") && !Q.get("make")) localStorage.setItem(Q.get("studio") ? "studio:last" : "viewer:last", u.search); } catch (e) { /* replaceState limit / private mode */ } }
+function scheduleDraw() {
+  rafOn = true;
+  // Zoomable hour changes upload to WebGL and request their own repaint; start loading the hour without waiting for another animation frame.
+  if (zoomKeyFast() && !S.zFull && S.zKey && performance.now() - (S.scrubAt || 0) < 300) setTimeout(pump, 0);
+  else requestAnimationFrame(pump);
+}
 function draw() {
   urlNow();
-  return new Promise(res => { S.waiters.push(res); if (!rafOn) { rafOn = true; requestAnimationFrame(pump); } });
+  return new Promise(res => { S.waiters.push(res); if (!rafOn) scheduleDraw(); });
 }
 function zSide() {   // fast Zoomable hour switch beside a running settle redraw (same rules as the fast path in pump)
   const zk = [S.run, S.prod, S.view, !!S.smooth, !!S.barbs, S.mem].join("|");
@@ -1999,16 +2311,35 @@ async function pump() {
     if (S.zoomable && !window.__vjNoJump && !S.zFull && zk === S.zKey && zoomFrames().length) {
       const st_ = (S.runs[S.run] || {}).steps, f_ = st_ && st_[S.i] && st_[S.i].f;
       if (f_ !== undefined) { try { await productFields(S.run, S.prod, f_); fast = true; } catch (e) { fast = false; } }
-      if (fast) { preload(S.run, S.prod, S.i); await zoomSync(); clearTimeout(S.zTimer); S.zTimer = setTimeout(() => { S.zFull = true; draw(); }, 280); }
+      if (fast) { preload(S.run, S.prod, S.i); await zoomSync(); zoomSettleLater(); }
     }
     if (!fast) {
-      if (S.zoomable) zoomSync();   // the zoomable map starts loading this hour / product now, in parallel with the hidden canvas map
+      if (S.zoomable) {
+        zoomSync();
+        if (!Q.get("studio") && !Q.get("embed") && !phoneZoomLite() && WX_WORK.enabled() && !S.zSettling && S.zKey !== zk) {
+          const r0 = S.run, p0 = S.prod, i0 = S.i, st0 = S.runs[r0] && S.runs[r0].steps[i0];
+          const gr0 = S.runs[r0] && S.runs[r0].grid;
+          if (st0 && gr0 && gr0.nx * gr0.ny > 400000) productFields(r0, p0, st0.f).then(() => {
+            if (S.zoomable && S.run === r0 && S.prod === p0 && S.i === i0) preload(r0, p0, i0);
+          }, () => {});
+        }
+      }
       S.zSettling = S.zFull && zk === S.zKey;
       S.zFull = false; try { await render(lite); } finally { S.zSettling = false; } S.zKey = zk;
       if (S.zoomable) await zoomSync();
     }
   } catch (e) { showErr(e); if (S.zoomable) zoomSync(); }
-  finally { S.busy = false; ws.forEach(r => r()); if (S.again || S.waiters.length) { S.again = false; if (!rafOn) { rafOn = true; requestAnimationFrame(pump); } } }
+  finally {
+    S.busy = false; ws.forEach(r => r());
+    if (S.again || S.waiters.length) { S.again = false; if (!rafOn) scheduleDraw(); }
+    else if (pendingZoomKey) {
+      const p = pendingZoomKey; pendingZoomKey = null;
+      if (zoomKeyFast() && S.run === p.run && S.prod === p.prod && S.view === p.view && performance.now() - (S.scrubAt || 0) < 300) {
+        const n = S.runs[S.run].steps.length, next = S.i + (p.k === "ArrowRight" ? 1 : -1);
+        if (next >= 0 && next < n) go(p.k === "ArrowRight" ? 1 : -1);
+      }
+    }
+  }
 }
 let drawSeq = 0, urlTimer = null;
 // 10-31 3:18 PM (Benjamin: "make it jump to the next model run and not show the 'not in this model run'"): an hour where the product
@@ -2375,13 +2706,23 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
   if (phoneZoomLite() && !zFirstPaint) { zHeldPre = [run, pid, i]; if (!preload._t) preload._t = setTimeout(() => { preload._t = null; window.__zoomFirstPaint(); }, 12000); return; }
   const steps = S.runs[run].steps, order = [];
   { const seen = new Set([i]), add = j => { j = (j % steps.length + steps.length) % steps.length; if (!seen.has(j)) { seen.add(j); order.push(j); } };   // 12-10: both directions first (scrubbing back is as quick as forward)
-    for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); } for (let d = 13; d < steps.length; d++) add(i + d); for (let d = 13; d < steps.length; d++) add(i - d); }
+    const grid_ = S.runs[run] && S.runs[run].grid;
+    if (grid_ && grid_.nx * grid_.ny > 400000 && WX_WORK.enabled() && !phoneZoomLite()) {
+      // Prepare the hours ahead in the direction of travel first; keep the immediately preceding hours ready too.
+      const dir = S.keyDir || 1;
+      for (let d = 1; d <= 8; d++) add(i + d * dir);
+      add(i - dir); add(i - 2 * dir);
+      for (let d = 9; d <= 12; d++) add(i + d * dir);
+      for (let d = 3; d <= 12; d++) add(i - d * dir);
+    } else for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); }
+    for (let d = 13; d < steps.length; d++) add(i + d); for (let d = 13; d < steps.length; d++) add(i - d); }
   if (S.pre) S.pre.cancel = true; const job = S.pre = { cancel: false };
   const G_ = S.runs[run] && S.runs[run].grid, huge = !!(G_ && G_.nx * G_.ny > 600000);
   let k = 0;
   const next = () => {
     if (job.cancel || k >= order.length) return;
-    if (performance.now() - (S.scrubAt || 0) < 250) { setTimeout(next, 120); return; }   // 12-26 perf: yield bandwidth + main thread during active scrubbing
+    const aheadInWorker = huge && WX_WORK.enabled() && !phoneZoomLite() && k < 8;
+    if (!aheadInWorker && performance.now() - (S.scrubAt || 0) < 250) { setTimeout(next, 120); return; }   // 12-26 perf: yield bandwidth + main thread during active scrubbing
     const f = steps[order[k++]].f;
     productFields(run, pid, f)
       .then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null))
@@ -4126,7 +4467,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261226perf1";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261226perf3";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
@@ -4186,5 +4527,7 @@ window.__zoomAPI = {
   wantRates: D => wantRates(D),   // 12-14: the hour a frame shows gets its precip rates
   smooth: pid => !!(S.smooth && SMOOTH_PIDS.test(pid)), ptraw: () => !!Q.get("ptraw"),
   steps: run => { const R_ = S.runs[run]; return R_ && R_.steps ? R_.steps.map(x => x.f) : []; },
+  work: WX_WORK,
   key(e, rep) { if (e === "ArrowRight" || e === "ArrowLeft") stepKey(e, rep); else if (e === " ") $("play").click(); },
+  keyUp(e) { releaseZoomKey(e); },
 };
