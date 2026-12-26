@@ -19,7 +19,10 @@ const LIVE = Q.get("live") === "0" ? null : await (async () => { try {
     if (!x || !x.steps || x.steps.length < 3) continue; if (x.complete || x.steps.length >= 18) { R = x; run = r_; break; } if (!R3) { R3 = x; run3 = r_; } }
   if (!R) { R = R3; run = run3; }
   if (!R) return null;
-  const crop = man.models.hrrr.crop, NX = R.grid.nx, NY = R.grid.ny, I0 = crop[0], J0 = crop[2];
+  // The run itself identifies which of the two HRRR grids it uses, even if a cached manifest is from before the cutover.
+  const NX = R.grid.nx, NY = R.grid.ny;
+  const crop = NX === 1799 && NY === 1059 ? [0, 1059, 0, 1799] : NX === 649 && NY === 475 ? [584, 1059, 0, 649] : man.models.hrrr.crop;
+  const I0 = crop[0], J0 = crop[2];
   const RE = 6371229.0, p1 = 38.5 * Math.PI / 180, nn = Math.sin(p1), FF = Math.cos(p1) * Math.pow(Math.tan(Math.PI / 4 + p1 / 2), nn) / nn, rho0 = RE * FF / Math.pow(Math.tan(Math.PI / 4 + p1 / 2), nn), L0 = -97.5 * Math.PI / 180;
   const fwd = (la, lo) => { const rho = RE * FF / Math.pow(Math.tan(Math.PI / 4 + la * Math.PI / 360), nn), t = nn * (lo * Math.PI / 180 - L0); return [rho * Math.sin(t), rho0 - rho * Math.cos(t)]; };
   const inv = (x, y) => { const rho = Math.sign(nn) * Math.hypot(x, rho0 - y), t = Math.atan2(x, rho0 - y); return [2 * Math.atan(Math.pow(RE * FF / rho, 1 / nn)) * 180 / Math.PI - 90, (t / nn + L0) * 180 / Math.PI]; };

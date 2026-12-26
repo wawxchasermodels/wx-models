@@ -851,7 +851,18 @@ async function loadRun(r) {
   // 11-06 NA west shift, simple cutover (t2643u): a run encoded on an older crop than the manifest's (old NA frame) is skipped like a
   // missing run, so maps, land and labels never mix frames; old runs roll off in ~1 day. No-op while every run matches the crop.
   { const M0 = S.man && S.man.models && S.man.models[r.split("/")[0]], cr = M0 && M0.crop;
-    if (cr && N.grid && N.grid.nx && N.grid.nx !== cr[3] - cr[2]) { const err = new Error(url + ": run is on the old map frame"); err.url = url; throw err; } }
+    if (cr && N.grid && N.grid.nx && N.grid.nx !== cr[3] - cr[2]) {
+      // HRRR changed from the Pacific NW crop to the full CONUS grid. Refresh cached metadata and reload once so maps and labels match.
+      if (r.startsWith("hrrr/")) {
+        try {
+          const last = +sessionStorage.getItem("hrrrCropReload") || 0;
+          if (Date.now() - last > 60000) {
+            sessionStorage.setItem("hrrrCropReload", String(Date.now()));
+            Promise.all([fetch(DATA + "manifest.json", { cache: "reload" }), fetch(url, { cache: "reload" })]).then(() => location.reload(), () => {});
+          }
+        } catch (e) {}
+      }
+      const err = new Error(url + ": run is on the old map frame"); err.url = url; throw err; } }
   S.runs[r] = prepRun(N); return S.runs[r];
 }
 // candidates: newest first. A listed cycle whose run.json 404s is skipped; the first one that loads is returned.
