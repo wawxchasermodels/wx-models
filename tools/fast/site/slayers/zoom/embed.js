@@ -65,6 +65,21 @@ function sampleAt(G, F, la, lo, nearest) {   // bilinear (all 4 points with data
   if (a === a && b === b && d === d && e === e) return (a * (1 - tx) + b * tx) * (1 - ty) + (d * (1 - tx) + e * tx) * ty;
   const v = F[Math.round(fi) * w + Math.round(fj)]; return v === v ? v : NaN;
 }
+function seaSampleAt(G, F, la, lo, maxD2 = 2.26) {   // wave products: bilinear when all 4 corners are sea (>= 0), else nearest sea cell within sqrt(maxD2)
+  const [fi, fj] = G.ij(la, lo); if (!(fi >= 0 && fj >= 0 && fi <= G.h - 1 && fj <= G.w - 1)) return NaN;
+  const w = G.w, h = G.h, ok = (r, c) => r >= 0 && c >= 0 && r < h && c < w && F[r * w + c] >= 0;
+  const r = Math.max(0, Math.min(h - 2, Math.floor(fi))), c = Math.max(0, Math.min(w - 2, Math.floor(fj)));
+  const ty = Math.max(0, Math.min(1, fi - r)), tx = Math.max(0, Math.min(1, fj - c));
+  if (ok(r, c) && ok(r, c + 1) && ok(r + 1, c) && ok(r + 1, c + 1)) {
+    const a = F[r * w + c], b = F[r * w + c + 1], d = F[(r + 1) * w + c], e = F[(r + 1) * w + c + 1];
+    return (a * (1 - tx) + b * tx) * (1 - ty) + (d * (1 - tx) + e * tx) * ty;
+  }
+  let bd = maxD2, v = NaN;
+  for (let rr = r - 1; rr <= r + 2; rr++) for (let cc = c - 1; cc <= c + 2; cc++) {
+    const d = (rr - fi) ** 2 + (cc - fj) ** 2; if (ok(rr, cc) && d < bd) { bd = d; v = F[rr * w + cc]; }
+  }
+  return v;
+}
 // ---- basemap (same tuning as the pilot)
 const style = await fj("https://tiles.openfreemap.org/styles/positron");
 for (const L of style.layers) {
@@ -783,7 +798,7 @@ map.on("mousemove", e => {
   const lng = ((e.lngLat.lng + 180) % 360 + 360) % 360 - 180, lat = e.lngLat.lat; let v = GL.cat ? sampleCat(CUR.G, CUR.F, lat, lng, GL.cm0) : sampleAt(CUR.G, CUR.F, lat, lng, false);
   let srcG = CUR.G, srcD = CUR.D;
   if (!(v === v) && CUR.G1) { v = GL.cat ? sampleCat(CUR.G1, CUR.F1, lat, lng, GL.cm1) : sampleAt(CUR.G1, CUR.F1, lat, lng, false); srcG = CUR.G1; srcD = CUR.D1; }
-  if (!(v === v)) { tip.style.display = "none"; return; }
+  if (!(v === v) || (WAVE.test(CUR.pid) && v < 0)) { tip.style.display = "none"; return; }
   let s;
   if (GL.cat || CUR.pid === "ptype") {   // 12-09: precip type hover shows type and rate, same wording as the regular maps
     const c = Math.round(v), t = ["Rain", "Snow", "Sleet / mix", "Freezing rain"][c >> 4], b = c & 15;
@@ -791,6 +806,8 @@ map.on("mousemove", e => {
     { const rt = parent.__ptRateText && parent.__ptRateText(srcD, v, arr => sampleAt(srcG, arr, lat, lng, false)); if (rt) s = rt; }   // 12-10 PM: hourly rate of the type under the pointer ("Snow 0.8 in/hr"), model fields (viewer.js ptRates)
   } else {
     s = (CUR.P.min_show != null && v < CUR.P.min_show) ? (CUR.pid === "refc" ? "No echo" : API.fmt(CUR.P, Math.max(0, v)) + API.units(CUR.pid)) : API.fmt(CUR.P, v) + API.units(CUR.pid);
+    if (CUR.pid === "eswh" && v < 0.5) s = "no 10 s+ swell";
+    else if (CUR.pid === "eswp" && v < 2.5) s = "no distinct swell";
   }
   if (srcD && srcD.iso && CUR.P.isobars && CUR.pid !== "eswp") {
     const m = sampleAt(srcG, srcD.iso, lat, lng, false), mb = !CUR.P.isobars.field || CUR.P.isobars.field === "mslp";
@@ -1389,13 +1406,14 @@ function mkTown(t) {
 const ZDOWNTOWN = new URLSearchParams(location.search).get("downtown") !== "0" && !(window.parent !== window && new URLSearchParams(parent.location.search).get("downtown") === "0");
 const townPt = t => (ZDOWNTOWN && !WAVE.test(CUR.pid || "")) ? [t.lat, t.lon] : [t.sa ?? t.lat, t.so ?? t.lon];
 function setTownNumbers() {
-  const P = CUR.P, mode = (P && P.towns) || "numbers";
-  for (const t of TL) { let txt = "", hide = mode === "none";
+  const P = CUR.P, mode = (P && P.towns) || "numbers", isWave = WAVE.test(CUR.pid || "");
+  for (const t of TL) { let txt = "", hide = isWave || mode === "none";
     if (!hide && CUR.G) { const [qa_, qo_] = townPt(t); let v = sampleAt(CUR.G, CUR.F, qa_, qo_, GL.cat);
       if (!(v === v) && CUR.G1) v = sampleAt(CUR.G1, CUR.F1, qa_, qo_, GL.cat);
-      if (!(v === v) || (WAVE.test(CUR.pid) && v < 0)) hide = true; else if (mode === "numbers" && !GL.cat) txt = CUR.pid === "refc" && v < 5 ? "\u2013" : API.fmt(P, v); }
-    if (t.poi) { hide = false; if (t.poi !== "pass") txt = ""; }   // 12-09 PM: passes / peaks / beaches / parks never drop out for lack of a model value (name only without one; peaks, beaches, parks have no number)
+      if (!(v === v)) hide = true; else if (mode === "numbers" && !GL.cat) txt = CUR.pid === "refc" && v < 5 ? "\u2013" : API.fmt(P, v); }
+    if (!isWave && t.poi) { hide = false; if (t.poi !== "pass") txt = ""; }   // 12-09 PM: passes / peaks / beaches / parks never drop out for lack of a model value (name only without one; peaks, beaches, parks have no number)
     t.hide = hide; t.val = txt; if (t.el && t.txt !== txt) { t.nv.textContent = txt; t.txt = txt; } }
+  if (typeof setWaveNumbers === "function") setWaveNumbers();
   map.triggerRepaint();
 }
 let tzW = 0, tzH = 0, UIR = [], HDR = null;   // HDR: the title block (outside Studio) - no town dot is drawn under it
@@ -1762,7 +1780,14 @@ window.__zoomSnapshot = async () => {
     if (nv) { g.font = `${cf.fontStyle} 800 ${fpx}px Montserrat`; g.strokeText(nv, x, y); g.fillText(nv, x, y); }
     if (t.poi && PK[t.poi].tri) { const u = UPT; g.beginPath(); g.moveTo(cx, cy - 2.3 * u); g.lineTo(cx + 2.3 * u, cy + 2.3 * u); g.lineTo(cx - 2.3 * u, cy + 2.3 * u); g.closePath(); g.lineJoin = "miter"; g.lineWidth = 0.9 * u; g.strokeStyle = "#fff"; g.fillStyle = "#3b2a5c"; g.fill(); g.stroke(); }
     else { const r = t.poi || t.sm ? d.width / 2 : 3 * PH; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fillStyle = t.poi ? getComputedStyle(t.el.querySelector(".mk")).backgroundColor : "#1b1d22"; g.fill(); g.lineWidth = 1.3 * PH; g.strokeStyle = "#fff"; g.stroke(); } }
-  const txt = (el, color) => { const r = el.getBoundingClientRect(); g.font = cs(el); g.fillStyle = color; g.textBaseline = "top"; g.shadowColor = "rgba(0,0,0,.7)"; g.shadowBlur = 6; g.fillText(el.textContent, r.left - o.left, r.top - o.top); g.shadowBlur = 0; };
+  if (typeof WAVE_ITEMS !== "undefined" && WAVE.test(CUR.pid || "")) {
+    for (const it of WAVE_ITEMS) { if (!it.on || !it.el) continue; const d = it.el.querySelector(".dot").getBoundingClientRect(), l = it.lab.getBoundingClientRect(), cf = getComputedStyle(it.lab), fpx = parseFloat(cf.fontSize), cx = d.left - o.left + d.width / 2, cy = d.top - o.top + d.height / 2;
+      const nm = it.label, nv = it.txt || "", y = l.top - o.top + l.height / 2; let x = l.left - o.left; g.textBaseline = "middle"; g.lineJoin = "round"; g.lineWidth = 3.2 * PH; g.strokeStyle = "#fff"; g.fillStyle = cf.color;
+      g.font = `600 ${fpx}px Montserrat`; g.strokeText(nm, x, y); g.fillText(nm, x, y); x += g.measureText(nm).width + 4;
+      if (nv) { g.font = `800 ${fpx}px Montserrat`; g.strokeText(nv, x, y); g.fillText(nv, x, y); }
+      const r = 3 * PH; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fillStyle = "#1b1d22"; g.fill(); g.lineWidth = 1.3 * PH; g.strokeStyle = "#fff"; g.stroke(); }
+  }
+    const txt = (el, color) => { const r = el.getBoundingClientRect(); g.font = cs(el); g.fillStyle = color; g.textBaseline = "top"; g.shadowColor = "rgba(0,0,0,.7)"; g.shadowBlur = 6; g.fillText(el.textContent, r.left - o.left, r.top - o.top); g.shadowBlur = 0; };
   txt($("title"), "#fff"); txt($("valid"), "#f7a325");
   { const b = $("mdl"), r = b.getBoundingClientRect(); g.fillStyle = "#2f7df6"; g.beginPath(); g.roundRect(r.left - o.left, r.top - o.top, r.width, r.height, r.height / 2); g.fill(); g.font = cs(b); g.fillStyle = "#fff"; g.textBaseline = "middle"; g.textAlign = "center"; g.fillText(b.textContent, r.left - o.left + r.width / 2, r.top - o.top + r.height / 2); g.textAlign = "left"; txt($("runl"), "#fff"); }
   g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(KEYC, 0, 0, W, H);   // the Studio-style on-map key + credits
@@ -1845,3 +1870,239 @@ function drawAirportPts() {
   window.__airportPts = shown;
 }
 map.on("render", () => { try { drawAirportPts(); } catch (e) { window.__airportErr = String(e); } });
+
+
+// ---- 12-25 (Benjamin t4466u): Zoomable wave products (waves, wavemax, wavemax24, swellhs, swper, eswp, eswh)
+// show NDBC offshore/Salish Sea buoys and coastal towns matching the fixed Coast / WA / PNW / WC wave views
+// (viewer.js BUOYS, COAST_TOWNS, OFFSHORE, OFF_BRG), with offshore sea-cell sampling and zero-overlap placement.
+const WAVE_BUOYS = [["46041","Cape Elizabeth",47.351,-124.741,"wa"],["46029","Columbia River Bar",46.148,-124.508,"wa"],["46087","Neah Bay",48.493,-124.727,"wa"],["46005","West Washington",46.147,-131.077,"wa wide"],["46089","Tillamook",45.928,-125.815,"wa"],["46050","Stonewall Bank",44.679,-124.535,"wa"],["46002","West Oregon",42.56,-130.523,"wa wide"],["46211","Grays Harbor",46.857,-124.243,"wa"],["46088","New Dungeness",48.332,-123.179,"inner any"],["46267","Angeles Point",48.171,-123.6,"inner"],["46303","Southern Georgia Strait",49.02,-123.43,"inner"],["46120","Point Wells",47.761,-122.397,"inner"],["46118","Bellingham Bay",48.724,-122.576,"inner"],["46146","Halibut Bank",49.34,-123.73,"sog"],["46054","West Santa Barbara",34.265,-120.477,""],["46229","Umpqua Offshore",43.772,-124.549,""],["46015","Port Orford",42.754,-124.839,""],["46027","St Georges",41.84,-124.382,""],["46022","Eel River",40.716,-124.54,""],["46014","Point Arena",39.225,-123.98,""],["46013","Bodega Bay",38.235,-123.317,""],["46214","Point Reyes",37.944,-123.466,""],["46026","San Francisco",37.75,-122.838,""],["46042","Monterey",36.787,-122.408,""],["46028","Cape San Martin",35.763,-121.9,""],["46011","Santa Maria",34.937,-120.999,""],["46025","Santa Monica Basin",33.765,-119.077,""],["46047","Tanner Bank",32.418,-119.535,""],["46086","San Clemente Basin",32.504,-118.029,""],["46206","La Perouse Bank",48.84,-126.0,""],["46059","West California",38.067,-129.895,"wide"],["46006","Southeast Papa",40.73,-137.42,"wide"],["46036","South Nomad",48.36,-133.94,"wide"],["46004","Middle Nomad",50.93,-136.1,""],["46147","South Moresby",51.83,-131.22,""],["46208","West Moresby",52.52,-132.69,""],["46205","West Dixon Entrance",54.18,-134.32,""],["46184","North Nomad",53.92,-138.85,"wide"],["46246","Station Papa",49.903,-145.246,""],["46084","Cape Edgecumbe",56.614,-136.04,""],["46083","Fairweather Ground",58.276,-138.024,""],["46085","Central Gulf of Alaska",55.84,-142.895,"wide"],["46001","Western Gulf of Alaska",56.296,-148.027,"wide"],["46060","West Orca Bay",60.571,-146.795,""],["46078","Albatross Bank",55.561,-152.599,""],["46066","South Kodiak",52.776,-154.992,"wide"],["51001","NW Hawaii",24.475,-162.03,"wide"],["51000","Northern Hawaii",23.534,-153.752,""],["51003","Western Hawaii",19.151,-160.617,""],["51002","SW Hawaii",17.07,-157.755,""],["51004","SE Hawaii",17.504,-152.197,"wide"],["44025","Long Island",40.258,-73.175,""],["44008","Nantucket",40.5,-69.254,""],["44011","Georges Bank",41.088,-66.546,"wide"],["41001","East Hatteras",34.738,-72.503,"wide"],["41002","South Hatteras",31.743,-74.955,""],["41048","West Bermuda",31.878,-69.722,"wide"],["41010","Canaveral East",28.86,-78.478,"wide"],["41047","NE Bahamas",27.557,-71.48,""],["42002","West Gulf",25.95,-93.78,"wide"],["42001","Mid Gulf",25.922,-89.638,"wide"],["42003","East Gulf",25.925,-85.616,""]];
+const WAVE_OFFSHORE = { "Tatoosh Island": [48.392, -124.75], "La Push": [47.908, -124.648], "Ocean Shores": [46.974, -124.19], "Westport": [46.89, -124.142],
+  "Long Beach": [46.35, -124.077], "Cannon Beach": [45.89, -123.975], "Port Angeles": [48.13, -123.43],
+  "Elliott Bay": [47.60, -122.40], "Birch Bay": [48.91, -122.79], "Smith Island": [48.328, -122.831], "Admiralty Inlet": [48.135, -122.72], "Shore Acres": [43.326, -124.395],
+  "Coos Bay": [43.35, -124.36], "Eureka": [40.80, -124.20], "San Francisco": [37.76, -122.52], "San Diego": [32.745, -117.265],
+  "Monterey": [36.61, -121.88], "Santa Barbara": [34.395, -119.69], "Los Angeles": [33.98, -118.50], "Crescent City": [41.74, -124.21] };
+const WAVE_OFF_BRG = { "Anacortes": 0, "Coupeville": 0, "Friday Harbor": 90, "Bremerton": 180, "Poulsbo": 180, "Mukilteo": 315, "Edmonds": 270, "Kingston": 90,
+  "Gig Harbor": 90, "Port Orchard": 0, "Bainbridge Is.": 90, "Port Ludlow": 90, "Vancouver": 270, "Richmond": 270, "North Vancouver": 180,
+  "Delta (Ladner)": 270, "Tsawwassen": 270, "White Rock": 180, "Point Roberts": 270, "Nanaimo": 90, "Squamish": 180, "Port Alberni": 180,
+  "Courtenay": 90, "Campbell River": 90, "Powell River": 270, "Sechelt": 180, "Parksville": 0, "Sooke": 180, "Bodega Bay": 200, "Santa Cruz": 180,
+  "Malibu": 180 };
+function waveOffshorePt(name, la, lo) {
+  if (WAVE_OFFSHORE[name]) return WAVE_OFFSHORE[name];
+  const b = (WAVE_OFF_BRG[name] ?? 270) * Math.PI / 180, km = 0.8;
+  return [la + km * Math.cos(b) / 111.2, lo + km * Math.sin(b) / (111.2 * Math.cos(la * Math.PI / 180))];
+}
+// [name, lat, lon, preferredSide, tier (1 = primary coast/Salish Sea, 2 = closer zoom), plainOnly]
+const WAVE_TOWNS_DEF = [
+  // Tier 1: WA outer coast & key Salish Sea (matching fixed Coast / WA wave views)
+  ["Tatoosh Island", 48.392, -124.736, "l", 1, false],
+  ["La Push", 47.908, -124.636, "r", 1, false],
+  ["Ocean Shores", 46.974, -124.156, "a", 1, false],
+  ["Westport", 46.89, -124.104, "r", 1, false],
+  ["Long Beach", 46.35, -124.05, "l", 1, false],
+  ["Cannon Beach", 45.89, -123.96, "r", 1, false],
+  ["Port Angeles", 48.12, -123.43, "b", 1, false],
+  ["Admiralty Inlet", 48.135, -122.72, "r", 1, false],
+  ["Smith Island", 48.321, -122.831, "r", 1, false],
+  ["Birch Bay", 48.918, -122.765, "r", 1, false],
+  ["Elliott Bay", 47.605, -122.36, "r", 1, false],
+  // Tier 1: OR / CA / BC major coast towns
+  ["Newport", 44.637, -124.053, "r", 1, false],
+  ["Coos Bay", 43.366, -124.217, "r", 1, false],
+  ["Shore Acres", 43.326, -124.383, "r", 1, false],
+  ["Crescent City", 41.756, -124.201, "r", 1, false],
+  ["Eureka", 40.802, -124.164, "r", 1, false],
+  ["San Francisco", 37.76, -122.51, "r", 1, false],
+  ["Monterey", 36.6, -121.894, "r", 1, false],
+  ["Santa Barbara", 34.42, -119.698, "r", 1, false],
+  ["Los Angeles", 33.99, -118.48, "r", 1, false],
+  ["San Diego", 32.715, -117.17, "r", 1, false],
+  ["Tofino", 49.153, -125.906, "r", 1, false],
+  ["Vancouver", 49.283, -123.12, "r", 1, false],
+  // Tier 2: Salish Sea & coast additions matching fixed Coast / WA wave views (z >= 6.0)
+  ["Anacortes", 48.513, -122.613, "l", 2, false],
+  ["Poulsbo", 47.736, -122.646, "l", 2, false],
+  ["Possession Sound", 47.985, -122.255, "r", 2, true],
+  ["Commencement Bay", 47.295, -122.475, "r", 2, true],
+  ["Astoria", 46.188, -123.831, "r", 2, false],
+  ["Ucluelet", 48.942, -125.546, "r", 2, false],
+  ["Port Renfrew", 48.556, -124.421, "r", 2, false],
+  ["Nanaimo", 49.166, -123.94, "l", 2, false],
+  ["Campbell River", 50.024, -125.248, "l", 2, false],
+  ["Cape Mendocino", 40.44, -124.409, "r", 2, false],
+  ["Fort Bragg", 39.446, -123.805, "r", 2, false],
+  ["Bodega Bay", 38.333, -123.048, "r", 2, false],
+  ["Half Moon Bay", 37.463, -122.428, "r", 2, false],
+  ["Santa Cruz", 36.974, -122.03, "r", 2, false],
+  ["Morro Bay", 35.366, -120.85, "r", 2, false],
+  ["Malibu", 34.026, -118.78, "r", 2, false],
+  // Tier 3: Closer-zoom saltwater towns (z >= 7.5 so Puget Sound / Strait stays clean at WA & Coast views)
+  ["Neah Bay", 48.37, -124.62, "r", 3, false],
+  ["Friday Harbor", 48.534, -123.017, "l", 3, false],
+  ["Coupeville", 48.219, -122.686, "r", 3, false],
+  ["Mukilteo", 47.944, -122.305, "r", 3, false],
+  ["Edmonds", 47.811, -122.377, "r", 3, false],
+  ["Kingston", 47.797, -122.499, "l", 3, false],
+  ["Bainbridge Is.", 47.626, -122.521, "l", 3, false],
+  ["Gig Harbor", 47.329, -122.58, "l", 3, false],
+  ["Port Orchard", 47.54, -122.636, "b", 3, false],
+  ["Port Ludlow", 47.924, -122.685, "l", 3, false],
+  ["Victoria", 48.43, -123.36, "a", 3, false],
+  ["Sooke", 48.375, -123.727, "a", 3, false],
+  ["White Rock", 49.025, -122.803, "r", 3, false],
+  ["Tsawwassen", 49.009, -123.081, "r", 3, false],
+  ["Point Roberts", 48.988, -123.057, "l", 3, false]
+];
+const waveOv = document.createElement("div"); waveOv.id = "wavelabs";
+waveOv.style.setProperty("--tfs", TFS + "px"); waveOv.style.setProperty("--th", TH + "px");
+tOv.after(waveOv);
+const waveMeasCtx = document.createElement("canvas").getContext("2d");
+const WAVE_ITEMS = [
+  ...WAVE_TOWNS_DEF.map(([n, lat, lon, side, tier, plain]) => ({ kind: "town", id: n, label: n, lat, lon, side, tier, plain, val: "", valid: false, el: null, lab: null, nv: null, on: false, txt: null, _w: 0, _wk: "" })),
+  ...WAVE_BUOYS.map(([id, name, lat, lon, tag]) => ({ kind: "buoy", id, label: "Buoy " + id, name, lat, lon, tag: tag || "", side: "r", tier: 0, plain: false, val: "", valid: false, el: null, lab: null, nv: null, on: false, txt: null, _w: 0, _wk: "" }))
+];
+function mkWaveEl(it) {
+  const e = document.createElement("div"); e.className = "tw";
+  const dot = document.createElement("i"); dot.className = "dot";
+  const lab = document.createElement("div"); lab.className = "lab"; lab.style.height = TH + "px";
+  lab.innerHTML = '<span class="nm"></span><b class="nv"></b>'; lab.firstChild.textContent = it.label;
+  e.append(dot, lab); waveOv.appendChild(e);
+  it.el = e; it.lab = lab; it.nv = lab.lastChild; it.on = false; it.txt = null;
+}
+function waveWidth(it) {
+  const k = it.txt || "";
+  if (it._wk === k && it._w > 0) return it._w;
+  waveMeasCtx.font = `600 ${TFS}px Montserrat,system-ui,sans-serif`;
+  let w = waveMeasCtx.measureText(it.label).width;
+  if (k) { waveMeasCtx.font = `800 ${TFS}px Montserrat,system-ui,sans-serif`; w += 4 + waveMeasCtx.measureText(k).width; }
+  it._w = Math.ceil(w) + 3; it._wk = k; return it._w;
+}
+function setWaveNumbers() {
+  const isWave = WAVE.test(CUR.pid || ""), P = CUR.P, mode = (P && P.towns) || "numbers";
+  if (!isWave || !CUR.G || mode === "none") {
+    for (const it of WAVE_ITEMS) { it.valid = false; it.val = ""; }
+    return;
+  }
+  for (const it of WAVE_ITEMS) {
+    let v = NaN;
+    if (it.kind === "buoy") {
+      v = seaSampleAt(CUR.G, CUR.F, it.lat, it.lon, 2.26);
+      if (!(v === v) && CUR.G1) v = seaSampleAt(CUR.G1, CUR.F1, it.lat, it.lon, 2.26);
+      it.valid = isFinite(v) && v >= 0;
+      it.val = it.valid && mode === "numbers" ? API.fmt(P, v) : "";
+    } else {
+      const [ola, olo] = waveOffshorePt(it.id, it.lat, it.lon);
+      v = seaSampleAt(CUR.G, CUR.F, ola, olo, 2.26);
+      if (!(v === v)) v = seaSampleAt(CUR.G, CUR.F, it.lat, it.lon, 2.26);
+      if (!(v === v) && CUR.G1) { v = seaSampleAt(CUR.G1, CUR.F1, ola, olo, 2.26); if (!(v === v)) v = seaSampleAt(CUR.G1, CUR.F1, it.lat, it.lon, 2.26); }
+      it.valid = it.plain || (isFinite(v) && v >= 0);
+      it.val = (!it.plain && isFinite(v) && v >= 0 && mode === "numbers") ? API.fmt(P, v) : "";
+    }
+    if (it.el && it.txt !== it.val) { it.nv.textContent = it.val; it.txt = it.val; }
+  }
+}
+const WAVE_SIDES = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
+function drawWaveLabels() {
+  const isWave = WAVE.test(CUR.pid || ""), P = CUR.P, mode = (P && P.towns) || "numbers";
+  if (!isWave || !CUR.G || mode === "none") {
+    if (waveOv.style.display !== "none") {
+      waveOv.style.display = "none";
+      for (const it of WAVE_ITEMS) if (it.on && it.el) { it.el.classList.remove("on"); it.on = false; it.el.style.transform = "translate3d(-9999px,0,0)"; }
+    }
+    window.__waveLabels = [];
+    return;
+  }
+  if (waveOv.style.display !== "") waveOv.style.display = "";
+  const c = map.getContainer(), W = c.clientWidth, H = c.clientHeight, z = map.getZoom(), PADE = 4, PAD = 3 * PH;
+  const UI_ALL = UIR.concat(KEYTOWN.concat(LOWUI).map(r => ({ l: r[0], t: r[1], r: r[2], b: r[3] })));
+  if (HDR) UI_ALL.push(HDR);
+  const taken = [], resv = [], buoyDots = [], townDots = [], shown = [];
+  const ov = (a, b, g = PAD) => a[0] < b[2] + g && a[2] > b[0] - g && a[1] < b[3] + g && a[3] > b[1] - g;
+  const inUI = (b, g = 2) => UI_ALL.some(R => b[0] < R.r + g && b[2] > R.l - g && b[1] < R.b + g && b[3] > R.t - g);
+  const outFrame = b => b[0] < PADE || b[1] < PADE || b[2] > W - PADE || b[3] > H - PADE;
+  const ptBlocked = (x, y) => x < PADE + 3 || y < PADE + 3 || x > W - PADE - 3 || y > H - PADE - 3 ||
+    KEYTOWN.some(r => x >= r[0] && x <= r[2] && y >= r[1] + 4 && y <= r[3]) ||
+    LOWUI.some(r => x >= r[0] - 3 && x <= r[2] && y >= r[1] - 3 && y <= r[3] + 3) ||
+    (HDR && x >= HDR.l && x <= HDR.r && y >= HDR.t && y <= HDR.b);
+  const off = Math.max(5, Math.round(6 * PH)), dotR = Math.max(2.5, 3 * PH);
+  const candPos = (side, w) => {
+    switch (side) {
+      case "r": return [off, -TH / 2];
+      case "l": return [-off - w, -TH / 2];
+      case "a": return [-w / 2, -dotR - 2 - TH];
+      case "b": return [-w / 2, dotR + 2];
+      case "ar": return [off, -dotR - TH];
+      case "al": return [-off - w, -dotR - TH];
+      case "br": return [off, dotR];
+      case "bl": return [-off - w, dotR];
+      default: return [off, -TH / 2];
+    }
+  };
+  // Reserve dots for high-priority WA offshore buoys so coastal town labels never cover buoy dots
+  const waMinD = (z < 5.6 ? 38 : 30) * PH;
+  const waKept = [];
+  for (const it of WAVE_ITEMS) {
+    if (it.kind !== "buoy" || !it.valid) continue;
+    if (!/\bwa\b/.test(it.tag)) continue;
+    if (z < 4.5 && !/wide/.test(it.tag)) continue;
+    const p = map.project([it.lon, it.lat]);
+    if (ptBlocked(p.x, p.y)) continue;
+    if (waKept.some(([a, b]) => (a - p.x) ** 2 + (b - p.y) ** 2 < waMinD * waMinD)) continue;
+    waKept.push([p.x, p.y]);
+    resv.push([p.x - dotR - 1, p.y - dotR - 1, p.x + dotR + 1, p.y + dotR + 1]);
+  }
+  const hideIt = it => { if (it.on && it.el) { it.el.classList.remove("on"); it.on = false; it.el.style.transform = "translate3d(-9999px,0,0)"; } };
+  const tryPlace = (it, useResv, minDotD, dotList) => {
+    const p = map.project([it.lon, it.lat]);
+    if (ptBlocked(p.x, p.y)) { hideIt(it); return false; }
+    if (minDotD > 0 && dotList.some(([a, b]) => (a - p.x) ** 2 + (b - p.y) ** 2 < minDotD * minDotD)) { hideIt(it); return false; }
+    const dotBox = [p.x - dotR, p.y - dotR, p.x + dotR, p.y + dotR];
+    if (taken.some(a => ov(dotBox, a, 1)) || (useResv && resv.some(a => ov(dotBox, a, 1)))) { hideIt(it); return false; }
+    if (!it.el) { mkWaveEl(it); it.nv.textContent = it.val || ""; it.txt = it.val; }
+    else if (it.txt !== it.val) { it.nv.textContent = it.val; it.txt = it.val; }
+    const w = waveWidth(it);
+    const order = [it.side, ...WAVE_SIDES.filter(s => s !== it.side)];
+    let pick = null;
+    for (const s of order) {
+      const [dx, dy] = candPos(s, w);
+      const b = [p.x + dx, p.y + dy, p.x + dx + w, p.y + dy + TH];
+      if (outFrame(b) || inUI(b)) continue;
+      if (taken.some(a => ov(b, a)) || (useResv && resv.some(a => ov(b, a, 1)))) continue;
+      pick = { dx, dy, b }; break;
+    }
+    if (!pick) { hideIt(it); return false; }
+    taken.push(dotBox, pick.b);
+    dotList.push([p.x, p.y]);
+    it.el.style.transform = `translate3d(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px,0)`;
+    it.lab.style.left = pick.dx.toFixed(1) + "px";
+    it.lab.style.top = pick.dy.toFixed(1) + "px";
+    if (!it.on) { it.el.classList.add("on"); it.on = true; }
+    shown.push({ kind: it.kind, id: it.id, name: it.label, val: it.val, x0: +pick.b[0].toFixed(1), y0: +pick.b[1].toFixed(1), x1: +pick.b[2].toFixed(1), y1: +pick.b[3].toFixed(1), px: +p.x.toFixed(1), py: +p.y.toFixed(1) });
+    return true;
+  };
+  // Pass 1: Tier-1 coastal towns (matching Coast / WA / WC fixed views)
+  const townGap = Math.max(8, 10 * PH);
+  for (const it of WAVE_ITEMS) {
+    if (it.kind !== "town" || it.tier !== 1) continue;
+    if (!it.valid || z < 4.2) { hideIt(it); continue; }
+    tryPlace(it, true, townGap, townDots);
+  }
+  // Pass 2: Offshore & Salish Sea NDBC buoys
+  for (const it of WAVE_ITEMS) {
+    if (it.kind !== "buoy") continue;
+    if (!it.valid) { hideIt(it); continue; }
+    const isWide = /wide/.test(it.tag), isWa = /\bwa\b/.test(it.tag), isInner = /inner/.test(it.tag), isInnerAny = /any/.test(it.tag), isSog = it.tag === "sog";
+    if (z < 4.5 && !isWide) { hideIt(it); continue; }
+    if (z < 5.6 && ((isInner && !isInnerAny) || isSog)) { hideIt(it); continue; }
+    const minD = (z < 4.5 ? 64 : isWa || isInner ? 30 : 44) * PH;
+    tryPlace(it, false, minD, buoyDots);
+  }
+  // Pass 3: Tier-2 coastal & Salish Sea towns (z >= 6.0) and Tier-3 zoomed-in saltwater towns (z >= 7.5)
+  for (const it of WAVE_ITEMS) {
+    if (it.kind !== "town" || it.tier < 2) continue;
+    const minZ = it.tier === 2 ? 6.0 : 7.5;
+    if (!it.valid || z < minZ) { hideIt(it); continue; }
+    tryPlace(it, false, townGap, townDots);
+  }
+  window.__waveLabels = shown;
+}
+map.on("render", () => { try { drawWaveLabels(); } catch (e) { window.__waveErr = String(e); } });

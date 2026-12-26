@@ -43,6 +43,12 @@ body:not(.f169):not(.f916) .hd .valid{margin-top:1.5px;font-size:8px}
 #airpts .lab{position:absolute;white-space:nowrap;font:700 0.9em/var(--th,15px) Montserrat,system-ui,sans-serif;font-size:calc(var(--tfs,12.5px) * 0.9);line-height:var(--th,15px);color:#1f3b73;-webkit-text-stroke:3px #fff;paint-order:stroke fill}
 #airpts .lab .nv{font-weight:800;margin-left:4px;color:#0d0f13}
 #towns .lab .nv{font-weight:800;margin-left:4px}#towns .lab .nv:empty{margin-left:0}
+#wavelabs{position:absolute;inset:0;overflow:hidden;pointer-events:none;--tfs:12.5px;--th:15px}
+#wavelabs .tw{position:absolute;left:0;top:0;width:0;height:0;opacity:0;transform:translate3d(-9999px,0,0)}
+#wavelabs .tw.on{opacity:1}
+#wavelabs .dot{position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;background:#1b1d22;box-shadow:0 0 0 1.3px #fff}
+#wavelabs .lab{position:absolute;white-space:nowrap;font:600 var(--tfs)/var(--th) Montserrat,system-ui,sans-serif;color:#14161a;-webkit-text-stroke:3.2px #fff;paint-order:stroke fill;letter-spacing:.1px}
+#wavelabs .lab .nv{font-weight:800;margin-left:4px}#wavelabs .lab .nv:empty{margin-left:0}
 .cred{position:absolute;right:10px;bottom:4px;font:500 10px Montserrat;color:rgba(255,255,255,.6);pointer-events:none;max-width:70%;text-align:right;text-shadow:0 1px 2px #000}
 .maplibregl-ctrl-bottom-right{bottom:16px}
 .maplibregl-ctrl-group{background:var(--panel)!important;border:1px solid var(--line);box-shadow:none!important;border-radius:10px!important}
@@ -74,6 +80,8 @@ body.f169 .maplibregl-ctrl-bottom-right,body.f916 .maplibregl-ctrl-bottom-right{
 body.phone #towns .dot{left:-1.9px;top:-1.9px;width:3.8px;height:3.8px;box-shadow:0 0 0 .9px #fff}
 body.phone #towns .tw.sm .dot{left:-1.5px;top:-1.5px;width:3px;height:3px;box-shadow:0 0 0 .8px #fff}
 body.phone #towns .lab{-webkit-text-stroke-width:1.9px}
+body.phone #wavelabs .dot{left:-1.9px;top:-1.9px;width:3.8px;height:3.8px;box-shadow:0 0 0 .9px #fff}
+body.phone #wavelabs .lab{-webkit-text-stroke-width:1.9px}
 body.phone #towns .tw.poi-beach .lab,body.phone #towns .tw.poi-park .lab{-webkit-text-stroke-width:1.7px}
 #towns .tw.poi .mk.sp{width:max(5px,calc(var(--tfs) * 0.3));height:max(5px,calc(var(--tfs) * 0.3));box-shadow:0 0 0 1.2px #fff}
 #towns .tw.poi-beach .mk.sp{border-radius:50%;background:#0d7f95}#towns .tw.poi-park .mk.sp{border-radius:1px;background:#2f7a35}
@@ -117,5 +125,5 @@ body.phone #towns .tw.poi-beach .lab,body.phone #towns .tw.poi-park .lab{-webkit
   const clear = setInterval(() => { if (window.__zoomReady) { clearInterval(clear); const m = document.getElementById("msg"); if (m && m.dataset.why) { m.style.display = "none"; delete m.dataset.why; } try { sessionStorage.removeItem("zoom:bootretry"); } catch (e) {} } }, 1000);
 })();
 </script>
-<script type="module" src="embed.js?v=20261225meteo1"></script>
+<script type="module" src="embed.js?v=20261225wave1"></script>
 </body></html>
