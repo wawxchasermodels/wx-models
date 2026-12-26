@@ -26,7 +26,7 @@ if (CLEAN) {
 // 11-04 (t2337u "refreshed ... and it loaded into a SNOW METEOGRAM"): the mode is per tab only: the address (?smode=, survives any
 // refresh / restore, OBS included) and this tab's sessionStorage. The shared localStorage value is no longer read, so a Studio opened or
 // re-opened without them starts on Map, never on another window's Meteogram / Observations / Pass Forecaster.
-const MODES_OK = ["map", "mg", "obs", "pass", "wafc", "alert", "cmp", "web", "tide"];
+const MODES_OK = ["map", "sat", "mg", "obs", "pass", "wafc", "alert", "cmp", "web", "tide"];
 // 11-05 (Benjamin: refresh on Observations Satellite jumped to the underlying map product, e.g. Integrated Vapor Transport):
 // mode is still address-first (?smode=). saveMode also writes sessionStorage, but MODE0 used to ignore it — so a refresh whose
 // address lost smode (iOS replaceState limit, or a write that rebuilt the query without it) fell back to Map and showed the
@@ -38,7 +38,7 @@ const MODE0 = (() => { const u = SQ.get("smode"); if (MODES_OK.includes(u)) retu
   return "map"; })();
 const saveMode = (m) => { try { sessionStorage.setItem("studio:mode", m); } catch (e) { /* private mode */ }
   if (CLEAN) return; try { const u = new URL(location); if (m === "map") u.searchParams.delete("smode"); else u.searchParams.set("smode", m); history.replaceState(null, "", u); } catch (e) { /* replaceState limit */ } };
-const MG_KINDS = ["obs", "pass", "wafc", "alert", "cmp", "web", "tide"];
+const MG_KINDS = ["sat", "obs", "pass", "wafc", "alert", "cmp", "web", "tide"];
 const MG = { on: !CLEAN && ["mg", ...MG_KINDS].includes(MODE0), kind: MG_KINDS.includes(MODE0) ? MODE0 : "mg", img: null, src: "" };
 // 11-04 (t2310u/t2311u "my fancy Washington forecast maps ... into studio view", own tab): MG.kind "wafc" = the WA Maps page (wamaps.html: the
 // posted-style NBM lows / highs, gusts, precip, snow) in a small panel iframe. Each frame crops that canvas with the same
@@ -48,6 +48,9 @@ const WAFCM = () => MG.on && MG.kind === "wafc";
 const PASSM = () => MG.on && MG.kind === "pass";
 const PF = { run: "", rows: null, msg: "" };
 const OBSM = () => MG.on && MG.kind === "obs";
+const SATM = () => MG.on && MG.kind === "sat";
+const SAT_ZMIN = 0.5, SAT_ZMAX = 4;
+const satZ = (z) => Math.min(SAT_ZMAX, Math.max(SAT_ZMIN, +z || 1));
 const ALERTM = () => MG.on && MG.kind === "alert";
 // Active Alerts zoom range (t2558u / t2559u): 1.5x further out, 2x further in than the old 1–2.5 map range.
 const ALERT_ZMIN = 1 / 1.5, ALERT_ZMAX = 5;
@@ -61,7 +64,7 @@ let cmpFrame = null;
 const CMP = { L: null, R: null, view: { L: null, R: null }, play: 0 };
 const WEB = { url: "" , mir: null };   // mir: live tab capture showing the 16:9 page in the 9:16 frame (Mirror)
 const IW = (im) => im.naturalWidth || im.width, IH = (im) => im.naturalHeight || im.height;
-const key = (k) => `studio:${k}:${MG.on ? MG.kind : S.view}`;
+const key = (k) => `studio:${k}:${SATM() ? "sat:" + (SAT.region || "nepac") : (MG.on ? MG.kind : S.view)}`;
 const getFr = (k) => {
   if (CLEAN && k === OUTQ && (SQ.has("dx") || SQ.has("dy") || SQ.has("zoom"))) return { dx: +SQ.get("dx") || 0, dy: +SQ.get("dy") || 0, zoom: +SQ.get("zoom") || 1 };
   return Object.assign({ dx: 0, dy: 0, zoom: 1 }, tabFr(key(k)));
@@ -150,6 +153,7 @@ function wawideStrokeScale(k) {
 }
 window.__wawideStrokeScale = wawideStrokeScale;
 function mgBase(k) {   // meteogram: whole chart fitted inside the frame (9:16: centred a little above the middle)
+  if (SATM()) { const f = F[k]; return { cx: 800, cy: 800, k0: Math.max(f.W / 1600, f.H / 1600) }; }
   if (OBSM() || ALERTM()) { const f = F[k], iw = IW(MG.img), ih = IH(MG.img); return { cx: iw / 2, cy: ih / 2, k0: Math.max(f.W / iw, f.H / ih) }; }   // obs/alert: cover — map fills the frame
   const f = F[k], iw = IW(MG.img), ih = IH(MG.img);
   if (WAFCM()) { const k0 = Math.min(f.W / iw, f.H / ih); return { cx: iw / 2, cy: ih / 2, k0 }; }   // WA forecast: whole map centred; zoom 1 is that fit
@@ -160,6 +164,7 @@ function mgBase(k) {   // meteogram: whole chart fitted inside the frame (9:16: 
 function webBase(k) { const f = F[k]; return { cx: f.W / 2, cy: f.H / 2, k0: 1 }; }   // the page lays out at the frame's own pixels
 function base(k) {   // camera at dx = dy = 0, zoom 1: centre (figure px) and scale (output px per figure px)
   if (WEBM()) return webBase(k);
+  if (SATM()) return mgBase(k);
   if (MG.on && MG.img) return mgBase(k);
   return mapBase(k, last.cur.V, last.cur.run);
 }
@@ -331,6 +336,11 @@ function crop(k, fr) {   // source rect (map bitmap px) for frame k: base camera
     const cx = cl(B.cx - (fr.dx || 0) / kk, -f.W / kk / 2 + 40 / kk, f.W + f.W / kk / 2 - 40 / kk);
     const cy = cl(B.cy - (fr.dy || 0) / kk, -f.H / kk / 2 + 40 / kk, f.H + f.H / kk / 2 - 40 / kk);
     return { kk, cx, cy, bx: B.cx, by: B.cy, sx: 0, sy: 0, sw: f.W / kk, sh: f.H / kk, px: 0, py: 0, pw: f.W, ph: f.H, rs: 1 };
+  }
+  if (SATM()) {
+    const B = base(k), z = satZ(fr.zoom || 1), kk = B.k0 * z, cl = (v, a, b) => Math.min(b, Math.max(a, v));
+    const cx = cl(B.cx - (fr.dx || 0) / kk, -1400, 3000), cy = cl(B.cy - (fr.dy || 0) / kk, -1400, 3000);
+    return { kk, cx, cy, bx: B.cx, by: B.cy, sx: 0, sy: 0, sw: F[k].W / kk, sh: F[k].H / kk, px: 0, py: 0, pw: 1600, ph: 1600, rs: 1 };
   }
   if (ALERTM() && MG.img) {   // alert: cover fill; pan/zoom (z may be <1 — letterbox with ocean, clamp when view exceeds bitmap)
     const B = base(k), z = alertZ(fr.zoom || 1), kk = B.k0 * z, iw = IW(MG.img), ih = IH(MG.img), cl = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -1462,6 +1472,7 @@ function renderMg(k, frO) {
   if (CMPM()) return renderCmp(k);
   if (WAFCM()) return renderWafc(k, frO);
   if (ALERTM()) return renderAlert(k, frO);
+  if (SATM()) return renderSat(k, frO);
   if (OBSM()) return renderObs(k, frO);
   if (PASSM()) return renderPass(k);
   const f = F[k], c = f.cv.getContext("2d"), fr = frO || getFr(k); f.zoom.min = "100"; f.zoom.max = "250"; f.zoom.value = Math.round((fr.zoom || 1) * 100);
@@ -1866,6 +1877,620 @@ window.__studioLayoutTest = async function (k, W, H, cam) {
   finally { if (resize) { f.W = W0; f.H = H0; } await render(k); }
 };
 
+
+/* ============================================================================
+ * 12-25: Studio > Satellite Loops (smode=sat)
+ * GOES-West (GOES-18) NOAA/NESDIS/STAR direct CORS WebGL ABI->Lambert renderer
+ * with GPU red/pink NOAA line cleanup, smooth crossfade, native-res basemap.json
+ * borders (coastlines + state/country borders, no county lines), 3h/6h/12h/24h/
+ * custom windows, fixed / zoom-in / pan A->B storm tracking, and 9:16 + 16:9 MP4.
+ * ============================================================================ */
+const SAT_PRODS = {
+  wv:  { label: "Water Vapor (Mid, Band 9)", short: "Mid-Level Water Vapor", band: "09", cleanPink: true,  credit: "Satellite: NOAA GOES-West Mid-Level Water Vapor (Band 9), NOAA/NESDIS/STAR. Basemap: Natural Earth." },
+  wv8: { label: "Water Vapor (Upper, Band 8)", short: "Upper-Level Water Vapor", band: "08", cleanPink: true, credit: "Satellite: NOAA GOES-West Upper-Level Water Vapor (Band 8), NOAA/NESDIS/STAR. Basemap: Natural Earth." },
+  gc:  { label: "GeoColor (True Color / IR)", short: "GOES-West GeoColor", band: "GEOCOLOR", cleanPink: false, credit: "Satellite: NOAA GOES-West GeoColor, CIRA/NOAA/NESDIS/STAR. Basemap: Natural Earth." },
+  ir:  { label: "Clean IR (Band 13)", short: "Clean IR (Band 13)", band: "13", cleanPink: false, credit: "Satellite: NOAA GOES-West Clean IR (Band 13), NOAA/NESDIS/STAR. Basemap: Natural Earth." },
+};
+const SAT_REGIONS = {
+  nepac: { label: "NE Pacific", lon: -135, lat: 43, span: 5600, proj: [-135, 30, 55, 43] },
+  west:  { label: "West US",    lon: -126, lat: 44, span: 3200, proj: [-126, 35, 53, 44] },
+  pnw:   { label: "Pacific NW", lon: -123, lat: 46.5, span: 1500, proj: [-123, 42, 50, 46.5] },
+  wa:    { label: "Washington", lon: -121.2, lat: 47.4, span: 700, proj: [-120.5, 45, 49, 47.3] },
+};
+const SAT_SEC = {
+  fd:  { W: 1808, H: 1808, sz: "1808x1808", g: [-0.151872, 0.151872, 0.000168, 0.000168], cut: [1776 / 1808, 180 / 1808, 1652 / 1808] },
+  wus: { W: 1000, H: 1000, sz: "1000x1000", g: [-0.0031457580672190942, 0.13670993915230234, 5.6004591692701455e-05, 5.60198112612544e-05], cut: [974 / 1000, 86 / 1000, 920 / 1000] },
+};
+const SAT_TF = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit" });
+const SAT_TFS = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit" });
+function satFmtTime(iso) {
+  if (!iso) return "";
+  const p = Object.fromEntries(SAT_TF.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return `${p.weekday} ${p.month}-${p.day} · ${p.hour}:${p.minute} ${p.dayPeriod} PT`;
+}
+function satFmtShort(iso) {
+  if (!iso) return "";
+  const p = Object.fromEntries(SAT_TFS.formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return `${p.month}-${p.day} ${p.hour}:${p.minute} ${p.dayPeriod}`;
+}
+function satMakeProj(lon0, p1, p2, lat0) {
+  const R = 6371, D = Math.PI / 180, P1 = p1 * D, P2 = p2 * D, L0 = lon0 * D, tf = (p) => Math.tan(Math.PI / 4 + p / 2);
+  const n = Math.log(Math.cos(P1) / Math.cos(P2)) / Math.log(tf(P2) / tf(P1)), F_ = Math.cos(P1) * Math.pow(tf(P1), n) / n;
+  const rho0 = R * F_ / Math.pow(tf(lat0 * D), n);
+  const f = (lon, lat) => { const rho = R * F_ / Math.pow(tf(lat * D), n), a = n * (lon * D - L0); return [rho * Math.sin(a), -(rho0 - rho * Math.cos(a))]; };
+  return { f, n, F: F_, rho0, L0, key: [lon0, p1, p2, lat0].join(",") };
+}
+const SAT = {
+  prod: "wv", region: "nepac", winH: "12", stepMin: 20, customA: "", customB: "",
+  borders: true, cleanFrame: false, showTs: true, speed: 1,
+  allTimes: {}, wusTimes: {}, imgs: new Map(), frames: [], idx: 0, mix: 0,
+  playing: false, timer: 0, lastTick: 0, loading: false, loadGen: 0,
+  base: null, baseP: null, projCache: {}, seamCache: {}, gl: null, glFail: "",
+  el: null, msg: "",
+};
+function satProj(regId) {
+  const r = SAT_REGIONS[regId || SAT.region] || SAT_REGIONS.nepac;
+  if (!r._P) { r._P = satMakeProj(...r.proj); const [cx0, cy0] = r._P.f(r.lon, r.lat); r.cx0 = cx0; r.cy0 = cy0; }
+  return r;
+}
+function satCurTime() { return SAT.frames.length ? SAT.frames[Math.min(SAT.idx, SAT.frames.length - 1)] : null; }
+function satSetFrac(tt) {
+  const n = SAT.frames.length; if (n < 2) { SAT.idx = 0; SAT.mix = 0; return; }
+  const pos = Math.max(0, Math.min(n - 1, tt * (n - 1)));
+  SAT.idx = Math.min(n - 1, Math.floor(pos));
+  SAT.mix = ($s("sat-xfade") && $s("sat-xfade").checked && SAT.idx < n - 1) ? (pos - SAT.idx) : 0;
+}
+function satStarUrl(sec, band, iso) {
+  const d = new Date(iso), y = d.getUTCFullYear(), j = Math.round((Date.UTC(y, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(y, 0, 1)) / 864e5) + 1;
+  const p = (v, n) => String(v).padStart(n, "0");
+  const base = sec === "fd" ? `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/FD/${band}/` : `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/SECTOR/${sec}/${band}/`;
+  const tag = sec === "fd" ? "FD" : sec;
+  return `${base}${y}${p(j, 3)}${p(d.getUTCHours(), 2)}${p(d.getUTCMinutes(), 2)}_GOES18-ABI-${tag}-${band}-${SAT_SEC[sec].sz}.jpg`;
+}
+function satDoy2Iso(s) {
+  return new Date(Date.UTC(+s.slice(0, 4), 0, +s.slice(4, 7), +s.slice(7, 9), +s.slice(9, 11))).toISOString().replace(".000Z", "Z");
+}
+async function satListDir(sec, band) {
+  const base = sec === "fd" ? `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/FD/${band}/` : `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/SECTOR/${sec}/${band}/`;
+  const tag = sec === "fd" ? "FD" : sec;
+  const txt = await (await fetch(base, { cache: "no-store" })).text();
+  const re = new RegExp(`(\\d{11})_GOES18-ABI-${tag}-${band}-${SAT_SEC[sec].sz}\\.jpg`, "g");
+  const set = new Set(); let m;
+  while ((m = re.exec(txt))) set.add(m[1]);
+  // keep last 48 hours (~290 scans at 10 min) so 3h/6h/12h/24h/custom all work instantly
+  return [...set].sort().slice(-290).map(satDoy2Iso);
+}
+function satLoadBase() {
+  if (SAT.base) return Promise.resolve(SAT.base);
+  if (SAT.baseP) return SAT.baseP;
+  SAT.baseP = fetch("obs/basemap.json?v=20261123lines").then((r) => { if (!r.ok) throw new Error("basemap " + r.status); return r.json(); })
+    .then((j) => { SAT.base = j; if (SATM()) renderAll(); return j; })
+    .catch(() => { SAT.baseP = null; return null; });
+  return SAT.baseP;
+}
+function satSeamFlags(lod) {
+  const sm = SAT.base && SAT.base.seams; if (!sm) return null;
+  if (SAT.seamCache[lod]) return SAT.seamCache[lod];
+  const sx = new Set(sm.x), sy = new Set(sm.y), e = (sm.tol && sm.tol[lod]) || 0, mn = sm.min || 0, near = sm.near || [];
+  const isSeam = (x0, y0, x, y) => {
+    if ((x0 === x && sx.has(x)) || (y0 === y && sy.has(y))) return true;
+    for (let i = 0; i < near.length; i++) {
+      const n = near[i], v = n[1], ix = n[0] === "x";
+      const u0 = ix ? x0 : y0, u = ix ? x : y, w0 = ix ? y0 : x0, w = ix ? y : x;
+      if (Math.abs(u0 - v) <= e && Math.abs(u - v) <= e && Math.abs(w - w0) >= mn && Math.min(w0, w) >= n[2] - e && Math.max(w0, w) <= n[3] + e) return true;
+    }
+    return false;
+  };
+  const out = {};
+  for (const layer of ["land", "lakes"]) out[layer] = (SAT.base[lod][layer] || []).map((ring) => {
+    let fl = null;
+    for (let j = 1; j < ring.length; j++) if (isSeam(ring[j - 1][0], ring[j - 1][1], ring[j][0], ring[j][1])) (fl || (fl = new Uint8Array(ring.length)))[j] = 1;
+    return fl;
+  });
+  return (SAT.seamCache[lod] = out);
+}
+function satProjLod(regId, lod) {
+  const r = satProj(regId), pk = r._P.key + "|" + lod;
+  if (SAT.projCache[pk]) return SAT.projCache[pk];
+  const sc = SAT.base.scale, f = r._P.f, L = {};
+  for (const layer of ["land", "lakes", "states", "borders"]) {
+    const rings = SAT.base[lod][layer] || [];
+    let n = 0; for (const ring of rings) n += ring.length;
+    const xy = new Float64Array(2 * n), bb = new Float64Array(4 * rings.length); let o = 0;
+    for (let i = 0; i < rings.length; i++) {
+      const ring = rings[i]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let j = 0; j < ring.length; j++) {
+        const [px, py] = f(ring[j][0] / sc, ring[j][1] / sc); xy[o++] = px; xy[o++] = py;
+        if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+      }
+      bb[4 * i] = x0; bb[4 * i + 1] = y0; bb[4 * i + 2] = x1; bb[4 * i + 3] = y1;
+    }
+    L[layer] = { rings, xy, bb };
+  }
+  return (SAT.projCache[pk] = { L, win: new Map() });
+}
+function satPaths(regId, lod, camX, camY, hw, hh) {
+  if (!SAT.base || !SAT.base[lod]) return null;
+  const C = satProjLod(regId, lod);
+  const cell = Math.pow(2, Math.max(6, Math.ceil(Math.log2(Math.max(hw, hh) * 0.5 + 1))));
+  const wx0 = Math.floor((camX - hw * 1.25) / cell) * cell, wy0 = Math.floor((camY - hh * 1.25) / cell) * cell;
+  const wx1 = Math.ceil((camX + hw * 1.25) / cell) * cell, wy1 = Math.ceil((camY + hh * 1.25) / cell) * cell;
+  const wk = `${wx0},${wy0},${wx1},${wy1}`;
+  if (C.win.has(wk)) return C.win.get(wk);
+  const fl = satSeamFlags(lod), out = { coast: new Path2D(), states: new Path2D(), borders: new Path2D() };
+  for (const layer of ["land", "lakes"]) {
+    const { rings, xy, bb } = C.L[layer], lf = fl && fl[layer]; let o = 0;
+    for (let i = 0; i < rings.length; i++) {
+      const n = rings[i].length, o0 = o; o += 2 * n;
+      if (bb[4 * i + 2] < wx0 || bb[4 * i] > wx1 || bb[4 * i + 3] < wy0 || bb[4 * i + 1] > wy1) continue;
+      const sf = lf && lf[i];
+      for (let j = 0, q = o0; j < n; j++, q += 2) {
+        if (j && !(sf && sf[j])) out.coast.lineTo(xy[q], xy[q + 1]); else out.coast.moveTo(xy[q], xy[q + 1]);
+      }
+    }
+  }
+  for (const layer of ["states", "borders"]) {
+    const { rings, xy, bb } = C.L[layer], p = out[layer]; let o = 0;
+    for (let i = 0; i < rings.length; i++) {
+      const n = rings[i].length, o0 = o; o += 2 * n;
+      if (bb[4 * i + 2] < wx0 || bb[4 * i] > wx1 || bb[4 * i + 3] < wy0 || bb[4 * i + 1] > wy1) continue;
+      for (let j = 0, q = o0; j < n; j++, q += 2) {
+        if (j) p.lineTo(xy[q], xy[q + 1]); else p.moveTo(xy[q], xy[q + 1]);
+      }
+    }
+  }
+  if (C.win.size >= 8) C.win.delete(C.win.keys().next().value);
+  C.win.set(wk, out);
+  return out;
+}
+function satEnsureGL() {
+  if (SAT.gl || SAT.glFail) return SAT.gl;
+  const cv = document.createElement("canvas"); cv.width = 1080; cv.height = 1920;
+  const gl = cv.getContext("webgl", { alpha: false, preserveDrawingBuffer: true, premultipliedAlpha: false, antialias: false });
+  if (!gl) { SAT.glFail = "WebGL unavailable"; return null; }
+  const vsSrc = `attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}`;
+  const fsSrc = `precision highp float;varying vec2 v;
+    uniform sampler2D uTex0,uTex1;uniform float uMix,uClean;
+    uniform vec2 uSz,uCam;uniform float uK,uN,uF,uRho0,uL0;
+    uniform vec4 uG,uCut;uniform vec2 uTexSz;
+    const float R=6371.,D=.0174532925199433,PI=3.141592653589793,SUB=-137.;
+    bool isPink(vec3 c){return (c.r-c.g>.14&&c.g-c.b<.28)||(c.r-c.g>.045&&abs(c.g-c.b)<.15);}
+    vec4 sampleClean(sampler2D t,vec2 uv){
+      vec4 c=texture2D(t,uv);
+      if(uClean<.5||!isPink(c.rgb)) return c;
+      vec2 px=2.2/uTexSz;vec3 acc=vec3(0.);float w=0.;
+      vec3 n0=texture2D(t,uv+vec2(px.x,0.)).rgb; if(!isPink(n0)&&n0.r+n0.g+n0.b>.12){acc+=n0;w+=1.;}
+      vec3 n1=texture2D(t,uv+vec2(-px.x,0.)).rgb; if(!isPink(n1)&&n1.r+n1.g+n1.b>.12){acc+=n1;w+=1.;}
+      vec3 n2=texture2D(t,uv+vec2(0.,px.y)).rgb; if(!isPink(n2)&&n2.r+n2.g+n2.b>.12){acc+=n2;w+=1.;}
+      vec3 n3=texture2D(t,uv+vec2(0.,-px.y)).rgb; if(!isPink(n3)&&n3.r+n3.g+n3.b>.12){acc+=n3;w+=1.;}
+      vec3 n4=texture2D(t,uv+vec2(px.x,px.y)).rgb; if(!isPink(n4)&&n4.r+n4.g+n4.b>.12){acc+=n4;w+=1.;}
+      vec3 n5=texture2D(t,uv+vec2(-px.x,px.y)).rgb; if(!isPink(n5)&&n5.r+n5.g+n5.b>.12){acc+=n5;w+=1.;}
+      vec3 n6=texture2D(t,uv+vec2(px.x,-px.y)).rgb; if(!isPink(n6)&&n6.r+n6.g+n6.b>.12){acc+=n6;w+=1.;}
+      vec3 n7=texture2D(t,uv+vec2(-px.x,-px.y)).rgb; if(!isPink(n7)&&n7.r+n7.g+n7.b>.12){acc+=n7;w+=1.;}
+      return w>.5?vec4(acc/w,c.a):c;
+    }
+    void main(){
+      vec2 sc=vec2(v.x,1.-v.y)*uSz;
+      vec2 xy=uCam+(sc-uSz*.5)/uK;
+      float x=xy.x,y=uRho0+xy.y,rho=length(vec2(x,y));
+      if(rho<.001){gl_FragColor=vec4(.043,.059,.086,1.);return;}
+      float lat=(2.*atan(pow(R*uF/rho,1./uN))-PI*.5)/D;
+      float lon=(uL0+atan(x,y)/uN)/D;
+      if(lat<-80.||lat>85.){gl_FragColor=vec4(.043,.059,.086,1.);return;}
+      float la=lat*D,lo=(lon-SUB)*D,lc=atan(.993305616*tan(la)),cl=cos(lc),rc=6356.75231414/sqrt(1.-.00669438*cl*cl);
+      float sx=42164.16-rc*cl*cos(lo),sy=-rc*cl*sin(lo),sz=rc*sin(lc);
+      if(42164.16*(42164.16-sx)<sy*sy+1.006739501*sz*sz){gl_FragColor=vec4(.043,.059,.086,1.);return;}
+      vec2 uv=vec2((asin(-sy/sqrt(sx*sx+sy*sy+sz*sz))-uG.x)/uG.z,(uG.y-atan(sz/sx))/uG.w);
+      if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.||uv.y>uCut.x||(uv.x<uCut.y&&uv.y>uCut.z)){gl_FragColor=vec4(.043,.059,.086,1.);return;}
+      float fa=1.-smoothstep(1.117,1.274,acos(clamp(cos(la)*cos(lo),-1.,1.)));
+      if(fa<=.001){gl_FragColor=vec4(.043,.059,.086,1.);return;}
+      vec4 c0=sampleClean(uTex0,uv);
+      vec4 c=uMix>.002?mix(c0,sampleClean(uTex1,uv),uMix):c0;
+      if(c.r+c.g+c.b<.10){gl_FragColor=vec4(.043,.059,.086,1.);return;}
+      vec3 bg=vec3(.043,.059,.086);
+      gl_FragColor=vec4(mix(bg,c.rgb,fa),1.);
+    }`;
+  const sh = (ty, src) => { const s_ = gl.createShader(ty); gl.shaderSource(s_, src); gl.compileShader(s_); if (!gl.getShaderParameter(s_, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s_)); return s_; };
+  const pr = gl.createProgram();
+  try { gl.attachShader(pr, sh(gl.VERTEX_SHADER, vsSrc)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fsSrc)); gl.linkProgram(pr); }
+  catch (e) { SAT.glFail = String(e.message || e); return null; }
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { SAT.glFail = "WebGL link failed"; return null; }
+  gl.useProgram(pr);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(pr, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const mkTex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
+  const U = {}; for (const n of ["uTex0","uTex1","uMix","uClean","uSz","uCam","uK","uN","uF","uRho0","uL0","uG","uCut","uTexSz"]) U[n] = gl.getUniformLocation(pr, n);
+  SAT.gl = { cv, gl, pr, U, tex0: mkTex(), tex1: mkTex(), im0: null, im1: null };
+  return SAT.gl;
+}
+function satGetImg(sec, band, iso) {
+  const k = `${sec}|${band}|${iso}`;
+  let r = SAT.imgs.get(k);
+  if (r) return r;
+  const im = new Image(); im.crossOrigin = "anonymous"; im.decoding = "async";
+  r = { im, ok: false, bad: false, p: null };
+  SAT.imgs.set(k, r);
+  r.p = new Promise((res) => {
+    im.onload = () => { r.ok = true; res(r); };
+    im.onerror = () => { r.bad = true; res(r); };
+    im.src = satStarUrl(sec, band, iso);
+  });
+  return r;
+}
+function satLoadedCount() {
+  const band = (SAT_PRODS[SAT.prod] || SAT_PRODS.wv).band;
+  let n = 0; for (const t of SAT.frames) { const r = SAT.imgs.get(`fd|${band}|${t}`); if (r && r.ok) n++; }
+  return n;
+}
+function satUiSync() {
+  if (!SAT.el) return;
+  const sl = $s("sat-slide"), tm = $s("sat-time"), st = $s("sat-stat"), pb = $s("sat-play");
+  const n = SAT.frames.length, loaded = satLoadedCount();
+  if (sl) { sl.max = String(Math.max(0, n - 1)); if (document.activeElement !== sl) sl.value = String(Math.min(SAT.idx, Math.max(0, n - 1))); }
+  if (tm) tm.textContent = n ? satFmtTime(satCurTime()) : (SAT.msg || "Loading…");
+  if (st) st.textContent = SAT.msg ? SAT.msg : n ? (loaded < n ? `Loading ${loaded}/${n}` : `${n} frames`) : "";
+  if (pb) pb.textContent = SAT.playing ? "Pause" : "Play";
+}
+function satPlay(on) {
+  SAT.playing = !!on;
+  if (SAT.timer) { clearTimeout(SAT.timer); SAT.timer = 0; }
+  if (SAT.playing && SATM()) {
+    const step = () => {
+      SAT.timer = 0;
+      if (!SAT.playing || !SATM()) return;
+      const t0 = performance.now();
+      if (SAT.frames.length > 1 && !REC.on && !PV.on) {
+        SAT.idx = (SAT.idx + 1) % SAT.frames.length;
+        SAT.mix = 0;
+        satUiSync(); renderAll();
+      }
+      // Wait for compositor present before scheduling next tick so slow GPUs never queue-starve input
+      requestAnimationFrame(() => {
+        if (!SAT.playing || !SATM()) return;
+        const delay = Math.max(50, Math.round(1000 / (6 * (SAT.speed || 1)) - (performance.now() - t0)));
+        SAT.timer = setTimeout(step, delay);
+      });
+    };
+    SAT.timer = setTimeout(step, Math.round(1000 / (6 * (SAT.speed || 1))));
+  }
+  satUiSync();
+}
+function satPause() { satPlay(false); }
+function satPickWindow() {
+  const band = (SAT_PRODS[SAT.prod] || SAT_PRODS.wv).band;
+  const all = SAT.allTimes[band] || [];
+  if (!all.length) { SAT.frames = []; SAT.idx = 0; satUiSync(); return; }
+  // Populate custom From / To selects
+  const s0 = $s("sat-t0"), s1 = $s("sat-t1");
+  if (s0 && s1 && s0.dataset.band !== band + "|" + all.length) {
+    const opts = all.map((t) => `<option value="${t}">${satFmtShort(t)}</option>`).join("");
+    s0.innerHTML = opts; s1.innerHTML = opts; s0.dataset.band = band + "|" + all.length;
+    if (!SAT.customA || !all.includes(SAT.customA)) SAT.customA = all[Math.max(0, all.length - 73)];
+    if (!SAT.customB || !all.includes(SAT.customB)) SAT.customB = all[all.length - 1];
+    s0.value = SAT.customA; s1.value = SAT.customB;
+  }
+  const latest = Date.parse(all[all.length - 1]);
+  let aMs, bMs;
+  if (SAT.winH === "custom" && SAT.customA && SAT.customB) {
+    aMs = Math.min(Date.parse(SAT.customA), Date.parse(SAT.customB));
+    bMs = Math.max(Date.parse(SAT.customA), Date.parse(SAT.customB));
+  } else {
+    const h = +SAT.winH || 12;
+    bMs = latest; aMs = latest - h * 3600e3;
+  }
+  const gap = Math.max(10, +SAT.stepMin || 10) * 60e3 - 30e3;
+  const picked = [];
+  for (const t of all) {
+    const ms = Date.parse(t);
+    if (ms < aMs - 30e3 || ms > bMs + 30e3) continue;
+    if (!picked.length || ms - Date.parse(picked[picked.length - 1]) >= gap) picked.push(t);
+  }
+  if (picked.length < 2 && all.length >= 2) {
+    for (const t of all) { const ms = Date.parse(t); if (ms >= aMs - 30e3 && ms <= bMs + 30e3) picked.push(t); }
+  }
+  SAT.frames = picked;
+  SAT.idx = Math.max(0, picked.length - 1);
+  SAT.mix = 0;
+  satPreload(false);
+}
+async function satPreload(waitAll) {
+  const gen = ++SAT.loadGen, band = (SAT_PRODS[SAT.prod] || SAT_PRODS.wv).band;
+  const frames = [...SAT.frames];
+  if (!frames.length) { satUiSync(); return; }
+  SAT.loading = true; satUiSync();
+  // Load newest + oldest first so preview appears immediately, then fill in order
+  const order = [];
+  if (frames.length) order.push(frames[frames.length - 1]);
+  if (frames.length > 1) order.push(frames[0]);
+  for (let i = frames.length - 2; i >= 1; i--) order.push(frames[i]);
+  let next = 0;
+  const CONC = 6;
+  const worker = async () => {
+    while (next < order.length) {
+      if (gen !== SAT.loadGen && !waitAll) return;
+      const t = order[next++];
+      const r = satGetImg("fd", band, t);
+      await r.p;
+      if (gen === SAT.loadGen) {
+        satUiSync();
+        if (SATM() && !REC.on && !PV.on && (t === satCurTime() || satLoadedCount() === 1 || satLoadedCount() === frames.length)) {
+          if (!SAT._raf) SAT._raf = requestAnimationFrame(() => { SAT._raf = 0; if (SATM() && !REC.on && !PV.on) renderAll(); });
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONC, order.length) }, worker));
+  if (gen === SAT.loadGen) {
+    // Drop any failed frames cleanly so loops never stall or show blank frames
+    const good = SAT.frames.filter((t) => { const r = SAT.imgs.get(`fd|${band}|${t}`); return r && r.ok; });
+    if (good.length >= 1 && good.length !== SAT.frames.length) {
+      SAT.frames = good;
+      SAT.idx = Math.min(SAT.idx, good.length - 1);
+    }
+    SAT.loading = false; satUiSync();
+    if (SATM() && !REC.on && !PV.on) renderAll();
+    if (!$s("mp4p").hidden) mpInfo();
+  }
+}
+async function satOpen(force) {
+  satLoadBase();
+  const P = SAT_PRODS[SAT.prod] || SAT_PRODS.wv, band = P.band;
+  if (!force && SAT.allTimes[band] && SAT.allTimes[band].length) {
+    satPickWindow(); return;
+  }
+  SAT.msg = `Listing ${P.short} frames…`; satUiSync(); renderAll();
+  try {
+    const list = await satListDir("fd", band);
+    SAT.allTimes[band] = list;
+    SAT.msg = list.length ? "" : "No recent GOES-West frames found";
+    satPickWindow();
+  } catch (e) {
+    SAT.msg = "Could not load GOES-West frames: " + (e.message || e);
+    satUiSync(); renderAll();
+  }
+}
+function satMount(pnl) {
+  if (SAT.el) return;
+  const d = document.createElement("div"); d.id = "satp";
+  d.innerHTML = `<div class="sat-row">
+    <label>Product <select id="sat-prod">${Object.entries(SAT_PRODS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("")}</select></label>
+    <label>Window <select id="sat-win"><option value="3">Last 3 h</option><option value="6">Last 6 h</option><option value="12" selected>Last 12 h</option><option value="24">Last 24 h</option><option value="custom">Custom</option></select></label>
+    <span id="sat-cust" hidden><label>From <select id="sat-t0"></select></label><label>To <select id="sat-t1"></select></label></span>
+    <label>Step <select id="sat-step"><option value="10">10 min</option><option value="20" selected>20 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>
+    <span id="sat-regs">${Object.entries(SAT_REGIONS).map(([k, v]) => `<button type="button" data-r="${k}"${k === SAT.region ? ' class="on"' : ""}>${v.label}</button>`).join(" ")}</span>
+  </div>
+  <div class="sat-row">
+    <button type="button" id="sat-prev" aria-label="Previous frame">&lsaquo;</button>
+    <button type="button" id="sat-play">Play</button>
+    <button type="button" id="sat-next" aria-label="Next frame">&rsaquo;</button>
+    <input type="range" id="sat-slide" min="0" max="0" value="0" aria-label="Satellite timeline">
+    <span id="sat-time">Loading&hellip;</span>
+    <label>Speed <select id="sat-spd"><option value="0.5">0.5&times;</option><option value="1" selected>1&times;</option><option value="1.5">1.5&times;</option><option value="2">2&times;</option><option value="3">3&times;</option></select></label>
+    <label title="Thin coastlines and state/country borders (no county lines)"><input type="checkbox" id="sat-bord" checked> Borders</label>
+    <label title="Full-bleed clean frame with no title header or bottom bar"><input type="checkbox" id="sat-clean"> Clean frame</label>
+    <label title="Show valid timestamp"><input type="checkbox" id="sat-ts" checked> Timestamp</label>
+    <button type="button" id="sat-ref" title="Check NOAA STAR for newer scans">Refresh</button>
+    <span id="sat-stat"></span>
+  </div>`;
+  pnl.appendChild(d); SAT.el = d;
+  $s("sat-prod").onchange = (e) => { SAT.prod = e.target.value; satPause(); satOpen(false); };
+  $s("sat-win").onchange = (e) => {
+    SAT.winH = e.target.value;
+    $s("sat-cust").hidden = SAT.winH !== "custom";
+    if (SAT.winH === "3" || SAT.winH === "6") { SAT.stepMin = 10; $s("sat-step").value = "10"; }
+    else if (SAT.winH === "12") { SAT.stepMin = 20; $s("sat-step").value = "20"; }
+    else if (SAT.winH === "24") { SAT.stepMin = 30; $s("sat-step").value = "30"; }
+    satPickWindow();
+  };
+  $s("sat-t0").onchange = (e) => { SAT.customA = e.target.value; satPickWindow(); };
+  $s("sat-t1").onchange = (e) => { SAT.customB = e.target.value; satPickWindow(); };
+  $s("sat-step").onchange = (e) => { SAT.stepMin = +e.target.value || 10; satPickWindow(); };
+  $s("sat-regs").onclick = (e) => {
+    const b = e.target.closest("button[data-r]"); if (!b) return;
+    SAT.region = b.dataset.r;
+    for (const x of $s("sat-regs").querySelectorAll("button[data-r]")) x.classList.toggle("on", x.dataset.r === SAT.region);
+    for (const k of ["v", "h"]) { setFr(k, { dx: 0, dy: 0, zoom: 1 }); if (F[k].zoom) F[k].zoom.value = "100"; }
+    renderAll();
+  };
+  $s("sat-play").onclick = () => satPlay(!SAT.playing);
+  $s("sat-prev").onclick = () => { satPause(); if (SAT.frames.length) { SAT.idx = (SAT.idx - 1 + SAT.frames.length) % SAT.frames.length; SAT.mix = 0; satUiSync(); renderAll(); } };
+  $s("sat-next").onclick = () => { satPause(); if (SAT.frames.length) { SAT.idx = (SAT.idx + 1) % SAT.frames.length; SAT.mix = 0; satUiSync(); renderAll(); } };
+  $s("sat-slide").oninput = (e) => { satPause(); SAT.idx = +e.target.value || 0; SAT.mix = 0; satUiSync(); renderAll(); };
+  $s("sat-spd").onchange = (e) => { SAT.speed = +e.target.value || 1; };
+  $s("sat-bord").onchange = (e) => { SAT.borders = e.target.checked; renderAll(); };
+  $s("sat-clean").onchange = (e) => { SAT.cleanFrame = e.target.checked; renderAll(); };
+  $s("sat-ts").onchange = (e) => { SAT.showTs = e.target.checked; renderAll(); };
+  $s("sat-ref").onclick = () => satOpen(true);
+}
+function satDrawGL(W, H, camX, camY, pxPerKm, reg, im0, im1, mix, cleanPink) {
+  const G = satEnsureGL(); if (!G) return null;
+  if (G.cv.width !== W || G.cv.height !== H) { G.cv.width = W; G.cv.height = H; }
+  const { gl, U } = G, sec = SAT_SEC.fd, P = reg._P;
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(G.pr);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.tex0);
+  if (G.im0 !== im0) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im0); G.im0 = im0; }
+  gl.uniform1i(U.uTex0, 0);
+  const useMix = im1 && mix > 0.002 ? mix : 0;
+  if (useMix > 0) {
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.tex1);
+    if (G.im1 !== im1) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im1); G.im1 = im1; }
+    gl.uniform1i(U.uTex1, 1);
+  }
+  gl.uniform1f(U.uMix, useMix);
+  gl.uniform1f(U.uClean, cleanPink ? 1 : 0);
+  gl.uniform2f(U.uSz, W, H);
+  gl.uniform2f(U.uCam, camX, camY);
+  gl.uniform1f(U.uK, pxPerKm);
+  gl.uniform1f(U.uN, P.n);
+  gl.uniform1f(U.uF, P.F);
+  gl.uniform1f(U.uRho0, P.rho0);
+  gl.uniform1f(U.uL0, P.L0);
+  gl.uniform4f(U.uG, sec.g[0], sec.g[1], sec.g[2] * sec.W, sec.g[3] * sec.H);
+  gl.uniform4f(U.uCut, sec.cut[0], sec.cut[1], sec.cut[2], 0);
+  gl.uniform2f(U.uTexSz, sec.W, sec.H);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  return G.cv;
+}
+function renderSat(k, frO, dstCv) {
+  const f = F[k], cv0 = dstCv || f.cv, c0 = cv0.getContext("2d"), fr = frO || getFr(k);
+  if (!frO && f.zoom) { f.zoom.min = "50"; f.zoom.max = "400"; f.zoom.value = String(Math.round(satZ(fr.zoom || 1) * 100)); }
+  if (dstCv) c0.setTransform(1, 0, 0, 1, 0, 0); else frameTx(c0, f);
+  c0.clearRect(0, 0, f.W, f.H);
+  c0.fillStyle = "#0b0f16"; c0.fillRect(0, 0, f.W, f.H);
+  const P = SAT_PRODS[SAT.prod] || SAT_PRODS.wv, reg = satProj(SAT.region);
+  const r = crop(k, fr), kmPerVpx = reg.span / 1600;
+  const camX = reg.cx0 + (r.cx - 800) * kmPerVpx, camY = reg.cy0 + (r.cy - 800) * kmPerVpx, pxPerKm = r.kk / kmPerVpx;
+  // Find active frame image (fallback to nearest loaded frame while preloading)
+  let t0 = satCurTime(), r0 = t0 ? SAT.imgs.get(`fd|${P.band}|${t0}`) : null;
+  if (!(r0 && r0.ok)) {
+    for (let d = 1; d < SAT.frames.length; d++) {
+      for (const j of [SAT.idx - d, SAT.idx + d]) {
+        if (j >= 0 && j < SAT.frames.length) {
+          const cand = SAT.imgs.get(`fd|${P.band}|${SAT.frames[j]}`);
+          if (cand && cand.ok) { r0 = cand; t0 = SAT.frames[j]; break; }
+        }
+      }
+      if (r0 && r0.ok) break;
+    }
+  }
+  const t1 = SAT.mix > 0.002 && SAT.idx + 1 < SAT.frames.length ? SAT.frames[SAT.idx + 1] : null;
+  const r1 = t1 ? SAT.imgs.get(`fd|${P.band}|${t1}`) : null;
+  if (r0 && r0.ok) {
+    const sc = SAT.hiRes ? 1 : REC.on ? 0.75 : 0.5;
+    const glCv = satDrawGL(Math.round(f.W * sc), Math.round(f.H * sc), camX, camY, pxPerKm * sc, reg, r0.im, (r1 && r1.ok) ? r1.im : null, (r1 && r1.ok) ? SAT.mix : 0, P.cleanPink);
+    if (glCv) c0.drawImage(glCv, 0, 0, f.W, f.H);
+    else { c0.font = "700 32px Montserrat"; c0.fillStyle = "#c9ced8"; c0.textAlign = "center"; c0.fillText(SAT.glFail || "WebGL unavailable", f.W / 2, f.H / 2); c0.textAlign = "left"; }
+  } else {
+    c0.font = `700 ${k === "v" ? 38 : 32}px Montserrat`; c0.fillStyle = "#c9ced8"; c0.textAlign = "center";
+    c0.fillText(SAT.msg || "Loading GOES-West satellite…", f.W / 2, f.H / 2); c0.textAlign = "left";
+  }
+  // Thin coastlines & state/country borders (NO county lines) at native output resolution
+  if (SAT.borders && SAT.base) {
+    const lod = pxPerKm > 1.2 ? "hi" : "lo", ps = satPaths(SAT.region, lod, camX, camY, f.W / 2 / pxPerKm, f.H / 2 / pxPerKm);
+    if (ps) {
+      c0.save();
+      c0.translate(f.W / 2 - camX * pxPerKm, f.H / 2 - camY * pxPerKm);
+      c0.scale(pxPerKm, pxPerKm);
+      c0.lineJoin = "round"; c0.lineCap = "round";
+      const lw = (px) => px / pxPerKm;
+      // Subtle dark halo so thin white lines stay crisp over bright cloud tops
+      c0.strokeStyle = "rgba(8,12,18,0.55)"; c0.lineWidth = lw(2.4); c0.stroke(ps.coast);
+      c0.strokeStyle = "rgba(235,240,248,0.82)"; c0.lineWidth = lw(1.1); c0.stroke(ps.coast);
+      c0.strokeStyle = "rgba(8,12,18,0.40)"; c0.lineWidth = lw(1.8); c0.stroke(ps.states);
+      c0.strokeStyle = "rgba(220,228,238,0.55)"; c0.lineWidth = lw(0.85); c0.stroke(ps.states);
+      c0.strokeStyle = "rgba(8,12,18,0.50)"; c0.lineWidth = lw(2.4); c0.stroke(ps.borders);
+      c0.strokeStyle = "rgba(244,238,220,0.85)"; c0.lineWidth = lw(1.25); c0.stroke(ps.borders);
+      c0.restore();
+    }
+  }
+  const when = t0 ? satFmtTime(t0) : "";
+  if (!SAT.cleanFrame) {
+    if (SAT.showTs) {
+      band(c0, 0, Math.round(f.top * 0.92), true);
+      c0.save(); c0.textAlign = "center"; c0.textBaseline = "top"; c0.shadowColor = "rgba(0,0,0,0.7)"; c0.shadowBlur = 10;
+      const ttl = BR.title || `GOES-West ${P.short}`;
+      c0.font = `800 ${k === "v" ? 50 : 44}px Montserrat`; c0.fillStyle = "#ffffff";
+      c0.fillText(ttl, f.W / 2, k === "v" ? 34 : 22, f.W - f.pad * 2);
+      if (when) {
+        c0.font = `700 ${k === "v" ? 34 : 30}px Montserrat`; c0.fillStyle = "#dbe7f5";
+        c0.fillText(when, f.W / 2, k === "v" ? 96 : 74, f.W - f.pad * 2);
+      }
+      c0.restore();
+    }
+    // Small unobtrusive bottom credit
+    band(c0, f.H - 72, f.H, false);
+    c0.save(); c0.font = `500 ${k === "v" ? 17 : 15}px Montserrat`; c0.fillStyle = "rgba(220,226,236,0.78)";
+    c0.textAlign = "center"; c0.textBaseline = "bottom";
+    c0.fillText(P.credit, f.W / 2, f.H - 18, f.W - f.pad * 2);
+    c0.restore();
+  } else if (SAT.showTs && when) {
+    // Clean frame with optional compact timestamp pill in top-right corner
+    c0.save();
+    c0.font = `700 ${k === "v" ? 26 : 24}px Montserrat`;
+    const tw = c0.measureText(when).width, pw = tw + 28, ph = k === "v" ? 44 : 40;
+    const bx = f.W - pw - 24, by = 24;
+    c0.fillStyle = "rgba(11,15,22,0.62)";
+    c0.beginPath(); c0.roundRect(bx, by, pw, ph, 8); c0.fill();
+    c0.fillStyle = "#f4f2ee"; c0.textAlign = "center"; c0.textBaseline = "middle";
+    c0.fillText(when, bx + pw / 2, by + ph / 2 + 1);
+    c0.restore();
+  }
+  if (!SAT.cleanFrame) {
+    if (BR.corner && LOGOS[BR.logo]) { const im = getLogo(); if (im) {
+      const sz = Math.round(f.W * (k === "v" ? 0.14 : 0.085)), mg = Math.round(f.pad * 0.55);
+      const x = BR.cpos.endsWith("l") ? mg : f.W - sz - mg, y = BR.cpos.startsWith("t") ? (SAT.showTs ? Math.round(f.top * 0.72) : mg) : f.H - sz - 56;
+      c0.save(); c0.globalAlpha = 0.85; c0.drawImage(im, x, y, sz, sz * im.naturalHeight / im.naturalWidth); c0.restore();
+    }}
+    if (BR.lower) lowerThird(k, c0);
+  }
+  if (PIN.show && !REC.on) drawPins(k, c0, r);
+  window.__studio = (window.__studio || 0) + 1;
+}
+async function makeSatMp4() {
+  if (REC.on) return;
+  if (SAT.frames.length < 2) { mpSt("Wait for satellite frames to load."); return; }
+  const k = $s("mpk").value, f = F[k], pan = $s("mpmode").value === "pan", pins = getPins();
+  if (pan && !(pins.a && pins.b)) { mpSt("Track storm (pan A → B) needs pins: tap where the low starts (A), then where it ends (B)."); startPin(pins.a ? "b" : "a"); return; }
+  if (!SAT.cleanFrame && (BR.corner || BR.card || BR.lower) && LOGOS[BR.logo]) { const t_ = performance.now(); while (!getLogo() && performance.now() - t_ < 4000) await sleep(50); }
+  const wasPlay = SAT.playing; satPause();
+  const keepIdx = SAT.idx, keepMix = SAT.mix;
+  REC.on = true; REC.cancel = false; $s("mpout").hidden = true; $s("mpgo").disabled = true; $s("mpstop").hidden = false; document.body.classList.add("rec");
+  let enc = null;
+  const t0 = performance.now();
+  try {
+    if (satLoadedCount() < SAT.frames.length) { mpSt("Preloading all satellite frames…"); await satPreload(true); }
+    if (SAT.frames.length < 2) throw new Error("fewer than 2 satellite frames loaded");
+    await satLoadBase();
+    const fr0 = getFr(k), z0 = $s("mpz0").value === "f" ? satZ(fr0.zoom || 1) : satZ(+$s("mpz0").value), z1 = $s("mpz1").value === "f" ? z0 : satZ(+$s("mpz1").value);
+    const c0 = crop(k, fr0), zoomAt = (t) => z0 * Math.pow(z1 / z0, ease(t));
+    const moveN = Math.max(2, Math.round(+($s("mpdur").value || 8) * FPS)), holdN = Math.round(+$s("mph").value * FPS), totN = moveN + holdN;
+    // Export at crisp HD (1080x1920 or 1920x1080) instead of 4K 2x backing canvas: 4x faster & universally compatible with Reels/iOS/H.264 L4.0
+    const exCv = document.createElement("canvas"); exCv.width = f.W; exCv.height = f.H;
+    const exG = exCv.getContext("2d");
+    enc = await makeEncoder(exCv, f.W, f.H);
+    const pg = $s("mpprog"); pg.hidden = false; pg.value = 0; let off = 0;
+    const frT = (tt) => pan ? frAt(k, lerp(pins.a.x, pins.b.x, ease(tt)), lerp(pins.a.y, pins.b.y, ease(tt)), zoomAt(tt)) : frAt(k, c0.cx, c0.cy, zoomAt(tt));
+    for (let n = 0; n < totN; n++) {
+      if (REC.cancel) throw new Error("stopped");
+      const tt = Math.min(1, n / Math.max(1, moveN - 1));
+      satSetFrac(tt);
+      renderSat(k, frT(tt), exCv);
+      await enc.add(n + off);
+      if (n % 2 === 0) { mpSt(`Encoding satellite loop… ${Math.round(100 * n / totN)} %`); pg.value = n / totN; if (enc.idle) enc.idle(); await sleep(0); }
+    }
+    pg.value = 1; mpSt("Finishing…");
+    const how = enc.how, blob = await enc.done(); enc = null;
+    const stp = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(SAT.frames[SAT.frames.length - 1])).replace(/[^0-9]/g, "");
+    const nm = `sat_${SAT.prod}_${SAT.region}_${SAT.winH}h_${stp}PT_${f.W}x${f.H}${pan ? "_track" : z1 !== z0 ? "_zoom" : ""}.${blob.type.includes("mp4") ? "mp4" : "webm"}`;
+    const u = URL.createObjectURL(blob), v = $s("mpv"), dl = $s("mpdl");
+    if (v.dataset.u) URL.revokeObjectURL(v.dataset.u); v.dataset.u = u; v.src = u; dl.href = u; dl.download = nm;
+    const file = new File([blob], nm, { type: blob.type });
+    $s("mpshare").hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+    $s("mpshare").onclick = () => navigator.share({ files: [file] }).catch(() => {});
+    const n = totN + off; $s("mpout").hidden = false;
+    window.__mp4 = { name: nm, sat: true, prod: SAT.prod, region: SAT.region, framesUsed: SAT.frames.length, pan: pan ? { a: pins.a, b: pins.b } : null, z0, z1, bytes: blob.size, frames: n, seconds: n / FPS, how, ms: Math.round(performance.now() - t0), blob };
+    mpSt(`Done: ${(blob.size / 1e6).toFixed(1)} MB, ${(n / FPS).toFixed(1)} s, made in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  } catch (e) {
+    if (enc) enc.abort();
+    mpSt(e.message === "stopped" ? "Stopped." : "Could not make the video: " + (e.message || e));
+    window.__mp4 = { error: String(e.message || e) };
+  } finally {
+    REC.on = false; $s("mpgo").disabled = false; $s("mpstop").hidden = true; $s("mpprog").hidden = true;
+    document.body.classList.remove("rec");
+    SAT.idx = Math.min(keepIdx, Math.max(0, SAT.frames.length - 1)); SAT.mix = keepMix;
+    satUiSync(); renderAll();
+    if (wasPlay) satPlay(true);
+  }
+}
+window.__satLoop = () => ({
+  on: SATM(), prod: SAT.prod, region: SAT.region, winH: SAT.winH, stepMin: SAT.stepMin,
+  frames: SAT.frames.length, loaded: satLoadedCount(), idx: SAT.idx, playing: SAT.playing,
+  borders: SAT.borders, cleanFrame: SAT.cleanFrame, showTs: SAT.showTs, glFail: SAT.glFail,
+  baseLoaded: !!SAT.base, msg: SAT.msg, curTime: satCurTime(),
+});
+
 async function render(k, frO) {   // frO: camera override (MP4 storm-track pan)
   ssFit(F[k], REC.flat ? 1 : PSS);   // every Studio frame is 2x so titles, keys, credits and labels rasterize at export size
   if (MG.on) return renderMg(k, frO);
@@ -2041,7 +2666,7 @@ for (const k of ["v", "h"]) {
   const f = F[k], cv = f.cv; let d = null;
   // 10-31 5:12 PM (Benjamin: "drag point a and b for the storm across the map either with my finger, or with my cursor"):
   // grabbing a shown pin drags it (live), anywhere else drags the frame as before
-  cv.addEventListener("pointerdown", (e) => { if (CLEAN || REC.on || CMPM()) return; if (!last && !WEBM()) return; if (PIN.mode) { placePin(k, cv, e); return; }
+  cv.addEventListener("pointerdown", (e) => { if (CLEAN || REC.on || CMPM()) return; if (!last && !WEBM() && !SATM()) return; if (PIN.mode) { placePin(k, cv, e); return; }
     const hit = pinHit(k, cv, e); if (hit) { e.preventDefault(); cv.setPointerCapture(e.pointerId); PD = { k, n: hit, id: e.pointerId, off: pinOff(k, cv, e, hit) }; cv.classList.add("pindrag"); return; }
     if (e.pointerType === "touch" && (S.dragging || !e.isPrimary)) return;   // 11-03: a second finger, or a finger while the scrubber is held: no frame drag
     e.preventDefault(); cv.setPointerCapture(e.pointerId); cv.focus({ preventScroll: true }); cv.classList.add("drag"); d = { x: e.clientX, y: e.clientY, fr: getFr(k), id: e.pointerId }; });
@@ -2072,7 +2697,7 @@ for (const k of ["v", "h"]) {
     // screen (e.touches), so a finger on the hour scrubber (or the other frame, a button, ...) plus one resting on this frame was taken
     // as a pinch and zoomed the frame as the scrubber finger moved. Only a real two-finger pinch on this frame zooms it now
     // (targetTouches = fingers that started on this canvas, and no other finger on the screen).
-    if (CLEAN || REC.on || PIN.mode || CMPM() || (!last && !WEBM() && !(WAFCM() && MG.img)) || e.targetTouches.length !== 2 || e.touches.length !== 2) { if (pz && e.targetTouches.length !== 2) pz = null; return; }
+    if (CLEAN || REC.on || PIN.mode || CMPM() || (!last && !WEBM() && !SATM() && !(WAFCM() && MG.img)) || e.targetTouches.length !== 2 || e.touches.length !== 2) { if (pz && e.targetTouches.length !== 2) pz = null; return; }
     cv._alertPinch = 1;
     e.preventDefault(); d = null;
     const [a, b] = [oxy(e.targetTouches[0]), oxy(e.targetTouches[1])], fr0 = getFr(k), r0 = crop(k, fr0), ox = (a[0] + b[0]) / 2, oy = (a[1] + b[1]) / 2;
@@ -2084,7 +2709,7 @@ for (const k of ["v", "h"]) {
     const [a, b] = [oxy(e.targetTouches[0]), oxy(e.targetTouches[1])], ox = (a[0] + b[0]) / 2, oy = (a[1] + b[1]) / 2;
     if (OBSM()) { const zo = Math.min(OBS_ZMAX, Math.max(0.05, pz.z * Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])) / pz.d)), fo = obsZoom(k, getFr(k), zo, { ox, oy }); studioCamMove(k); setFr(k, fo); render(k); window.__spinch = { k, zoom: zo }; return; }   // t3460u: pinch in or out re-renders at constant number size
     const zRaw = pz.z * Math.max(10, Math.hypot(a[0] - b[0], a[1] - b[1])) / pz.d;
-    const z = ALERTM() ? alertZ(zRaw) : Math.min(2.5, Math.max(1, zRaw)), kk = base(k).k0 * z;
+    const z = SATM() ? satZ(zRaw) : ALERTM() ? alertZ(zRaw) : Math.min(2.5, Math.max(1, zRaw)), kk = base(k).k0 * z;
     const fr = frAt(k, pz.mx - (ox - f.W / 2) / kk, pz.my - (oy - f.H / 2) / kk, z), r = crop(k, fr);   // map point under the fingers stays under them
     fr.dx = (r.bx - r.cx) * r.kk; fr.dy = (r.by - r.cy) * r.kk; studioCamMove(k); setFr(k, fr); render(k); window.__spinch = { k, zoom: z };
   }, { passive: false });
@@ -2094,16 +2719,19 @@ for (const k of ["v", "h"]) {
     const fr = getFr(k), st = e.shiftKey ? 10 : 1; let hit = true;
     if (OBSM() && ["+", "=", "-"].includes(e.key)) { obsZoom(k, fr, obsZv(fr) / 100 + (e.key === "-" ? -0.01 : 0.01)); e.preventDefault(); e.stopPropagation(); studioCamMove(k); setFr(k, fr); render(k); return; }
     if (e.key === "ArrowLeft") fr.dx -= st; else if (e.key === "ArrowRight") fr.dx += st; else if (e.key === "ArrowUp") fr.dy -= st; else if (e.key === "ArrowDown") fr.dy += st;
-    else if (e.key === "+" || e.key === "=") fr.zoom = ALERTM() ? alertZ((fr.zoom || 1) + 0.01) : Math.min(2.5, (fr.zoom || 1) + 0.01); else if (e.key === "-") fr.zoom = ALERTM() ? alertZ((fr.zoom || 1) - 0.01) : Math.max(1, (fr.zoom || 1) - 0.01);
+    else if (e.key === "+" || e.key === "=") fr.zoom = SATM() ? satZ((fr.zoom || 1) + 0.02) : ALERTM() ? alertZ((fr.zoom || 1) + 0.01) : Math.min(2.5, (fr.zoom || 1) + 0.01); else if (e.key === "-") fr.zoom = SATM() ? satZ((fr.zoom || 1) - 0.02) : ALERTM() ? alertZ((fr.zoom || 1) - 0.01) : Math.max(1, (fr.zoom || 1) - 0.01);
     else if (e.key === "0") { fr.dx = fr.dy = 0; fr.zoom = 1; if (OBSM()) { for (const q of ["ok", "ocx", "ocy", "oview", "oref", "osub"]) delete fr[q]; } } else hit = false;
     if (hit && OBSM() && e.key.startsWith("Arrow")) obsPan(k, fr);
     if (hit) { e.preventDefault(); e.stopPropagation(); studioCamMove(k); setFr(k, fr); render(k); }
   }, true);
-  f.zoom.oninput = () => { const fr = getFr(k); if (CMPM()) { f.zoom.value = "100"; return; } if (OBSM()) obsZoom(k, fr, f.zoom.value / 100); else if (ALERTM()) { fr.zoom = alertZ(f.zoom.value / 100); } else { fr.zoom = Math.max(1, f.zoom.value / 100); } studioCamMove(k); setFr(k, fr); render(k); };
+  f.zoom.oninput = () => { const fr = getFr(k); if (CMPM()) { f.zoom.value = "100"; return; } if (OBSM()) obsZoom(k, fr, f.zoom.value / 100); else if (SATM()) { fr.zoom = satZ(f.zoom.value / 100); } else if (ALERTM()) { fr.zoom = alertZ(f.zoom.value / 100); } else { fr.zoom = Math.max(1, f.zoom.value / 100); } studioCamMove(k); setFr(k, fr); render(k); };
   cv.parentNode.querySelector(".shd").addEventListener("click", async (e) => {
-    const a = e.target.closest("button[data-a]"); if (!a || (!last && !WEBM() && !CMPM() && !WAFCM() && !OBSM() && !TIDEM())) return;
+    const a = e.target.closest("button[data-a]"); if (!a || (!last && !WEBM() && !CMPM() && !WAFCM() && !OBSM() && !TIDEM() && !SATM())) return;
     if (a.dataset.a === "reset") { studioCamEnd(k); setFr(k, { dx: 0, dy: 0, zoom: 1 }); if (f.zoom) f.zoom.value = "100"; render(k); }   // t2912u: only this frame; do not resetView / redraw the other Observations view
-    if (a.dataset.a === "mp4" && (!MG.on || OBSM() || CMPM())) openMp4(k);
+    if (a.dataset.a === "mp4" && (!MG.on || OBSM() || CMPM() || SATM())) openMp4(k);
+    if (a.dataset.a === "png" && SATM()) { SAT.hiRes = true; renderSat(k); SAT.hiRes = false; const cur = satCurTime(), st = cur ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(cur)).replace(/[^0-9]/g, "") : "now";
+      const nm = `sat_${SAT.prod}_${SAT.region}_${st}PT_${F[k].cv.width}x${F[k].cv.height}.png`;
+      cv.toBlob((b) => { if (!b) return; const u = URL.createObjectURL(b), l = document.createElement("a"); l.href = u; l.download = nm; l.click(); setTimeout(() => URL.revokeObjectURL(u), 4000); }, "image/png"); return; }
     if (a.dataset.a === "png" && ALERTM()) { if (!MG.img) return; const I = alertInfo(), st = I && I.t ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(I.t).replace(/[^0-9]/g, "") : "now";
       const nm = `alerts_wa_${(I && I.title || "all").replace(/[^a-z0-9]+/gi, "-").toLowerCase()}_${st}PT_${F[k].cv.width}x${F[k].cv.height}.png`;
       F[k].cv.toBlob((b) => { if (!b) return; const a2 = document.createElement("a"); a2.href = URL.createObjectURL(b); a2.download = nm; a2.click(); setTimeout(() => URL.revokeObjectURL(a2.href), 4000); }, "image/png"); return; }
@@ -2141,7 +2769,7 @@ const REC = { on: false, cancel: false, flat: false }, PIN = { mode: null, show:
 const TRK = { list: [], sel: -1, run: null, view: null };   // storm finder tracks (see findStorms)
 const $s = (id) => document.getElementById(id), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const lerp = (a, b, t) => a + (b - a) * t, ease = (t) => t * t * (3 - 2 * t);
-const pinKey = () => `studio:pins:${OBSM() ? "obs:" + ((typeof Obs !== "undefined" && Obs._state.view) || "pnw") : S.view}`;   // obs: per region (pins are obs-map px)
+const pinKey = () => `studio:pins:${SATM() ? "sat:" + (SAT.region || "nepac") : OBSM() ? "obs:" + ((typeof Obs !== "undefined" && Obs._state.view) || "pnw") : S.view}`;   // obs: per region (pins are obs-map px)
 const getPins = () => { try { return JSON.parse(localStorage.getItem(pinKey()) || "{}"); } catch (e) { return {}; } };
 const setPins = (p) => { try { localStorage.setItem(pinKey(), JSON.stringify(p)); } catch (e) { /* private mode */ } };
 function frAt(k, x, y, zoom) {   // camera centred on map point (x, y) at this zoom, as a {dx, dy, zoom} framing
@@ -2162,9 +2790,9 @@ for (const k of ["v", "h"]) {
         const b = cv.getBoundingClientRect(), ox = (e.clientX - b.left) * f.W / b.width, oy = (e.clientY - b.top) * f.H / b.height;
         obsZoom(k, fr, zt, { ox, oy }); studioCamMove(k); setFr(k, fr); render(k); return;
       }
-      const z0 = ALERTM() ? alertZ(fr.zoom || 1) : Math.max(1, fr.zoom || 1);
+      const z0 = SATM() ? satZ(fr.zoom || 1) : ALERTM() ? alertZ(fr.zoom || 1) : Math.max(1, fr.zoom || 1);
       const zRaw = z0 * Math.exp(-e.deltaY * 0.01);
-      const z = ALERTM() ? alertZ(zRaw) : Math.min(2.5, Math.max(1, zRaw));
+      const z = SATM() ? satZ(zRaw) : ALERTM() ? alertZ(zRaw) : Math.min(2.5, Math.max(1, zRaw));
       const b = cv.getBoundingClientRect(), ox = (e.clientX - b.left) * f.W / b.width, oy = (e.clientY - b.top) * f.H / b.height;
       const r0 = crop(k, fr), mx = r0.cx + (ox - f.W / 2) / r0.kk, my = r0.cy + (oy - f.H / 2) / r0.kk;
       const kk = base(k).k0 * z, fr2 = frAt(k, mx - (ox - f.W / 2) / kk, my - (oy - f.H / 2) / kk, z), r = crop(k, fr2);
@@ -2213,7 +2841,7 @@ function placePin(k, cv, e) {
 let PD = null;
 const evXY = (k, cv, e) => { const f = F[k], b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * f.W / b.width, (e.clientY - b.top) * f.H / b.height, f.W / b.width]; };
 function pinHit(k, cv, e) {
-  if (!PIN.show || !last) return null; const p = getPins(); if (!p.a && !p.b) return null;
+  if (!PIN.show || (!last && !SATM())) return null; const p = getPins(); if (!p.a && !p.b) return null;
   const f = F[k], r = crop(k, getFr(k)), [ox, oy, sc] = evXY(k, cv, e), R = (k === "v" ? 30 : 26) + 12, hitR = Math.max(R, 22 * sc + (e.pointerType === "touch" ? 6 * sc : 0));
   let best = null, bd = Infinity;
   for (const n of ["b", "a"]) { if (!p[n]) continue; const dd = Math.hypot(f.W / 2 + (p[n].x - r.cx) * r.kk - ox, f.H / 2 + (p[n].y - r.cy) * r.kk - oy); if (dd <= hitR && dd < bd) { bd = dd; best = n; } }
@@ -2242,6 +2870,24 @@ const PRESETS = {
   zoomin: { mpmode: "loop", mpe: "6", mps: "3", mps1: "", mph: "1.5", mpz0: "1", mpz1: "1.8" },
 };
 function applyPreset(name) {
+  if (SATM()) {
+    const SP = {
+      zoomin: { mpmode: "loop", mpdur: "8", mph: "1", mpz0: "1", mpz1: "2.2" },
+      landfall: { mpmode: "pan", mpdur: "10", mph: "1", mpz0: "2", mpz1: "2" },
+      overview: { mpmode: "loop", mpdur: "8", mph: "1", mpz0: "f", mpz1: "f" },
+      smooth: { mpmode: "loop", mpdur: "10", mph: "1", mpz0: "f", mpz1: "f" },
+    }[name];
+    if (!SP) return;
+    for (const [id, v] of Object.entries(SP)) if ($s(id)) $s(id).value = v;
+    mpMode(); saveOpts(); $s("mppre").value = name;
+    const p = getPins();
+    if (SP.mpmode === "pan" && !(p.a && p.b)) {
+      PIN.mode = "a"; PIN.show = true; $s("mp4p").hidden = true; const h = $s("pinhint"); h.hidden = false;
+      h.textContent = "Track storm: tap where the low starts (pin A), then where it ends (pin B). Esc cancels."; render("v"); render("h");
+      if (innerWidth <= 820) F[$s("mpk").value].cv.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+    return;
+  }
   const P_ = PRESETS[name]; if (!P_) return;
   for (const [id, v] of Object.entries(P_)) if (id !== "span") $s(id).value = v;
   if (P_.span) { const st = S.runs[S.run].steps, a = +$s("mpa").value, e = st.findIndex((x) => x.f >= st[a].f + P_.span); $s("mpb").value = String(e > a ? e : st.length - 1); }
@@ -2253,13 +2899,16 @@ function applyPreset(name) {
 }
 const PV = { on: false };
 async function previewMove() {
-  if (PV.on || REC.on || !last) return; const k = $s("mpk").value, pan = $s("mpmode").value === "pan", pins = getPins();
+  if (PV.on || REC.on || (!last && !SATM())) return; const k = $s("mpk").value, pan = $s("mpmode").value === "pan", pins = getPins();
   if (pan && !(pins.a && pins.b)) { mpSt("Set pin A and pin B first (Set pin A, then tap the frame)."); return; }
   const fr0 = getFr(k), z0 = $s("mpz0").value === "f" ? Math.max(1, fr0.zoom || 1) : +$s("mpz0").value, z1 = $s("mpz1").value === "f" ? z0 : +$s("mpz1").value, c0 = crop(k, fr0);
   PV.on = true; mpSt("Previewing the camera move…"); F[k].cv.scrollIntoView({ block: "nearest" });
   const N = 75;
+  const satWasPlay = SATM() && SAT.playing; if (satWasPlay) satPlay(false);
   for (let n = 0; n <= N; n++) { const tt = n / N, z = z0 * Math.pow(z1 / z0, ease(tt)), t = ease(tt);
+    if (SATM() && SAT.frames.length) satSetFrac(tt);
     await render(k, pan ? frAt(k, lerp(pins.a.x, pins.b.x, t), lerp(pins.a.y, pins.b.y, t), z) : frAt(k, c0.cx, c0.cy, z)); await sleep(1000 / FPS); }
+  if (satWasPlay) satPlay(true);
   await sleep(500); PV.on = false; render(k); mpSt("");
 }
 const lbl = (st) => { const d = new Date(st.valid); return `F+${st.f} \u00b7 ${d.toUTCString().slice(0, 3)} ${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")} ${String(d.getUTCHours()).padStart(2, "0")}Z`; };
@@ -2268,6 +2917,10 @@ function startPin(m_) { PIN.mode = m_; PIN.show = true; $s("mp4p").hidden = true
   if (innerWidth <= 820) F[$s("mpk").value].cv.scrollIntoView({ block: "center", behavior: "smooth" }); }   // phone: bring the frame to the thumb
 function openMp4(k) {
   if (CMPM()) return openCmpMp4(k);
+  if (SATM()) {
+    loadOpts(); $s("mpk").value = k; if (!$s("mpdur").value) $s("mpdur").value = "8";
+    $s("mp4p").hidden = false; $s("mpout").hidden = true; mpMode(); mpInfo(); return;
+  }
   if (!last) return; const st = S.runs[S.run].steps, a = $s("mpa"), b = $s("mpb");
   const opts = st.map((x, i) => `<option value="${i}">${lbl(x)}</option>`).join(""); a.innerHTML = opts; b.innerHTML = opts;
   const e5 = st.findIndex((x) => x.f >= st[S.i].f + 120);   // default: the next 5 days (or to the end of the run)
@@ -2315,6 +2968,14 @@ function mpInfo() {
     $s("mpinfo").textContent = idx.length < 2 || !st[idx[0]] ? "Pick an end hour after the start hour." :
       `${idx.length} maps, F+${st[idx[0]].f} to F+${st[idx[idx.length - 1]].f} · both panels · ${(T[idx.length] + hold).toFixed(1)} s of video at 30 fps${s1 && +s1 !== s0 ? ` (speed ${s0} → ${s1} maps/s)` : ""}`;
     return;
+  }
+  if (SATM()) {
+    const p = getPins(), pan = $s("mpmode").value === "pan", d = +($s("mpdur").value || 8), h = +$s("mph").value;
+    const nf = SAT.frames.length, P = SAT_PRODS[SAT.prod] || SAT_PRODS.wv;
+    const zv = (id) => $s(id).value === "f" ? null : +$s(id).value, za = zv("mpz0"), zb = zv("mpz1");
+    const zt = za === null && zb === null ? "" : ` · zoom ${za === null ? "as framed" : za + "×"} → ${zb === null ? (za === null ? "as framed" : za + "×") : zb + "×"}`;
+    $s("mpinfo").textContent = nf < 2 ? "Loading satellite frames…" : `${P.short}: ${nf} frames · ${d} s loop + ${h} s hold = ${(d + h).toFixed(1)} s at 30 fps${zt}${pan ? (p.a && p.b ? " · tracks A → B" : " · set pins A and B") : ""}`;
+    const t = $s("mppins"); if (t) t.textContent = pan ? (p.a ? "A set" : "A not set") + " · " + (p.b ? "B set" : "B not set") : ""; return;
   }
   if (OBSM()) { const p = getPins(), pan = $s("mpmode").value === "pan", d = +($s("mpdur").value || 6), h = +$s("mph").value;
     $s("mpinfo").textContent = `Live observations: one map, ${d} s camera move + ${h} s hold = ${d + h} s at 30 fps` + (pan ? (p.a && p.b ? " \u00b7 pans A \u2192 B" : " \u00b7 set pins A and B") : "");
@@ -2407,6 +3068,7 @@ async function makeCmpMp4() {
   finally { REC.on = false; $s("mpgo").disabled = false; $s("mpstop").hidden = true; $s("mpprog").hidden = true; document.body.classList.remove("rec"); const back = (CMP.R && CMP.R.i) || 0; cmpGo(back); }
 }
 async function makeMp4() {
+  if (SATM()) return makeSatMp4();
   if (OBSM()) return makeObsMp4();
   if (CMPM()) return makeCmpMp4();
   if (!last || REC.on) return;
@@ -3029,7 +3691,7 @@ if (!CLEAN) {
 }
 if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the meteograms page's pickers in a small iframe
   const bar = document.getElementById("bar"), sw = document.createElement("label"); sw.id = "smodel";
-  sw.innerHTML = `Studio <select id="smode"><option value="map">Map</option><option value="mg">Meteogram</option><option value="obs">Observations</option><option value="pass">Pass Forecaster</option><option value="wafc">WA Forecast Maps</option><option value="tide">Tides</option><option value="alert">Active Alerts</option><option value="cmp">Compare</option><option value="web">Web</option></select> <a id="sexit" href="index.html" role="button" title="Exit Studio and go back to the map (Esc)">\u2715 Exit Studio</a>`; bar.insertBefore(sw, bar.firstChild);
+  sw.innerHTML = `Studio <select id="smode"><option value="map">Map</option><option value="sat">Satellite Loops</option><option value="mg">Meteogram</option><option value="obs">Observations</option><option value="pass">Pass Forecaster</option><option value="wafc">WA Forecast Maps</option><option value="tide">Tides</option><option value="alert">Active Alerts</option><option value="cmp">Compare</option><option value="web">Web</option></select> <a id="sexit" href="index.html" role="button" title="Exit Studio and go back to the map (Esc)">\u2715 Exit Studio</a>`; bar.insertBefore(sw, bar.firstChild);
   // 12-10 PM (Benjamin: a visible way to back out of Studio): the button / Esc go back to the normal map on the same model, run, product, sector and hour (the address already carries them)
   window.__studioExit = () => { const q = new URLSearchParams(location.search); for (const k of ["studio", "clean", "mg", "obs", "out"]) q.delete(k);
     try { if (S.run && S.runs[S.run]) { const st = S.runs[S.run].steps[S.i]; q.set("run", S.run); q.delete("model"); if (S.prod) q.set("prod", S.prod); q.set("view", S.zoomable ? "zoomable" : S.view); if (S.zoomable) q.set("zbase", S.view); if (st) q.set("f", String(st.f)); } } catch (e) { /* keep the address as it is */ }
@@ -3105,6 +3767,7 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
   }, true);
   const setMode = (mode) => {
     if (mode !== "web") { webHide(); webMirStop(); }
+    if (mode !== "sat") satPause();
     if (mode !== "cmp" && CMP.play) { clearInterval(CMP.play); CMP.play = 0; const b = document.getElementById("play"); if (b && b.textContent === "Stop") b.textContent = "Play"; }
     document.body.classList.remove("cmpmode", "webmode", "webdrag");
     document.body.classList.remove("tidemode"); if (MG.kind === "tide" && mode !== "tide") { MG.img = null; MG.tide = null; MG.kind = "mg"; MG.on = false; }
@@ -3171,6 +3834,15 @@ if (!CLEAN) {   // Studio: Map | Meteogram switch (first in the menu bar) + the 
       poll = setInterval(agrab, 400); renderAll(); fitFrames(); return;
     }
     document.body.classList.remove("alertmode"); if (wasAlert && typeof Alerts !== "undefined") Alerts.hide();
+    if (mode === "sat") {
+      document.body.classList.remove("mgmode", "obsmode", "passmode", "alertmode", "wafcmode", "tidemode", "cmpmode", "webmode");
+      document.body.classList.add("satmode");
+      if (OBSM() && typeof Obs !== "undefined") Obs.hide();
+      if (ALERTM() && typeof Alerts !== "undefined") Alerts.hide();
+      MG.on = true; MG.kind = "sat"; MG.img = { width: 1600, height: 1600 }; MG.msg = ""; saveMode("sat"); clearInterval(poll);
+      satMount(pnl); satOpen(); renderAll(); fitFrames(); return;
+    }
+    document.body.classList.remove("satmode");
     const on = mode === "mg" || mode === "obs", wasObs = OBSM(); if (on && MG.kind !== mode) { MG.img = null; MG.src = ""; MG.msg = ""; }
     MG.on = on; if (on) MG.kind = mode; saveMode(on ? mode : "map"); clearInterval(poll);
     document.body.classList.toggle("mgmode", on && mode === "mg"); document.body.classList.toggle("obsmode", on && mode === "obs");
