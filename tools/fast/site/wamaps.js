@@ -509,8 +509,20 @@ async function render(cv, c, kind, view, d) {
 }
 async function renderTotals(cv, m, c, kind, view, w) {
   const P = PRODUCTS[kind], pal = P.pal, nfmt = P.max ? (pal.gustFmt || (v => String(Math.floor(v + 1e-6)))) : pal.fmt;
-  const [K, VK, F, T, LB] = await Promise.all([kindKit("low", view), viewKit(view, lutOf(m)), totalField(m, c, kind, w.f0, w.f1),
+  const [K, VK0, F, T, LB0] = await Promise.all([kindKit("low", view), viewKit(view, lutOf(m)), totalField(m, c, kind, w.f0, w.f1),
     readJSON(KIT + view + "/totals.json"), m === "nbm" ? null : readJSON(KIT + view + `/lab_${lutOf(m)}.json?v=20261120euro9`)]);
+  // The Washington map kit stores HRRR coordinates relative to the former PNW crop [584, 1059, 0, 649].
+  // Full-CONUS HRRR starts at row 0, column 0. Use the decoded field's grid so either published crop aligns.
+  let VK = VK0, LB = LB0;
+  if (m === "hrrr" && F.w === 1799 && F.h === 1059) {
+    if (!VK0.fullConus) {
+      const lut = new Float32Array(VK0.lut);
+      for (let i = 0; i < lut.length; i += 2) lut[i] += 584;
+      VK0.fullConus = { ...VK0, lut };
+    }
+    VK = VK0.fullConus;
+    LB = LB0 ? LB0.map(([fi, fj]) => [fi + 584, fj]) : null;
+  }
   const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${P.timg ? P.timg(w) : kind}.png?v=${TITLE_V}`)]);
   const SC = 2;   // same 2x backing as the daily maps
   cv.width = K.W * SC; cv.height = K.H * SC; const ctx = cv.getContext("2d"); ctx.setTransform(SC, 0, 0, SC, 0, 0);
