@@ -314,7 +314,7 @@ let pfJob = 0, pfTimer = null, pfKey = "", lastApplyT = 0, lastDir = 1, lastF = 
 // kept hitting hours that still had to be downloaded (RRFS NA beyond the 3 km box) and contoured: 0.6 - 0.9 s stalls.
 // 12-12 PM: the RRFS NA hours are big (13 km, all of North America): only the hours within MATE_WIN of where you are are fetched ahead (all of them at once
 // filled a browser tab past 5 GB), and the window follows you as you scrub
-const MATE_WIN = 12, hasMate = run => /^(hrrr|rrfs|nbm)$/.test(String(run).split("/")[0]);
+const MATE_WIN = 12, hasMate = run => /^(rrfs|nbm)$/.test(String(run).split("/")[0]);   // 12-25: HRRR has no RRFS NA mate
 let wq = [], wSeen = new Set(), wBusy = 0;
 function warm(z) {
   const k = [z.rk, z.pid, z.smooth, z.barbs].join("|"); if (k !== pfKey) { pfKey = k; wq = []; wSeen = new Set(); }

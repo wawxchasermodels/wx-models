@@ -3989,7 +3989,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261225wave1";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261225hrrr1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
@@ -4036,7 +4036,7 @@ window.__zoomAPI = {
   fmt: (P, v) => fmtVal(P, v), units: pid => (typeof UNITS !== "undefined" && UNITS[pid]) || "", credit: (pid, P) => creditLines(pid, P, true),
   // North America beyond a 3 km / 2.5 km box: the RRFS NA 13 km run at the same valid time (same cycle first; totals only from the same cycle)
   async mate(run, pid, f) {
-    const [m, c] = run.split("/"); if (!/^(hrrr|rrfs|nbm)$/.test(m) || !S.man.models.rrfsna || !allProds(S.man.models.rrfsna)[pid]) return null;
+    const [m, c] = run.split("/"); if (!/^(rrfs|nbm)$/.test(m) || !S.man.models.rrfsna || !allProds(S.man.models.rrfsna)[pid]) return null;   // 12-25 (Benjamin): HRRR no longer fills outside its domain with RRFS NA
     const P = allProds(S.man.models.rrfsna)[pid], accum = gfsAccum(P), st0 = S.runs[run].steps.find(x => x.f === f); if (!st0) return null;
     const L = [...(S.man.runs.rrfsna || [])].sort().reverse(), cands = L.includes(c) ? [c, ...(accum ? [] : L.filter(x => x !== c && x < c).slice(0, 2))] : (accum ? [] : L.filter(x => x < c).slice(0, 2));
     for (const x of cands) { const r2 = "rrfsna/" + x; try { await loadRun(r2); } catch (e) { continue; }

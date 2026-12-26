@@ -44,7 +44,7 @@ if (LIVE) {
 // ---- 12-08 late: North America beyond the HRRR block = the live site's RRFS NA 13 km run (same three fields, hourly, same valid times),
 // read-only from /d/ like HRRR. Drawn UNDER the HRRR layer; the two blend over a ~60 km ramp inside the HRRR block edge so the total
 // opacity stays constant (no seam, no doubled colors). RRFS NA is a rotated lat-lon grid (cartopy RotatedPole 67E / 35N), row 0 = south.
-const NA = LIVE && Q.get("na") !== "hrrr" ? await (async () => { try {
+const NA = false && LIVE && Q.get("na") !== "hrrr" ? await (async () => { try {   // 12-25 (Benjamin): leave outside HRRR blank; do not fill with RRFS NA
   const runs = (LIVE.man.runs.rrfsna || []).slice().reverse(); if (!runs.length) return null;
   // newest RRFS NA run that has (nearly) every HRRR valid time; else the one that has the most of them
   let R = null, run = null, best = -1; const want = new Set(meta.hours.map(h => Date.parse(h.valid)));
