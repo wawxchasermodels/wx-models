@@ -2096,7 +2096,12 @@ function satEnsureGL() {
       vec4 c=uMix>.002?mix(c0,sampleClean(uTex1,uv),uMix):c0;
       if(c.r+c.g+c.b<.10){gl_FragColor=vec4(.043,.059,.086,1.);return;}
       vec3 bg=vec3(.043,.059,.086);
-      gl_FragColor=vec4(mix(bg,c.rgb,fa),1.);
+      float edge=1.;
+      if(uCut.w>.5){
+        vec2 dist=min(uv,vec2(1.,uCut.x)-uv);
+        edge=smoothstep(0.,.06,dist.x)*smoothstep(0.,.10,dist.y);
+      }
+      gl_FragColor=vec4(mix(bg,c.rgb,fa),edge);
     }`;
   const sh = (ty, src) => { const s_ = gl.createShader(ty); gl.shaderSource(s_, src); gl.compileShader(s_); if (!gl.getShaderParameter(s_, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s_)); return s_; };
   const pr = gl.createProgram();
@@ -2342,7 +2347,7 @@ function satDrawGL(W, H, camX, camY, pxPerKm, reg, im0, im1, mix, cleanPink, sec
   gl.uniform1f(U.uRho0, P.rho0);
   gl.uniform1f(U.uL0, P.L0);
   gl.uniform4f(U.uG, sec.g[0], sec.g[1], sec.g[2] * sec.W, sec.g[3] * sec.H);
-  gl.uniform4f(U.uCut, sec.cut[0], sec.cut[1], sec.cut[2], 0);
+  gl.uniform4f(U.uCut, sec.cut[0], sec.cut[1], sec.cut[2], (secId || satSecFor()) === "conus" ? 1 : 0);
   gl.uniform2f(U.uTexSz, sec.W, sec.H);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   return G.cv;
