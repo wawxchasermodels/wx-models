@@ -1888,7 +1888,7 @@ window.__studioLayoutTest = async function (k, W, H, cam) {
 const SAT_PRODS = {
   wv:  { label: "Water Vapor (Mid, Band 9)", short: "Mid-Level Water Vapor", band: "09", cleanPink: true,  credit: "Satellite: NOAA GOES-West Mid-Level Water Vapor (Band 9), NOAA/NESDIS/STAR. Basemap: Natural Earth." },
   wv8: { label: "Water Vapor (Upper, Band 8)", short: "Upper-Level Water Vapor", band: "08", cleanPink: true, credit: "Satellite: NOAA GOES-West Upper-Level Water Vapor (Band 8), NOAA/NESDIS/STAR. Basemap: Natural Earth." },
-  gc:  { label: "GeoColor (True Color / IR)", short: "GOES-West GeoColor", band: "GEOCOLOR", cleanPink: false, credit: "Satellite: NOAA GOES-West GeoColor, CIRA/NOAA/NESDIS/STAR. Basemap: Natural Earth." },
+  gc:  { label: "GeoColor (True Color / IR)", short: "GeoColor", band: "GEOCOLOR", cleanPink: false, credit: "Satellite: NOAA GOES-West GeoColor, CIRA/NOAA/NESDIS/STAR. Basemap: Natural Earth." },
   ir:  { label: "Clean IR (Band 13)", short: "Clean IR (Band 13)", band: "13", cleanPink: false, credit: "Satellite: NOAA GOES-West Clean IR (Band 13), NOAA/NESDIS/STAR. Basemap: Natural Earth." },
 };
 const SAT_REGIONS = {
@@ -1898,9 +1898,17 @@ const SAT_REGIONS = {
   wa:    { label: "Washington", lon: -121.2, lat: 47.4, span: 700, proj: [-120.5, 45, 49, 47.3] },
 };
 const SAT_SEC = {
-  fd:  { W: 1808, H: 1808, sz: "1808x1808", g: [-0.151872, 0.151872, 0.000168, 0.000168], cut: [1776 / 1808, 180 / 1808, 1652 / 1808] },
-  wus: { W: 1000, H: 1000, sz: "1000x1000", g: [-0.0031457580672190942, 0.13670993915230234, 5.6004591692701455e-05, 5.60198112612544e-05], cut: [974 / 1000, 86 / 1000, 920 / 1000] },
+  fd:    { W: 1808, H: 1808, sz: "1808x1808", g: [-0.151872, 0.151872, 0.000168, 0.000168], cut: [1776 / 1808, 180 / 1808, 1652 / 1808] },
+  conus: { W: 2500, H: 1500, sz: "2500x1500", g: [-0.101360, 0.128240, 0.000056, 0.000056], cut: [1472 / 1500, 140 / 2500, 2360 / 2500] },
+  wus:   { W: 1000, H: 1000, sz: "1000x1000", g: [-0.0031457580672190942, 0.13670993915230234, 5.6004591692701455e-05, 5.60198112612544e-05], cut: [974 / 1000, 86 / 1000, 920 / 1000] },
 };
+function satSecFor(prodId) { return (prodId || SAT.prod) === "gc" ? "conus" : "fd"; }
+function satNearestFd(band, iso) {
+  const L = SAT.fdTimes[band]; if (!L || !L.length || !iso) return null;
+  const x = Date.parse(iso); let best = L[L.length - 1], bd = Infinity;
+  for (let i = L.length - 1; i >= 0; i--) { const d = Math.abs(Date.parse(L[i]) - x); if (d < bd) { bd = d; best = L[i]; } else if (d > bd + 1800e3) break; }
+  return best;
+}
 const SAT_TF = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", weekday: "short", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit" });
 const SAT_TFS = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit" });
 function satFmtTime(iso) {
@@ -1922,8 +1930,8 @@ function satMakeProj(lon0, p1, p2, lat0) {
 }
 const SAT = {
   prod: "wv", region: "nepac", winH: "12", stepMin: 20, customA: "", customB: "",
-  borders: true, cleanFrame: false, showTs: true, speed: 1,
-  allTimes: {}, wusTimes: {}, imgs: new Map(), frames: [], idx: 0, mix: 0,
+  borders: true, cleanFrame: true, showTs: false, speed: 1,
+  allTimes: {}, fdTimes: {}, wusTimes: {}, imgs: new Map(), frames: [], idx: 0, mix: 0,
   playing: false, timer: 0, lastTick: 0, loading: false, loadGen: 0,
   base: null, baseP: null, projCache: {}, seamCache: {}, gl: null, glFail: "",
   el: null, msg: "",
@@ -1943,22 +1951,22 @@ function satSetFrac(tt) {
 function satStarUrl(sec, band, iso) {
   const d = new Date(iso), y = d.getUTCFullYear(), j = Math.round((Date.UTC(y, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(y, 0, 1)) / 864e5) + 1;
   const p = (v, n) => String(v).padStart(n, "0");
-  const base = sec === "fd" ? `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/FD/${band}/` : `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/SECTOR/${sec}/${band}/`;
-  const tag = sec === "fd" ? "FD" : sec;
+  const base = sec === "fd" ? `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/FD/${band}/` : sec === "conus" ? `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/CONUS/${band}/` : `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/SECTOR/${sec}/${band}/`;
+  const tag = sec === "fd" ? "FD" : sec === "conus" ? "CONUS" : sec;
   return `${base}${y}${p(j, 3)}${p(d.getUTCHours(), 2)}${p(d.getUTCMinutes(), 2)}_GOES18-ABI-${tag}-${band}-${SAT_SEC[sec].sz}.jpg`;
 }
 function satDoy2Iso(s) {
   return new Date(Date.UTC(+s.slice(0, 4), 0, +s.slice(4, 7), +s.slice(7, 9), +s.slice(9, 11))).toISOString().replace(".000Z", "Z");
 }
 async function satListDir(sec, band) {
-  const base = sec === "fd" ? `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/FD/${band}/` : `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/SECTOR/${sec}/${band}/`;
-  const tag = sec === "fd" ? "FD" : sec;
+  const base = sec === "fd" ? `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/FD/${band}/` : sec === "conus" ? `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/CONUS/${band}/` : `https://cdn.star.nesdis.noaa.gov/GOES18/ABI/SECTOR/${sec}/${band}/`;
+  const tag = sec === "fd" ? "FD" : sec === "conus" ? "CONUS" : sec;
   const txt = await (await fetch(base, { cache: "no-store" })).text();
   const re = new RegExp(`(\\d{11})_GOES18-ABI-${tag}-${band}-${SAT_SEC[sec].sz}\\.jpg`, "g");
   const set = new Set(); let m;
   while ((m = re.exec(txt))) set.add(m[1]);
-  // keep last 48 hours (~290 scans at 10 min) so 3h/6h/12h/24h/custom all work instantly
-  return [...set].sort().slice(-290).map(satDoy2Iso);
+  // keep last 48 hours (~576 scans at 5 min for CONUS, ~290 at 10 min for FD)
+  return [...set].sort().slice(sec === "conus" ? -576 : -290).map(satDoy2Iso);
 }
 function satLoadBase() {
   if (SAT.base) return Promise.resolve(SAT.base);
@@ -2046,7 +2054,7 @@ function satPaths(regId, lod, camX, camY, hw, hh) {
 function satEnsureGL() {
   if (SAT.gl || SAT.glFail) return SAT.gl;
   const cv = document.createElement("canvas"); cv.width = 1080; cv.height = 1920;
-  const gl = cv.getContext("webgl", { alpha: false, preserveDrawingBuffer: true, premultipliedAlpha: false, antialias: false });
+  const gl = cv.getContext("webgl", { alpha: true, preserveDrawingBuffer: true, premultipliedAlpha: false, antialias: false });
   if (!gl) { SAT.glFail = "WebGL unavailable"; return null; }
   const vsSrc = `attribute vec2 p;varying vec2 v;void main(){v=p*.5+.5;gl_Position=vec4(p,0.,1.);}`;
   const fsSrc = `precision highp float;varying vec2 v;
@@ -2081,7 +2089,7 @@ function satEnsureGL() {
       float sx=42164.16-rc*cl*cos(lo),sy=-rc*cl*sin(lo),sz=rc*sin(lc);
       if(42164.16*(42164.16-sx)<sy*sy+1.006739501*sz*sz){gl_FragColor=vec4(.043,.059,.086,1.);return;}
       vec2 uv=vec2((asin(-sy/sqrt(sx*sx+sy*sy+sz*sz))-uG.x)/uG.z,(uG.y-atan(sz/sx))/uG.w);
-      if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.||uv.y>uCut.x||(uv.x<uCut.y&&uv.y>uCut.z)){gl_FragColor=vec4(.043,.059,.086,1.);return;}
+      if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.||uv.y>uCut.x||(uv.x<uCut.y&&uv.y>uCut.z)){gl_FragColor=vec4(0.);return;}
       float fa=1.-smoothstep(1.117,1.274,acos(clamp(cos(la)*cos(lo),-1.,1.)));
       if(fa<=.001){gl_FragColor=vec4(.043,.059,.086,1.);return;}
       vec4 c0=sampleClean(uTex0,uv);
@@ -2120,7 +2128,7 @@ function satGetImg(sec, band, iso) {
 }
 function satLoadedCount() {
   const band = (SAT_PRODS[SAT.prod] || SAT_PRODS.wv).band;
-  let n = 0; for (const t of SAT.frames) { const r = SAT.imgs.get(`fd|${band}|${t}`); if (r && r.ok) n++; }
+  let n = 0; for (const t of SAT.frames) { const r = SAT.imgs.get(`${satSecFor()}|${band}|${t}`); if (r && r.ok) n++; }
   return n;
 }
 function satUiSync() {
@@ -2210,8 +2218,10 @@ async function satPreload(waitAll) {
     while (next < order.length) {
       if (gen !== SAT.loadGen && !waitAll) return;
       const t = order[next++];
-      const r = satGetImg("fd", band, t);
-      await r.p;
+      const sec = satSecFor(); const r = satGetImg(sec, band, t);
+      const fdT = sec === "conus" ? satNearestFd(band, t) : null;
+      const rFd = fdT ? satGetImg("fd", band, fdT) : null;
+      await (rFd ? Promise.all([r.p, rFd.p]) : r.p);
       if (gen === SAT.loadGen) {
         satUiSync();
         if (SATM() && !REC.on && !PV.on && (t === satCurTime() || satLoadedCount() === 1 || satLoadedCount() === frames.length)) {
@@ -2223,7 +2233,7 @@ async function satPreload(waitAll) {
   await Promise.all(Array.from({ length: Math.min(CONC, order.length) }, worker));
   if (gen === SAT.loadGen) {
     // Drop any failed frames cleanly so loops never stall or show blank frames
-    const good = SAT.frames.filter((t) => { const r = SAT.imgs.get(`fd|${band}|${t}`); return r && r.ok; });
+    const sec = satSecFor(); const good = SAT.frames.filter((t) => { const r = SAT.imgs.get(`${sec}|${band}|${t}`); return r && r.ok; });
     if (good.length >= 1 && good.length !== SAT.frames.length) {
       SAT.frames = good;
       SAT.idx = Math.min(SAT.idx, good.length - 1);
@@ -2241,8 +2251,12 @@ async function satOpen(force) {
   }
   SAT.msg = `Listing ${P.short} frames…`; satUiSync(); renderAll();
   try {
-    const list = await satListDir("fd", band);
+    const sec = satSecFor();
+    const [list, fdList] = sec === "conus"
+      ? await Promise.all([satListDir("conus", band), satListDir("fd", band).catch(() => [])])
+      : [await satListDir(sec, band), []];
     SAT.allTimes[band] = list;
+    if (sec === "conus") SAT.fdTimes[band] = fdList;
     SAT.msg = list.length ? "" : "No recent GOES-West frames found";
     satPickWindow();
   } catch (e) {
@@ -2268,8 +2282,8 @@ function satMount(pnl) {
     <span id="sat-time">Loading&hellip;</span>
     <label>Speed <select id="sat-spd"><option value="0.5">0.5&times;</option><option value="1" selected>1&times;</option><option value="1.5">1.5&times;</option><option value="2">2&times;</option><option value="3">3&times;</option></select></label>
     <label title="Thin coastlines and state/country borders (no county lines)"><input type="checkbox" id="sat-bord" checked> Borders</label>
-    <label title="Full-bleed clean frame with no title header or bottom bar"><input type="checkbox" id="sat-clean"> Clean frame</label>
-    <label title="Show valid timestamp"><input type="checkbox" id="sat-ts" checked> Timestamp</label>
+    <label title="Full-bleed clean frame with no title header or bottom bar"><input type="checkbox" id="sat-clean" checked> Clean frame</label>
+    <label title="Show valid timestamp"><input type="checkbox" id="sat-ts"> Timestamp</label>
     <button type="button" id="sat-ref" title="Check NOAA STAR for newer scans">Refresh</button>
     <span id="sat-stat"></span>
   </div>`;
@@ -2303,10 +2317,10 @@ function satMount(pnl) {
   $s("sat-ts").onchange = (e) => { SAT.showTs = e.target.checked; renderAll(); };
   $s("sat-ref").onclick = () => satOpen(true);
 }
-function satDrawGL(W, H, camX, camY, pxPerKm, reg, im0, im1, mix, cleanPink) {
+function satDrawGL(W, H, camX, camY, pxPerKm, reg, im0, im1, mix, cleanPink, secId) {
   const G = satEnsureGL(); if (!G) return null;
   if (G.cv.width !== W || G.cv.height !== H) { G.cv.width = W; G.cv.height = H; }
-  const { gl, U } = G, sec = SAT_SEC.fd, P = reg._P;
+  const { gl, U } = G, sec = SAT_SEC[secId || satSecFor()] || SAT_SEC.fd, P = reg._P;
   gl.viewport(0, 0, W, H);
   gl.useProgram(G.pr);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.tex0);
@@ -2343,12 +2357,12 @@ function renderSat(k, frO, dstCv) {
   const r = crop(k, fr), kmPerVpx = reg.span / 1600;
   const camX = reg.cx0 + (r.cx - 800) * kmPerVpx, camY = reg.cy0 + (r.cy - 800) * kmPerVpx, pxPerKm = r.kk / kmPerVpx;
   // Find active frame image (fallback to nearest loaded frame while preloading)
-  let t0 = satCurTime(), r0 = t0 ? SAT.imgs.get(`fd|${P.band}|${t0}`) : null;
+  const secId = satSecFor(); let t0 = satCurTime(), r0 = t0 ? SAT.imgs.get(`${secId}|${P.band}|${t0}`) : null;
   if (!(r0 && r0.ok)) {
     for (let d = 1; d < SAT.frames.length; d++) {
       for (const j of [SAT.idx - d, SAT.idx + d]) {
         if (j >= 0 && j < SAT.frames.length) {
-          const cand = SAT.imgs.get(`fd|${P.band}|${SAT.frames[j]}`);
+          const cand = SAT.imgs.get(`${secId}|${P.band}|${SAT.frames[j]}`);
           if (cand && cand.ok) { r0 = cand; t0 = SAT.frames[j]; break; }
         }
       }
@@ -2356,10 +2370,17 @@ function renderSat(k, frO, dstCv) {
     }
   }
   const t1 = SAT.mix > 0.002 && SAT.idx + 1 < SAT.frames.length ? SAT.frames[SAT.idx + 1] : null;
-  const r1 = t1 ? SAT.imgs.get(`fd|${P.band}|${t1}`) : null;
+  const r1 = t1 ? SAT.imgs.get(`${secId}|${P.band}|${t1}`) : null;
   if (r0 && r0.ok) {
     const sc = SAT.hiRes ? 1 : REC.on ? 0.75 : 0.5;
-    const glCv = satDrawGL(Math.round(f.W * sc), Math.round(f.H * sc), camX, camY, pxPerKm * sc, reg, r0.im, (r1 && r1.ok) ? r1.im : null, (r1 && r1.ok) ? SAT.mix : 0, P.cleanPink);
+    if (secId === "conus") {
+      const fdT0 = satNearestFd(P.band, t0), rFd0 = fdT0 ? SAT.imgs.get(`fd|${P.band}|${fdT0}`) : null;
+      if (rFd0 && rFd0.ok) {
+        const fdCv = satDrawGL(Math.round(f.W * sc), Math.round(f.H * sc), camX, camY, pxPerKm * sc, reg, rFd0.im, null, 0, P.cleanPink, "fd");
+        if (fdCv) c0.drawImage(fdCv, 0, 0, f.W, f.H);
+      }
+    }
+    const glCv = satDrawGL(Math.round(f.W * sc), Math.round(f.H * sc), camX, camY, pxPerKm * sc, reg, r0.im, (r1 && r1.ok) ? r1.im : null, (r1 && r1.ok) ? SAT.mix : 0, P.cleanPink, secId);
     if (glCv) c0.drawImage(glCv, 0, 0, f.W, f.H);
     else { c0.font = "700 32px Montserrat"; c0.fillStyle = "#c9ced8"; c0.textAlign = "center"; c0.fillText(SAT.glFail || "WebGL unavailable", f.W / 2, f.H / 2); c0.textAlign = "left"; }
   } else {

@@ -696,19 +696,39 @@ async function boot() {
   S.i = found >= 0 ? found : (DAILY_M.includes(String(S.run || "").split("/")[0]) ? Math.max(0, steps.length - 1) : 0);   // 11-03: daily analyses open on the newest day. A missing hour is not index 0 via findIndex -1.
   const vq = vKeep != null ? vKeep : Date.parse(Q.get("valid") || ""); if (!f0 && vq) { let b = 0; steps.forEach((x, k) => { if (Math.abs(Date.parse(x.valid) - vq) < Math.abs(Date.parse(steps[b].valid) - vq)) b = k; }); S.i = b; }   // old-site links
   $("step").value = S.i;
+  let warmRunsDone = false;
+  const warmTopRuns = () => {
+    if (warmRunsDone || !S.man || !S.man.runs) return; warmRunsDone = true;
+    for (const m of ["hrrr", "ifs", "gfs", "rrfs", "aifs", "nbm"]) {
+      const rs = S.man.runs[m]; if (!rs || !rs.length) continue;
+      const r = m + "/" + rs[rs.length - 1];
+      if (!S.runs[r]) loadRun(r).catch(() => {});
+    }
+  };
+  $("run").addEventListener("pointerdown", warmTopRuns, { passive: true });
+  $("run").addEventListener("focus", warmTopRuns, { passive: true });
   $("run").onchange = async e => {   // keep the same valid time when switching runs/models (nearest step)
     const prev = S.run, R0 = S.runs[prev]; if (!R0 || !R0.steps || !R0.steps[S.i]) return;
+    const rseq = (S.runSeq = (S.runSeq || 0) + 1);
+    if (S.pre) S.pre.cancel = true;   // 12-26 perf: stop old model's preload immediately so new model's run.json & frame never queue behind old PNGs
+    clearTimeout(S.zTimer); clearTimeout(wantRates._t); S.scrubAt = performance.now(); ++drawSeq;
+    if ($("stat")) $("stat").textContent = "Loading\u2026";
     const vt = Date.parse(R0.steps[S.i].valid), next = e.target.value, m = next.split("/")[0];
     const cands = [next, ...[...(S.man.runs[m] || [])].reverse().map(c => m + "/" + c).filter(r => r !== next)];
     try {
       const got = await loadListed(cands), R_ = got.data;
+      if (rseq !== S.runSeq) return;   // superseded by a newer model click
       if (!R_ || !R_.steps || !R_.steps.length) throw new Error(next + ": run has no hours");
-      S.run = got.run; setLists();
-      if (await reconcileRrfsSelectedView()) setLists();
+      S.run = got.run; S.zKey = ""; setLists();
+      if (await reconcileRrfsSelectedView()) { if (rseq !== S.runSeq) return; setLists(); }
       const st = S.runs[S.run].steps; let b = 0; st.forEach((x, k) => { if (Math.abs(Date.parse(x.valid) - vt) < Math.abs(Date.parse(st[b].valid) - vt)) b = k; });
-      S.i = b; $("step").value = b; memUI(); draw(); loadNote();
+      S.i = b; $("step").value = b; memUI();
+      productFields(S.run, S.prod, st[b].f).catch(() => {});   // start fetching the new model's active frame immediately
+      if (S.zoomable) zoomSync();
+      draw(); loadNote();
       if (got.run !== next) showErr(new Error(next + " is listed but its data is missing. Showing " + got.run + "."));
     } catch (err) {
+      if (rseq !== S.runSeq) return;
       S.run = prev; if ($("run")) $("run").value = prev;
       showErr(new Error("Could not load " + next + ". Still showing " + prev + ". " + (err && err.message || err)));
     } };
@@ -725,7 +745,7 @@ async function boot() {
   if ($("smoothtog")) { $("smoothtog").checked = S.smooth; $("smoothtog").onchange = e => { S.smooth = e.target.checked; try { if (!Q.get("clean") && !Q.get("embed")) localStorage.setItem("vw:smooth", S.smooth ? "1" : "0"); } catch (err) { /* private mode */ } S.fillC = null; draw(); }; }
   if ($("barbtog")) { $("barbtog").checked = S.barbs; $("barbtog").onchange = e => { S.barbs = e.target.checked; try { if (!Q.get("clean") && !Q.get("embed")) localStorage.setItem("vw:barbs", S.barbs ? "1" : "0"); } catch (err) { /* private mode */ } draw(); }; }
   $("mgbtn") && ($("mgbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("mg") : mgOpen("town"))); $("pfbtn") && ($("pfbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("pass") : mgOpen("pass")));
-  $("prod").onchange = e => { S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; setLists(); draw(); };
+  $("prod").onchange = e => { if (S.pre) S.pre.cancel = true; clearTimeout(wantRates._t); ++drawSeq; S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; setLists(); draw(); };
   $("view").onchange = async e => {
     // 12-09: Zoomable is its own page (slayers/zoom). Choosing it in View opens that sector.
     // 12-09 (t3779u): ... now inside this page, under the same top bar (zoomSet below).
@@ -738,7 +758,7 @@ async function boot() {
   sl.addEventListener("pointerdown", () => { S.dragging = true; });
   sl.addEventListener("touchstart", () => { S.dragging = true; }, { passive: true });
   for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel", "change"]) sl.addEventListener(ev, endDrag);
-  sl.oninput = e => { const v = +e.target.value; if (v === S.i) return; S.i = v; draw(); };
+  sl.oninput = e => { const v = +e.target.value; if (v === S.i) return; S.scrubAt = performance.now(); S.i = v; draw(); };
   $("prev").onclick = () => go(-1); $("next").onclick = () => go(1);
   $("play").onclick = () => { if (S.timer) { clearInterval(S.timer); S.timer = null; $("play").textContent = "Play"; }
                               else { S.timer = setInterval(() => go(1, true), 250); $("play").textContent = "Stop"; } };
@@ -846,7 +866,7 @@ function refreshKeepsRun(qr, newest, fQuery, vKeep, stepsOf) {
 window.refreshKeepsRun = refreshKeepsRun;
 async function loadRun(r) {
   if (S.runs[r] && Array.isArray(S.runs[r].steps)) return S.runs[r];
-  const url = `${DATA}runs/${r}/${runFile(r)}`, N = await readJSON(url, { cache: "no-cache" });
+  const url = `${DATA}runs/${r}/${runFile(r)}`, N = await readJSON(url, { cache: "no-cache", priority: "high" });
   if (!N || !Array.isArray(N.steps)) { const err = new Error(url + ": run has no hours"); err.url = url; throw err; }
   // 11-06 NA west shift, simple cutover (t2643u): a run encoded on an older crop than the manifest's (old NA frame) is skipped like a
   // missing run, so maps, land and labels never mix frames; old runs roll off in ~1 day. No-op while every run matches the crop.
@@ -1293,7 +1313,7 @@ function setLists() {   // products this run carries (all their fields present),
   S.runMenu && S.runMenu();   // 11-03 (t2228u): Runs picker follows the open tab
 }
 function fill(sel, opts, cur) { sel.innerHTML = opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join(""); }
-function stepKey(k, rep) { if (rep && (S.busy || rafOn)) return; go(k === "ArrowRight" ? 1 : -1); }
+function stepKey(k, rep) { S.scrubAt = performance.now(); if (rep && (S.busy || rafOn)) return; go(k === "ArrowRight" ? 1 : -1); }
 function go(d, wrap) { const n = S.runs[S.run].steps.length; S.i = wrap ? (S.i + d + n) % n : Math.min(n - 1, Math.max(0, S.i + d)); $("step").value = S.i; draw(); }
 
 // ---------------------------------------------------------------- static per view
@@ -1374,6 +1394,7 @@ function cacheTrim(M, cap) {
   for (const k of [...M.keys()]) { if (tot <= cap * 0.85) break; if (!sz.has(k) || cacheNear(k)) continue; M.delete(k); V.delete(k); tot -= sz.get(k); }
 }
 window.__cacheBytes = () => { const o = {}; for (const [n, M] of [["pix", pixCache], ["fields", S.fields], ["derived", S.derived]]) { const V = CVAL.get(M), seen = new Set(); let t = 0; if (V) for (const v of V.values()) t += cbytes(v, seen, 0); o[n] = [M.size, Math.round(t / 1e6)]; } return o; };
+let _decOC = null, _decCX = null;
 function getPixels(url) {   // one fetch + decode per image, shared by every field packed in it
   if (pixCache.has(url)) return cacheHit(pixCache, url);
   const p = (async () => {
@@ -1382,10 +1403,12 @@ function getPixels(url) {   // one fetch + decode per image, shared by every fie
     if (!r) throw fe; if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
     const blob = await r.blob(), t1 = performance.now();
     const bm = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
-    const oc = new OffscreenCanvas(bm.width, bm.height), cx = oc.getContext("2d", { willReadFrequently: true });
-    cx.drawImage(bm, 0, 0); const px = cx.getImageData(0, 0, bm.width, bm.height).data;
+    const w = bm.width, h = bm.height;
+    if (!_decOC || _decOC.width !== w || _decOC.height !== h) { _decOC = new OffscreenCanvas(w, h); _decCX = _decOC.getContext("2d", { willReadFrequently: true }); }
+    _decCX.drawImage(bm, 0, 0); bm.close();
+    const px = _decCX.getImageData(0, 0, w, h).data;
     S.timings.push({ key: url, bytes: blob.size, fetch: t1 - t0, decode: performance.now() - t1 });
-    return { px, w: bm.width, h: bm.height, bytes: blob.size };
+    return { px, w, h, bytes: blob.size };
   })();
   p.catch(() => pixCache.delete(url)); return cachePut(pixCache, url, p, CACHE_CAP.pix);
 }
@@ -1437,15 +1460,58 @@ function upHalf(a, w, h, W, H) {   // bilinear: point (i, j) of the half grid si
       o[y * W + x] = (a[y0 * w + x0] * (1 - tx) + a[y0 * w + x1] * tx) * (1 - ty) + (a[y1 * w + x0] * (1 - tx) + a[y1 * w + x1] * tx) * ty; } }
   return o;
 }
-function blur(a, w, h, sigma) {               // separable gaussian (scipy gaussian_filter, mode reflect, truncate 4)
-  const r = Math.ceil(4 * sigma), k = []; let s = 0;
-  for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i / (2 * sigma * sigma)); k.push(v); s += v; }
-  for (let i = 0; i < k.length; i++) k[i] /= s;
+function blurCore(a, w, h, sigma) {           // separable gaussian (mode reflect, truncate 4), cache-friendly row-wise vertical pass
+  const r = Math.ceil(4 * sigma), len = 2 * r + 1, k = new Float32Array(len); let s = 0;
+  const inv2 = 1 / (2 * sigma * sigma);
+  for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i * inv2); k[i + r] = v; s += v; }
+  for (let i = 0; i < len; i++) k[i] /= s;
   const refl = (i, n) => { while (i < 0 || i >= n) i = i < 0 ? -i - 1 : 2 * n - i - 1; return i; };
   const t = new Float32Array(a.length), o = new Float32Array(a.length);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let i = -r; i <= r; i++) v += k[i + r] * a[y * w + refl(x + i, w)]; t[y * w + x] = v; }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let i = -r; i <= r; i++) v += k[i + r] * t[refl(y + i, h) * w + x]; o[y * w + x] = v; }
+  const xEnd = w - r;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    if (xEnd > r) {
+      for (let x = 0; x < r; x++) { let v = 0; for (let i = -r; i <= r; i++) v += k[i + r] * a[row + refl(x + i, w)]; t[row + x] = v; }
+      for (let x = r; x < xEnd; x++) { let v = 0; const base = row + x - r; for (let j = 0; j < len; j++) v += k[j] * a[base + j]; t[row + x] = v; }
+      for (let x = xEnd; x < w; x++) { let v = 0; for (let i = -r; i <= r; i++) v += k[i + r] * a[row + refl(x + i, w)]; t[row + x] = v; }
+    } else {
+      for (let x = 0; x < w; x++) { let v = 0; for (let i = -r; i <= r; i++) v += k[i + r] * a[row + refl(x + i, w)]; t[row + x] = v; }
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const dst = y * w;
+    for (let i = -r; i <= r; i++) {
+      const ki = k[i + r], src = (y + i >= 0 && y + i < h ? y + i : refl(y + i, h)) * w;
+      for (let x = 0; x < w; x++) o[dst + x] += ki * t[src + x];
+    }
+  }
   return o;
+}
+function blur(a, w, h, sigma) {
+  if (!(sigma > 0)) return new Float32Array(a);
+  if (sigma >= 1.8 && w * h > 400000) {
+    // 12-26 perf: large-sigma low-pass blur on huge CONUS grids (e.g. HRRR 1799x1059 sigma=6..7)
+    // 2x2 downsample -> blurCore(sigma/2) -> bilinear upsample (8x fewer ops, <0.02 mb RMS diff)
+    const w2 = (w + 1) >> 1, h2 = (h + 1) >> 1, s = new Float32Array(w2 * h2);
+    for (let y2 = 0; y2 < h2; y2++) {
+      const y0 = y2 << 1, y1 = y0 + 1 < h ? y0 + 1 : y0, r0 = y0 * w, r1 = y1 * w, ds = y2 * w2;
+      for (let x2 = 0; x2 < w2; x2++) {
+        const x0 = x2 << 1, x1 = x0 + 1 < w ? x0 + 1 : x0;
+        s[ds + x2] = 0.25 * (a[r0 + x0] + a[r0 + x1] + a[r1 + x0] + a[r1 + x1]);
+      }
+    }
+    const b2 = blurCore(s, w2, h2, sigma * 0.5), o = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const fy = Math.max(0, Math.min(h2 - 1.0001, (y - 0.5) * 0.5)), y0 = fy | 0, wy = fy - y0, y1 = y0 + 1 < h2 ? y0 + 1 : y0;
+      const r0 = y0 * w2, r1 = y1 * w2, dst = y * w;
+      for (let x = 0; x < w; x++) {
+        const fx = Math.max(0, Math.min(w2 - 1.0001, (x - 0.5) * 0.5)), x0 = fx | 0, wx = fx - x0, x1 = x0 + 1 < w2 ? x0 + 1 : x0;
+        o[dst + x] = (b2[r0 + x0] * (1 - wx) + b2[r0 + x1] * wx) * (1 - wy) + (b2[r1 + x0] * (1 - wx) + b2[r1 + x1] * wx) * wy;
+      }
+    }
+    return o;
+  }
+  return blurCore(a, w, h, sigma);
 }
 // 12-10 PM (Benjamin: on the precip type maps the cursor readout gives the hourly rate for the type under it, "Snow 0.8 in/hr"): per-hour rates from the model's own fields, computed in the
 // background after the map draws (the readout shows the old rate band until they land) and kept on the map's field object as D.prx = { rain, sleet, fzra, snow, dt, src }, all in/hr over this hour's step.
@@ -1470,7 +1536,16 @@ async function ptRates(run, f, out) {
 // 12-14 (t4056u): the per-hour precip rates for the cursor readout are worked out when that hour is shown (canvas map or a Zoomable frame), not for every
 // preloaded hour; the readout already waited for them in the background, so nothing on screen changes.
 function rateNow(run, f) { try { const st = S.runs[S.run].steps[S.i]; return run === S.run && !!st && st.f === f; } catch (e) { return false; } }
-function wantRates(D) { if (!D || !D._rates || D._ratesOn) return; D._ratesOn = 1; ptRates(D._rates[0], D._rates[1], D); }
+function wantRates(D) {
+  if (!D || !D._rates || D._ratesOn) return;
+  clearTimeout(wantRates._t);
+  wantRates._t = setTimeout(() => {
+    if (!D || !D._rates || D._ratesOn) return;
+    if (performance.now() - (S.scrubAt || 0) < 300) { wantRates(D); return; }
+    if (!rateNow(D._rates[0], D._rates[1])) return;
+    D._ratesOn = 1; ptRates(D._rates[0], D._rates[1], D);
+  }, 350);
+}
 const fmtRate = v => v < 0.005 ? "< 0.01" : v < 1 ? String(+v.toFixed(2)) : v.toFixed(1);
 window.__ptRateText = (D, code, sampler) => {   // "Snow 0.8 in/hr" for a precip-type value under the cursor, or null until the rates have loaded
   const c = Math.round(code), ty = c >> 4, a = D && D.prx && D.prx[["rain", "snow", "sleet", "fzra"][ty]]; if (!a || c < 1 || !(c & 15)) return null;
@@ -1482,8 +1557,13 @@ async function productFields(run, pid, f) {
   if (!P) throw new Error("nodata:noprod");
   if (S.derived.has(key)) return cacheHit(S.derived, key);
   const p = (async () => {
-    const F = {}; for (const n of P.fields) F[n] = await getField(run, n, f);
-    for (const n of P.opt || []) { const x = await getField(run, n, f).catch(() => null); if (x) F[n] = x; }   // optional (e.g. 300 mb heights: newer runs only)
+    const F = {};
+    const [reqF, optF] = await Promise.all([
+      Promise.all(P.fields.map(n => getField(run, n, f))),
+      P.opt && P.opt.length ? Promise.all(P.opt.map(n => getField(run, n, f).catch(() => null))) : Promise.resolve([])
+    ]);
+    P.fields.forEach((n, idx) => { F[n] = reqF[idx]; });
+    (P.opt || []).forEach((n, idx) => { if (optF[idx]) F[n] = optF[idx]; });   // optional (e.g. 300 mb heights: newer runs only)
     const g = F[P.fields[0]]; const out = { w: g.w, h: g.h, raw: F };
     if (P.fill === "wspd") {   // wind speed from u/v (kt); MSLP + 10 m wind shows mph, upper-level winds kt
       const [un, vn] = P.wind || ["u10", "v10"], u = F[un].v, v = F[vn].v, sp = new Float32Array(u.length), mul = P.spd_mult ?? (2.23694 / 1.94384);
@@ -1632,31 +1712,54 @@ function sampleType(st, F, k) {
 // surrounded (6+ wet neighbors, 5+ of one other type) takes that type. The rate band and which points are wet / dry are never
 // changed (dry stays 0, wet keeps its own band), so where precip falls and how heavy it is stay exactly as encoded.
 function prtSmooth(src, w, h, lone) {
-  const n = w * h, o = new Float32Array(src), T = new Int8Array(n);
-  for (let k = 0; k < n; k++) { const v = Math.round(src[k]); T[k] = v >= 1 && (v & 15) ? (v >> 4) & 3 : -1; }
-  const c = [0, 0, 0, 0];
-  for (let r = 0; r < h; r++) for (let q = 0; q < w; q++) {
-    const k = r * w + q, t0 = T[k]; if (t0 < 0) continue;
-    c[0] = c[1] = c[2] = c[3] = 0; c[t0] = 2;
-    for (let dr = -1; dr <= 1; dr++) { const rr = r + dr; if (rr < 0 || rr >= h) continue;
-      for (let dq = -1; dq <= 1; dq++) { const qq = q + dq; if ((!dr && !dq) || qq < 0 || qq >= w) continue; const t = T[rr * w + qq]; if (t >= 0) c[t]++; } }
-    let tb = t0; for (let t = 0; t < 4; t++) if (c[t] > c[tb]) tb = t;
-    if (lone && (c[t0] > 2 || c[tb] < 5 || c[0] + c[1] + c[2] + c[3] - 2 < 6)) continue;
-    if (tb !== t0) o[k] = (tb << 4) | (Math.round(src[k]) & 15);
+  const n = w * h, o = new Float32Array(src), T = new Int8Array(n), B = new Uint8Array(n);
+  T.fill(-1);
+  for (let k = 0; k < n; k++) { const sv = src[k]; if (sv >= 0.5) { const v = (sv + 0.5) | 0, b = v & 15; if (b) { T[k] = (v >> 4) & 3; B[k] = b; } } }
+  const c = new Int8Array(4);
+  for (let r = 0; r < h; r++) {
+    const row = r * w, innerR = r > 0 && r < h - 1;
+    for (let q = 0; q < w; q++) {
+      const k = row + q, t0 = T[k]; if (t0 < 0) continue;
+      c[0] = c[1] = c[2] = c[3] = 0; c[t0] = 2;
+      if (innerR && q > 0 && q < w - 1) {
+        let t;
+        if ((t = T[k - w - 1]) >= 0) c[t]++; if ((t = T[k - w]) >= 0) c[t]++; if ((t = T[k - w + 1]) >= 0) c[t]++;
+        if ((t = T[k - 1]) >= 0) c[t]++;                                      if ((t = T[k + 1]) >= 0) c[t]++;
+        if ((t = T[k + w - 1]) >= 0) c[t]++; if ((t = T[k + w]) >= 0) c[t]++; if ((t = T[k + w + 1]) >= 0) c[t]++;
+      } else {
+        for (let dr = -1; dr <= 1; dr++) { const rr = r + dr; if (rr < 0 || rr >= h) continue;
+          for (let dq = -1; dq <= 1; dq++) { const qq = q + dq; if ((!dr && !dq) || qq < 0 || qq >= w) continue; const t = T[rr * w + qq]; if (t >= 0) c[t]++; } }
+      }
+      let tb = t0;
+      if (c[0] > c[tb]) tb = 0; if (c[1] > c[tb]) tb = 1; if (c[2] > c[tb]) tb = 2; if (c[3] > c[tb]) tb = 3;
+      if (lone && (c[t0] > 2 || c[tb] < 5 || c[0] + c[1] + c[2] + c[3] - 2 < 6)) continue;
+      if (tb !== t0) o[k] = (tb << 4) | B[k];
+    }
   }
   return o;
 }
 // 12-08 Smoothing (light): precip type. Wet / dry points never change (dry stays 0, wet stays wet), types never mix into new colors; the
 // rate band of a wet point is nudged toward its wet neighbors' mean (center weight 4, each wet neighbor 1) and may move at most ONE band.
 function prtSmoothLight(src, w, h) {
-  const o = new Float32Array(src);
-  for (let r = 0; r < h; r++) for (let q = 0; q < w; q++) {
-    const k = r * w + q, v = Math.round(src[k]), b0 = v & 15; if (!(v >= 1) || !b0) continue;
-    let s = 4 * b0, n = 4;
-    for (let dr = -1; dr <= 1; dr++) { const rr = r + dr; if (rr < 0 || rr >= h) continue;
-      for (let dq = -1; dq <= 1; dq++) { const qq = q + dq; if ((!dr && !dq) || qq < 0 || qq >= w) continue; const u = Math.round(src[rr * w + qq]), bu = u & 15; if (u >= 1 && bu) { s += bu; n++; } } }
-    const b = Math.min(b0 + 1, Math.max(b0 - 1, Math.round(s / n)));   // at most one band either way
-    o[k] = (v & ~15) | Math.max(1, Math.min(15, b));
+  const n = w * h, o = new Float32Array(src), B = new Uint8Array(n), V = new Uint8Array(n);
+  for (let k = 0; k < n; k++) { const sv = src[k]; if (sv >= 0.5) { const v = (sv + 0.5) | 0, b = v & 15; if (b) { B[k] = b; V[k] = v & ~15; } } }
+  for (let r = 0; r < h; r++) {
+    const row = r * w, innerR = r > 0 && r < h - 1;
+    for (let q = 0; q < w; q++) {
+      const k = row + q, b0 = B[k]; if (!b0) continue;
+      let s = 4 * b0, cnt = 4;
+      if (innerR && q > 0 && q < w - 1) {
+        let u;
+        if ((u = B[k - w - 1])) { s += u; cnt++; } if ((u = B[k - w])) { s += u; cnt++; } if ((u = B[k - w + 1])) { s += u; cnt++; }
+        if ((u = B[k - 1])) { s += u; cnt++; }                                            if ((u = B[k + 1])) { s += u; cnt++; }
+        if ((u = B[k + w - 1])) { s += u; cnt++; } if ((u = B[k + w])) { s += u; cnt++; } if ((u = B[k + w + 1])) { s += u; cnt++; }
+      } else {
+        for (let dr = -1; dr <= 1; dr++) { const rr = r + dr; if (rr < 0 || rr >= h) continue;
+          for (let dq = -1; dq <= 1; dq++) { const qq = q + dq; if ((!dr && !dq) || qq < 0 || qq >= w) continue; const u = B[rr * w + qq]; if (u) { s += u; cnt++; } } }
+      }
+      const b = Math.min(b0 + 1, Math.max(b0 - 1, Math.round(s / cnt)));   // at most one band either way
+      o[k] = V[k] | Math.max(1, Math.min(15, b));
+    }
   }
   return o;
 }
@@ -2274,9 +2377,18 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
   { const seen = new Set([i]), add = j => { j = (j % steps.length + steps.length) % steps.length; if (!seen.has(j)) { seen.add(j); order.push(j); } };   // 12-10: both directions first (scrubbing back is as quick as forward)
     for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); } for (let d = 13; d < steps.length; d++) add(i + d); for (let d = 13; d < steps.length; d++) add(i - d); }
   if (S.pre) S.pre.cancel = true; const job = S.pre = { cancel: false };
-  let k = 0; const next = () => { if (job.cancel || k >= order.length) return; const f = steps[order[k++]].f; productFields(run, pid, f).then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null)).then(next, next); };
-  const conc = phoneZoomLite() ? 2 : 6;
-  for (let c = 0; c < conc; c++) next();   // 12-12: 6 downloads at a time (was 3): a whole run is ready about twice as fast. 12-18: 2 on a phone in Zoomable
+  const G_ = S.runs[run] && S.runs[run].grid, huge = !!(G_ && G_.nx * G_.ny > 600000);
+  let k = 0;
+  const next = () => {
+    if (job.cancel || k >= order.length) return;
+    if (performance.now() - (S.scrubAt || 0) < 250) { setTimeout(next, 120); return; }   // 12-26 perf: yield bandwidth + main thread during active scrubbing
+    const f = steps[order[k++]].f;
+    productFields(run, pid, f)
+      .then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null))
+      .then(() => setTimeout(next, 0), () => setTimeout(next, 0));   // yield a macrotask between preloaded hours so rAF stays 60fps
+  };
+  const conc = phoneZoomLite() ? 2 : huge ? 3 : 4;
+  for (let c = 0; c < conc; c++) next();   // 12-26 perf: 3 on huge CONUS grids (2 MB/PNG), 4 on standard grids, 2 on phone Zoomable
 }
 
 // Gust display integers (t3424u, same 11-08 caution rule as obs gust maps): floor of the
@@ -4014,7 +4126,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261226sat1";
+const ZOOM_SRC = "slayers/zoom/embed.html?v=20261226perf1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);

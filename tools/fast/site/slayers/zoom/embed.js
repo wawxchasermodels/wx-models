@@ -335,11 +335,11 @@ function prefetch(z) {
     const far = hasMate(z.run) ? MATE_WIN : fs.length;   // with an RRFS NA mate: the hours near you only (memory), else the whole run
     for (let d = 5; d <= far; d++) { add(i0 + d * lastDir); add(i0 - d * lastDir); }
     for (const j of order) { if (job !== pfJob) return;
-      // while you are stepping, only the next few hours ahead are prepared (the rest waits for a pause, so it never steals frames)
-      while (Math.abs(j - i0) > 4 && performance.now() - lastApplyT < 160) { await sleep(60); if (job !== pfJob) return; }
+      // while you are stepping, pause heavy bundle builds so the active frame stays 60fps
+      while (performance.now() - lastApplyT < (Math.abs(j - i0) > 2 ? 250 : 120)) { await sleep(60); if (job !== pfJob) return; }
       const zz = Object.assign({}, z, { f: fs[j] }); if (BSZ.has(bkey(zz))) continue;
       try { await bundleFor(zz, false); } catch (e) { /* hour with no map */ } await idle(); }
-  }, 0);
+  }, 90);
 }
 async function apply(z) {
   if (!z) return; const key = bkey(z); if (key === CUR.key && GL.ready) { header(z); return; }
@@ -403,18 +403,20 @@ function gridInv(G) {   // fractional (row, col) -> [lng, lat]; inverse of G.ij
   return (r, c) => { const rt = (RT + r * DR) * D2R, rl = (RL + c * DR) * D2R, xp = Math.cos(rt) * Math.cos(rl), yp = Math.cos(rt) * Math.sin(rl), zp = Math.sin(rt);
     const vx = sp * xp - cp * zp, vz = cp * xp + sp * zp; return [wrap(Math.atan2(yp, vx) * R2D + B[1]), Math.asin(Math.max(-1, Math.min(1, vz))) * R2D]; };
 }
-function contourLines(F, w, h, every, L0, skip) {   // marching squares, every level in one pass over the cells; segments chained into polylines of (row, col)
-  const byL = new Map();
-  for (let r = 0; r < h - 1; r++) for (let c = 0; c < w - 1; c++) {
+function contourLines(F, w, h, every, L0, skip, step = 1) {   // marching squares, every level in one pass over the cells; segments chained into polylines of (row, col)
+  const byL = new Map(), st = skip ? 1 : Math.max(1, step | 0);
+  const rh = Math.floor((h - 1) / st), cw = Math.floor((w - 1) / st);
+  for (let ri = 0; ri < rh; ri++) for (let ci = 0; ci < cw; ci++) {
+    const r = ri * st, c = ci * st, r2 = r + st, c2 = c + st;
     if (skip && skip[r * (w - 1) + c]) continue;
-    const a = F[r * w + c], b = F[r * w + c + 1], d = F[(r + 1) * w + c + 1], e = F[(r + 1) * w + c];
+    const a = F[r * w + c], b = F[r * w + c2], d = F[r2 * w + c2], e = F[r2 * w + c];
     if (!(a === a && b === b && d === d && e === e)) continue;
     const mn = Math.min(a, b, d, e), mx = Math.max(a, b, d, e);
     for (let L = every ? Math.max(Math.ceil(mn / every) * every, L0) : (mn <= L0 && L0 <= mx ? L0 : Infinity); L <= mx; L += every || Infinity) {
       const k = (a >= L ? 8 : 0) | (b >= L ? 4 : 0) | (d >= L ? 2 : 0) | (e >= L ? 1 : 0); if (k === 0 || k === 15) continue;
       let segs = byL.get(L); if (!segs) byL.set(L, segs = []);
-      const P = q => q === 0 ? [(r * w + c) * 2, r, c + (L - a) / (b - a)] : q === 1 ? [(r * w + c + 1) * 2 + 1, r + (L - b) / (d - b), c + 1]
-        : q === 2 ? [((r + 1) * w + c) * 2, r + 1, c + (L - e) / (d - e)] : [(r * w + c) * 2 + 1, r + (L - a) / (e - a), c];   // 0 top 1 right 2 bottom 3 left; [edge id, row, col]
+      const P = q => q === 0 ? [(ri * (cw + 1) + ci) * 2, r, c + st * (L - a) / (b - a)] : q === 1 ? [(ri * (cw + 1) + ci + 1) * 2 + 1, r + st * (L - b) / (d - b), c2]
+        : q === 2 ? [((ri + 1) * (cw + 1) + ci) * 2, r2, c + st * (L - e) / (d - e)] : [(ri * (cw + 1) + ci) * 2 + 1, r + st * (L - a) / (e - a), c];   // 0 top 1 right 2 bottom 3 left; [edge id, row, col]
       const add = (p, q) => segs.push([P(p), P(q)]);
       switch (k) { case 1: case 14: add(3, 2); break; case 2: case 13: add(2, 1); break; case 3: case 12: add(3, 1); break; case 4: case 11: add(0, 1); break;
         case 6: case 9: add(0, 2); break; case 7: case 8: add(3, 0); break;
@@ -487,7 +489,8 @@ function isoFC(c) {
   const P = c.P, I = P && P.isobars, D = c.D; if (!I || !D || !D.iso || c.pid === "eswp") return null;
   const feats = [], sfx = I.suffix || "", t0 = performance.now();
   const one = (G, F, skip) => { const inv = gridInv(G);
-    for (const [L, l] of contourLines(F, G.w, G.h, I.every, I.min ?? -Infinity, skip)) if (l.length > 3) {
+    const st = !skip && G.w * G.h > 600000 && (I.sigma || 0) >= 3 ? 4 : !skip && G.w * G.h > 250000 && (I.sigma || 0) >= 1 ? 2 : 1;
+    for (const [L, l] of contourLines(F, G.w, G.h, I.every, I.min ?? -Infinity, skip, st)) if (l.length > 3) {
       const co = []; for (let k = 0; k < l.length; k++) { if (k % 2 && k !== l.length - 1 && l.length > 40) continue; const q = inv(l[k][1], l[k][2]); co.push([Math.round(q[0] * 1e5) / 1e5, Math.round(q[1] * 1e5) / 1e5]); }
       feats.push({ type: "Feature", properties: { v: L, lab: String(Math.round(L * 10) / 10) + sfx }, geometry: { type: "LineString", coordinates: co } }); } };
   // 12-12 (Benjamin: isobars "don't line up" where HRRR / RRFS 3 km ends and RRFS NA begins): near the edge of the fine grid its pressure is eased into
