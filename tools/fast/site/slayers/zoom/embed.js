@@ -20,7 +20,7 @@ const apiReadyP = new Promise(ok => {
 // 12-10 (Benjamin: roads / towns / model data "refuse to load sometimes in Studio"): every data fetch retries with backoff and a timeout, so one slow or dropped
 // request can never leave a frame empty. (A request that hangs used to stall the whole module; the map's load event could also fire before its listener existed.)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const RDV = "?v=20261212r5";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
+const RDV = "?v=20261227r6";   // roads / shields / US towns data version (bump when tools/fast/zoom_us_build output changes)
 async function fj(url, o = {}) {
   const tries = o.tries || 7, tmo = o.timeout || 15000; let last;
   for (let i = 0; i < tries; i++) {
@@ -1290,8 +1290,8 @@ ensureStatePlaces();
 
 // 12-27 (Benjamin): lazy-load extra Oregon and California towns when zooming into OR or CA (zero bytes on initial WA load)
 const EXTRA_STATE_PACKS = [
-  { key: "or", url: "data/places_or.json?v=20261227perf1", box: [41.9, -124.8, 46.35, -116.4] },
-  { key: "ca", url: "data/places_ca.json?v=20261227perf1", box: [32.4, -124.6, 42.1, -114.0] },
+  { key: "or", url: "data/places_or.json?v=20261227roads1", box: [41.9, -124.8, 46.35, -116.4] },
+  { key: "ca", url: "data/places_ca.json?v=20261227roads1", box: [32.4, -124.6, 42.1, -114.0] },
 ];
 const extraStateDone = new Set();
 window.__extraPlacesLoaded = {};
@@ -1960,13 +1960,15 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
       ...(!frame && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && (devicePixelRatio || 1) > 2 ? { pixelRatio: 2 } : {}) });
     await new Promise(r => rm.loaded() ? r() : rm.once("load", r));
     const syncR = () => rm.jumpTo({ center: map.getCenter(), zoom: map.getZoom() });
-    map.on("move", syncR); map.on("resize", () => { rm.resize(); syncR(); }); rm.resize(); syncR(); setRoadMask();
+    map.on("move", syncR); map.on("resize", () => { rm.resize(); syncR(); if (window.__roadEnsure) window.__roadEnsure(); if (window.__roadEnsureWA) window.__roadEnsureWA(); }); rm.resize(); syncR(); setRoadMask();
     rm.addSource("rds-over", { type: "geojson", data: over, tolerance: 0.4 });
     rm.addSource("rds", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.2 });
     // thinner lines (12-10): Interstates 2.3, US routes 1.5, state routes 1.15 (core) with a 1.6 casing; a little finer still when zoomed far out
-    const W = (w, zlo) => ["interpolate", ["linear"], ["zoom"], zlo, 0.55 * w * RS, zv(7.5), w * RS];
+    const W = (w, zlo) => zlo >= zv(7.5) ? w * RS : ["interpolate", ["linear"], ["zoom"], zlo, 0.55 * w * RS, zv(7.5), w * RS];
     const clsF = cls => ["==", ["get", "cls"], cls];
-    const spec = [["state", 1.15, zv(6.7), ["all", clsF("state")]], ["us", 1.5, zv(6.0), ["all", clsF("us"), [">", ["get", "rank"], 1]]], ["usmain", 1.5, zv(5.0), ["all", clsF("us"), ["<=", ["get", "rank"], 1]]], ["interstate", 2.3, zv(5.0), ["all", clsF("interstate")]]];
+    const minorF = [">=", ["coalesce", ["get", "rank"], 0], 9];
+    // 12-27: other Census secondary roads (county and named roads) appear from zoom 8, as in Washington; numbered highways keep their existing zooms.
+    const spec = [["secondary", 1.15, zv(8.0), ["all", clsF("state"), minorF]], ["state", 1.15, zv(6.7), ["all", clsF("state"), ["!", minorF]]], ["us", 1.5, zv(6.0), ["all", clsF("us"), [">", ["get", "rank"], 1]]], ["usmain", 1.5, zv(5.0), ["all", clsF("us"), ["<=", ["get", "rank"], 1]]], ["interstate", 2.3, zv(5.0), ["all", clsF("interstate")]]];
     for (const [id, w, zlo, flt] of spec) {
       rm.addLayer({ id: "rds-" + id + "-casing", type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": "rgba(18,20,26,0.92)", "line-width": W(w + 1.6, zlo) } });
       rm.addLayer({ id: "rds-" + id, type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": id === "interstate" ? "rgb(196,200,210)" : "rgb(168,172,182)", "line-width": W(w, zlo) } });
@@ -1992,8 +1994,9 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
     const T = new Map(), want = new Set(), busy = new Set(); let dirty = false, seq = 0;
     const CLS = { i: "interstate", u: "us", s: "state" }, ORD = { interstate: 0, us: 1, state: 2 };
     let SHALL = []; const SHSEP = 1.3;
-    const rebuild = () => { dirty = false; const rf = [], sf = [];
-      for (const [, t] of T) { for (const r of t.r) rf.push({ type: "Feature", properties: { cls: CLS[r.c], ref: r.f, rank: r.k }, geometry: { type: "LineString", coordinates: r.p } });
+    let minorOn = false;
+    const rebuild = () => { dirty = false; const rf = [], sf = []; minorOn = map.getZoom() >= zv(7.8);
+      for (const [, t] of T) { for (const r of t.r) { if (r.c === "s" && r.k >= 9 && !minorOn) continue; rf.push({ type: "Feature", properties: { cls: CLS[r.c], ref: r.f, rank: r.k }, geometry: { type: "LineString", coordinates: r.p } }); }
         for (const q of t.s) { const k = q[1], m = (SI.files || {})[k]; if (m) sf.push({ type: "Feature", properties: { icon: "sh-" + k, cls: CLS[q[0]], o: ORD[CLS[q[0]]], rt: q[0] + ":" + k }, geometry: { type: "Point", coordinates: [q[2], q[3]] } }); } }
       SHALL = sf; placeShields();
       try { rm.getSource("rds").setData({ type: "FeatureCollection", features: rf }); } catch (e) { /* map gone */ }
@@ -2011,7 +2014,9 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
     const loadTile = async key => { if (T.has(key) || busy.has(key)) return; busy.add(key);
       try { const t = await fj(`data/us/t_${key}.json` + RDV, { tries: 8 }); T.set(key, t); t.at = ++seq; dirty = true; setTimeout(() => dirty && rebuild(), 30); }
       catch (e) { setTimeout(ensure, 4000); } finally { busy.delete(key); } };
-    const ensure = () => { const z = map.getZoom(); if (z < zv(4.8)) return; const b = nwb(map.getBounds()), dx = (b.getEast() - b.getWest()) * 0.25, dy = (b.getNorth() - b.getSouth()) * 0.25;
+    const syncMinor = () => { if ((map.getZoom() >= zv(7.8)) !== minorOn) { dirty = true; rebuild(); } };
+    map.on("zoom", syncMinor);
+    const ensure = () => { const z = map.getZoom(); syncMinor(); if (z < zv(4.8)) return; const b = nwb(map.getBounds()), dx = (b.getEast() - b.getWest()) * 0.25, dy = (b.getNorth() - b.getSouth()) * 0.25;
       const x0 = Math.floor((b.getWest() - dx - TI.lon0) / TI.tw), x1 = Math.floor((b.getEast() + dx - TI.lon0) / TI.tw), y0 = Math.floor((b.getSouth() - dy - TI.lat0) / TI.th), y1 = Math.floor((b.getNorth() + dy - TI.lat0) / TI.th);
       want.clear(); for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + "_" + y; if (TI.tiles[k]) want.add(k); }
       for (const k of want) { if (T.has(k)) T.get(k).at = ++seq; else loadTile(k); }

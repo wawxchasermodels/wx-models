@@ -3,7 +3,7 @@
 Progressive zoom-in detail comparable to Washington's places_more.json, loaded on demand only when
 panning/zooming into OR or CA so initial page load stays zero-cost.
 """
-import collections, json, math, os, sqlite3, sys
+import collections, json, math, os, re, sqlite3, sys
 
 sys.path.insert(0, "/workspace/mapgen")
 try:
@@ -14,7 +14,9 @@ except Exception:
 DATA_DIR = sys.argv[1] if len(sys.argv) > 1 else "/workspace/wx-models-site/perf_instant_20261227/tools/fast/site/slayers/zoom/data"
 
 def norm(s):
-    return " ".join(s.lower().replace("-", " ").replace(".", "").split())
+    s = " ".join(s.lower().replace("-", " ").replace(".", "").split())
+    # Mt. Shasta / Mount Shasta and St. Helens / Saint Helens are the same town.
+    return re.sub(r"\b(mt|ft|st)\b", lambda m: {"mt": "mount", "ft": "fort", "st": "saint"}[m.group(0)], s)
 
 def km(a, b):
     return 111.2 * math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(math.radians(a[0])))
