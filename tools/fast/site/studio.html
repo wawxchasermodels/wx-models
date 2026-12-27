@@ -5,7 +5,7 @@
 <script>if(!new URLSearchParams(location.search).has("studio"))history.replaceState(null,"",location.pathname+(location.search?location.search+"&":"?")+"studio=1"+location.hash)</script>
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="preload" href="fonts/Montserrat-sub.woff2" as="font" type="font/woff2" crossorigin>
-<script>try{const EF=window.__earlyFetch={};EF["d/manifest.json"]=fetch("d/manifest.json",{cache:"no-cache",priority:"high"});EF["pdata/manifest_pv.json"]=fetch("pdata/manifest_pv.json",{cache:"no-cache",priority:"high"});const raw=localStorage.getItem("wx:spec");if(raw){const q=new URLSearchParams(location.search),sp=JSON.parse(raw),m=q.get("run")?q.get("run").split("/")[0]:(q.get("model")||"hrrr"),p=q.get("prod")||"t2m",rec=sp[m+"|"+p]||sp[m];if(rec&&(!q.get("run")||q.get("run")===rec.run)){if(rec.runUrl&&rec.runUrl.startsWith("d/runs/"))EF[rec.runUrl]=fetch(rec.runUrl,{cache:"no-cache",priority:"high"});if(rec.pngUrl&&rec.pngUrl.startsWith("d/runs/"))EF[rec.pngUrl]=fetch(rec.pngUrl,{priority:"high"});}}}catch(e){}</script>
+<script>try{const EF=window.__earlyFetch={};const hosted=window.WX_DATA==="/d/"||/(^|\.)wx-forecast-maps\.pages\.dev$/.test(location.hostname);const ef=(u,o)=>{EF[u]=fetch(hosted&&u.startsWith("d/")?"/"+u:u,o);EF[u].catch(()=>{});};ef("d/manifest.json",{cache:"no-cache",priority:"high"});EF["pdata/manifest_pv.json"]=fetch("pdata/manifest_pv.json",{cache:"no-cache",priority:"high"});const raw=localStorage.getItem("wx:spec");if(raw){const q=new URLSearchParams(location.search),sp=JSON.parse(raw),m=q.get("run")?q.get("run").split("/")[0]:(q.get("model")||"hrrr"),p=q.get("prod")||"t2m",rec=sp[m+"|"+p]||sp[m];if(rec&&(!q.get("run")||q.get("run")===rec.run)){if(rec.runUrl&&rec.runUrl.startsWith("d/runs/"))ef(rec.runUrl,{cache:"no-cache",priority:"high"});if(rec.pngUrl&&rec.pngUrl.startsWith("d/runs/"))ef(rec.pngUrl,{priority:"high"});}}}catch(e){}</script>
 <style>
 @font-face{font-family:Montserrat;src:url(fonts/Montserrat-sub.woff2) format("woff2"),url(fonts/Montserrat.ttf) format("truetype");font-weight:100 900}
 html,body{margin:0;background:#15171c;color:#f4f2ee;font:14px Montserrat,system-ui,sans-serif}
@@ -347,9 +347,9 @@ body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}bo
   history.replaceState(null, "", location.pathname + "?" + q.toString()); })();
 </script>
 <script src="meteo_math.js?v=20261225meteo1"></script>
-<script src="viewer.js?v=20261227perf1"></script>
+<script src="viewer.js?v=20261227perf2"></script>
 <script src="stormfind.js?v=20261109crop"></script>
-<script src="studio.js?v=20261227perf1"></script>
+<script src="studio.js?v=20261227perf2"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>

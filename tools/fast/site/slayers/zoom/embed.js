@@ -116,6 +116,30 @@ for (const L of style.layers) {
 for (const L of style.layers) if (L.type === "line" && L["source-layer"] === "transportation" && /^(highway_|tunnel_motorway)/.test(L.id)) L.layout = Object.assign(L.layout || {}, { visibility: "none" });
 // 12-09 PM (Benjamin): the land is one steady colour: the basemap's park / national forest / landcover / landuse / building / aeroway fills are not drawn (water, roads, borders and labels stay)
 for (const L of style.layers) if ((L.type === "fill" || L.type === "fill-extrusion") && L["source-layer"] !== "water") L.layout = Object.assign(L.layout || {}, { visibility: "none" });
+// 12-27: download the basemap and places early, but measure the map only after the parent has set its final layout.
+// Otherwise the early iframe fits the map and plans labels for a larger, temporary area (especially on phones).
+if (!frame) {
+  let gated = false;
+  try { gated = parent !== window && !!parent.__zoomLayoutGate; } catch (e) {}
+  if (gated) await new Promise(ok => {
+    let finished = false, timer = null;
+    const done = () => { if (finished) return; finished = true; clearTimeout(timer); clearTimeout(limit); ok(); };
+    const limit = setTimeout(done, 15000);
+    const check = () => {
+      if (finished) return;
+      clearTimeout(timer);
+      try {
+        if (parent.__zoomLayoutReady) {
+          const fe = window.frameElement;
+          if (!fe || (Math.abs(fe.clientWidth - innerWidth) <= 1 && Math.abs(fe.clientHeight - innerHeight) <= 1)) { done(); return; }
+        }
+      } catch (e) { done(); return; }
+      timer = setTimeout(check, 16);
+    };
+    window.__zoomLayoutWake = check;
+    check();
+  });
+}
 const TXT = frame ? (frame === "916" ? 1.65 : 1.5) : 1;
 const PH = !frame && innerWidth < 700 ? 0.62 : 1;   // 12-11 (Benjamin t3966u, smaller again t3967u): phone view outside Studio: town names, numbers and dots smaller, less crowded; Studio frames and desktop unchanged
 if (PH < 1) document.body.classList.add("phone");
@@ -931,6 +955,7 @@ map.on("mouseout", () => { $("tip").style.display = "none"; });
 // ---- Town labels (pilot layout, unchanged: zoom-stable sides, big cities only at continental zoom)
 // 12-27 instant-load perf: attach weather layer & paint first frame immediately on style.load while town layout finishes in parallel
 let townsReady = false, TWN = [], TL = [], TLP = [], APTS = [], PK = {}, UPT = PXPT, PASSLOW = new Map(), RT = { done: false }, ANCH = {}, ZPASS = Math.min(ZTOWN, ZFULL);
+const POI_NAMED = /^(Snoqualmie|Stevens|White|Chinook|Blewett|Wash\/Rainy|Loup Loup|Sherman) Pass$/;
 const ORDER = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
 let TFS = 12.5 * TXT * PH, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns"), PSL = 1, THP = TH, SMK = 0.88;
 const mctx = document.createElement("canvas").getContext("2d");
@@ -995,7 +1020,6 @@ const POI_MAJOR = /^(Snoqualmie|Stevens|White|Chinook|Blewett) Pass$/;
 // lower zoom number than ZTOWN (portrait about 4.8, landscape about 4.4, vs ZTOWN 7.9 / 7.5), so the named passes start at the whole-state view
 // itself: min(ZTOWN, ZFULL). Desktop / Studio unchanged (there ZFULL >= ZTOWN, so ZPASS = ZTOWN).
 ZPASS = Math.min(ZTOWN, ZFULL);
-const POI_NAMED = /^(Snoqualmie|Stevens|White|Chinook|Blewett|Wash\/Rainy|Loup Loup|Sherman) Pass$/;
 for (const t of TWN) if (t.poi === "pass" || t.poi === "peak") t.pz = POI_NAMED.test(t.n) ? ZPASS : t.poi === "peak" || POI_MAJOR.test(t.n) ? ZTOWN + 0.4 : ZTOWN + 1.3;
 for (const t of TWN) { if (t.poi === "pass" || t.poi === "peak") t.fz = t.pz; else if (!t.poi && !t.sm && !t.us && !MAJOR(t)) t.fz = Math.max(t.fz || 0, ZTOWN); }
 TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
@@ -1140,7 +1164,20 @@ async function layoutTownsAsync() {
   }
 }
 const dAnchor = "{" + Object.entries(ANCH).map(([k, f]) => JSON.stringify(k) + ":" + f.toString()).join(",") + "}";
-// Opening hour is prepared immediately by onMapLoad() -> apply(z); background prefetch starts right after first paint.
+// Prepare the next hours in workers as soon as the opening hour is ready, while the basemap and labels finish.
+if (!frame && !matchMedia("(pointer: coarse)").matches) {
+  apiReadyP.then(async a => {
+    try {
+      const z0 = a.state(), md0 = z0 && a.model(z0.run);
+      if (!md0 || !a.work || !a.work.enabled() || !(md0.gnx * md0.gny > 400000)) return;
+      await bundleFor(z0, true);
+      const now = a.state();
+      if (!now || now.run !== z0.run || now.pid !== z0.pid) return;
+      const fs0 = a.steps(now.run), i0 = fs0.indexOf(now.f);
+      for (let d = 1; d <= 3 && i0 >= 0 && i0 + d < fs0.length; d++) bundleFor(Object.assign({}, now, { f: fs0[i0 + d] }), false).catch(() => {});
+    } catch (e) { /* the normal map load will prepare the hours */ }
+  });
+}
 await layoutTownsAsync();
 // 12-16 (Benjamin: Snoqualmie Pass on Zoomable at the state view): Snoqualmie sits between the Seattle / Bellevue / Kent labels, so collision kept it off until zoom 6.3.
 // From the state view (ZTOWN) it shows with the other passes.

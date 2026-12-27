@@ -772,6 +772,33 @@ async function boot() {
   addEventListener("keydown", e => { if (e.key === "Escape") mgClose(); if (MG.open) return;
     if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const tg = e.target; if (tg && tg.id === "step") e.preventDefault(); if (/^(INPUT|SELECT|TEXTAREA)$/.test((tg && tg.tagName) || "") && tg.id !== "step" && tg.type !== "checkbox") return; stepKey(e.key, e.repeat); } });
   if (S.zoomable) zoomSet(true);
+  // Size the map before the early Zoomable iframe plans its camera and labels; start the opening hour now as well.
+  if (window.__zoomLayoutGate && !window.__zoomLayoutReady) {
+    try {
+      if (zoomLite()) {
+        const V_ = (VIEWS() || {})[S.view] || rrfsMenuViews()[S.view], cv_h = $("map");
+        if (V_ && V_.fig && cv_h) {
+          const [LW_, LH_] = V_.fig;
+          if (cv_h._lw !== LW_ || cv_h._lh !== LH_ || !cv_h.width) { cv_h.width = LW_; cv_h.height = LH_; cv_h._lw = LW_; cv_h._lh = LH_; cv_h._rs = 1; }
+          fitPhone();
+        }
+        const st_ = S.runs[S.run] && S.runs[S.run].steps[S.i];
+        if (st_) {
+          const run0 = S.run, pid0 = S.prod, i0 = S.i;
+          productFields(run0, pid0, st_.f).then(() => {
+            // Decode a few neighboring hours while the basemap finishes, so the first scrub does not wait for decoding.
+            if (!zoomLite() || S.run !== run0 || S.prod !== pid0 || zFirstPaint) return;
+            const R0 = S.runs[run0], n0 = phoneZoomLite() ? 1 : 3;
+            for (let d = 1; d <= n0; d++) {
+              const nx = R0.steps[i0 + d];
+              if (nx) productFields(run0, pid0, nx.f).catch(() => {});
+            }
+          }).catch(() => {});
+        }
+      }
+    } catch (e) { /* the normal draw reports errors and sizes the map */ }
+    releaseZoomLayout();
+  }
   await draw(); loadNote(); setInterval(refreshPartial, 60e3);
   // ?mg= / ?obs= open the panel once (meteograms page "Pass Forecaster" tab links to ./?mg=pass) and are then dropped from the
   // address: they used to stay in it after Close, so every reload / iOS tab restore / shared link reopened Pass Forecaster
@@ -853,10 +880,44 @@ function earlyFetch(url, opts) {
   const EF = window.__earlyFetch;
   if (EF) {
     const k = String(url).replace(/^\//, "");
-    if (EF[url]) { const p = EF[url]; delete EF[url]; return p; }
-    if (EF[k]) { const p = EF[k]; delete EF[k]; return p; }
+    const key = EF[url] ? url : EF[k] ? k : null;
+    if (key) {
+      const p = EF[key]; delete EF[key];
+      // An early request is only reusable if it fetched the same resource as the viewer requested.
+      return Promise.resolve(p).then(r => {
+        if (!r) return fetch(url, opts);
+        const want = new URL(pvU(String(url)), document.baseURI).href;
+        if (r.url && r.url !== want && new URL(r.url).pathname !== new URL(want).pathname) return fetch(url, opts);
+        if (r.ok && /\.json(?:$|\?)/.test(String(url)) && /text\/html/i.test(r.headers.get("content-type") || "")) return fetch(url, opts);
+        return r;
+      }, () => fetch(url, opts));
+    }
   }
   return fetch(url, opts);
+}
+// Download only the compressed neighboring hours while the opening hour decodes and paints.
+// Decoding stays on the normal schedule, and getPixels consumes these same requests without downloading twice.
+function fetchOpeningNeighbors(run) {
+  if (!zoomLite() || run !== S.run) return;
+  const R_ = S.runs[run], P = PRODS()[S.prod];
+  if (!R_ || !R_.steps || !P) return;
+  const EF = window.__earlyFetch || (window.__earlyFetch = {});
+  const n = phoneZoomLite() ? 2 : 3, urls = new Set();
+  for (let d = 1; d <= n; d++) {
+    const st = R_.steps[S.i + d];
+    if (!st) break;
+    for (const name of P.fields) {
+      if (st.ranges && st.ranges[name]) urls.add(fieldURL(run, name, st.f)[0]);
+    }
+  }
+  for (const u of [...urls].slice(0, phoneZoomLite() ? 4 : 6)) {
+    if (pixCache.has(u) || EF[u]) continue;
+    const p = fetch(u, { priority: "auto" });
+    p.catch(() => {});
+    EF[u] = p;
+    // Release unused speculative responses if the visitor switches model or product.
+    setTimeout(() => { if (EF[u] === p) delete EF[u]; }, 30000);
+  }
 }
 function saveSpecHint(run, pid, f, pngUrl) {
   try {
@@ -1724,6 +1785,10 @@ function getPixels(url, meta = null, spec = null) {   // one fetch + decode per 
       for (let i = 0; i < 4; i++) { try { const fo = i ? { cache: "reload", priority: isActive ? "high" : "low" } : { priority: isActive ? "high" : "low" }; r = await (i ? fetch(url, fo) : earlyFetch(url, fo)); if (r.ok || r.status === 404) break; fe = new Error(`${url}: HTTP ${r.status}`); } catch (e) { fe = e; r = null; } await new Promise(res => setTimeout(res, 300 * 2 ** i)); }   // 12-10: retry with backoff (404 = no such hour, no retry)
       if (!r) throw fe; if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
       blob = await r.blob(); t1 = performance.now();
+      if (isActive && !S.earlyNeighbors) {
+        S.earlyNeighbors = true;
+        try { fetchOpeningNeighbors(meta.run); } catch (e) { /* normal preloading will fetch them */ }
+      }
     } finally {
       if (isActive) S.activeFetches = Math.max(0, (S.activeFetches || 1) - 1);
     }
@@ -2773,7 +2838,7 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
       .then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null))
       .then(() => setTimeout(next, 0), () => setTimeout(next, 0));   // yield a macrotask between preloaded hours so rAF stays 60fps
   };
-  const conc = phoneZoomLite() ? 2 : huge ? 2 : 3;
+  const conc = phoneZoomLite() ? 2 : huge ? 3 : 4;
   for (let c = 0; c < conc; c++) next();   // 12-27 perf: 2 on huge CONUS grids (2-3.3 MB/hr) so jumps get instant pipe, 3 on standard grids, 2 on phone Zoomable
 }
 
@@ -4486,7 +4551,11 @@ async function bench() {
 function showErr(e) { let p = document.getElementById("err"); if (!p) { p = document.createElement("pre"); p.id = "err"; p.style.cssText = "color:#f88;white-space:pre-wrap"; document.body.appendChild(p); } p.textContent = String(e && e.message || e); }
 addEventListener("error", e => { if (e.error) showErr(e.error); });
 addEventListener("unhandledrejection", e => { showErr(e.reason); });
-boot().catch((e) => showErr(e));
+function releaseZoomLayout() {
+  window.__zoomLayoutReady = true;
+  try { for (const f of zoomFrames()) { const w = f.contentWindow; if (w && w.__zoomLayoutWake) w.__zoomLayoutWake(); } } catch (e) {}
+}
+boot().catch((e) => { releaseZoomLayout(); showErr(e); });
 
 // ---- Observations (old site's live obs module, unchanged: browser-drawn from NWS/IEM + Environment Canada, loaded on first open)
 let obsLoad = null;
@@ -4512,7 +4581,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261227perf1";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261227perf2";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
