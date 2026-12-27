@@ -609,23 +609,27 @@ async function boot() {
   if (Q.get("embed") && "ResizeObserver" in window) new ResizeObserver(() => cmpBox()).observe($("wrap"));
   if (Q.get("slim")) {
     let lh = 0; new ResizeObserver(() => { const h = cslimH(); if (Math.abs(h - lh) > 2 && parent !== window) { lh = h; parent.postMessage({ wx: "size", id: Q.get("id"), h }, "*"); } }).observe(document.body); }
-  // 10-29: manifest, fonts and the shown run's run.json in parallel; other runs load when picked
-  PV = await fetch("pdata/manifest_pv.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).catch(() => null);
+  // 12-27 instant-load perf: fetch manifest_pv, manifest, studio_ifsw and all static configs in ONE parallel batch (reusing <head> early fetches); never block run.json on fonts
+  try { document.fonts.load("800 20px Montserrat"); document.fonts.load("500 12px Montserrat"); } catch (e) {}
+  const [pvRes, rawMan, sv, vf, wv, ap, px, sx] = await Promise.all([
+    earlyFetch("pdata/manifest_pv.json", { cache: "no-cache", priority: "high" }).then(r => r.ok ? r.json() : null).catch(() => null),
+    readJSON(DATA + "manifest.json", { cache: "no-cache", priority: "high" }),
+    fetch(DATA + "static/studio_views.json", { cache: "default" }).then(r => r.ok ? r.json().catch(() => null) : null, () => null),
+    fetch(DATA + "static/view_fixes.json", { cache: "default" }).then(r => r.ok ? r.json().catch(() => null) : null, () => null),
+    fetch(DATA + "static/wave_views.json", { cache: "default" }).then(r => r.ok ? r.json().catch(() => null) : null, () => null),
+    fetch("slayers/static/town_airports.json", { cache: "default" }).then(r => r.ok ? r.json().catch(() => null) : null, () => null),
+    fetch("slayers/static/wa_pass_extras.json", { cache: "default" }).then(r => r.ok ? r.json().catch(() => null) : null, () => null),
+    fetch("slayers/static/studio_ifsw.json", { cache: "default" }).then(r => r.ok ? r.json().catch(() => null) : null, () => null),
+    fetch("slayers/static/views_pnwtw.json", { cache: "default" }).then(r => r.ok ? r.json().catch(() => null) : null, () => null).then(j => { SITE_VIEWS = j; }),
+    Q.get("studio") ? fetch("slayers/static/wawide_s2.json", { cache: "default" }).then(r => r.ok ? r.json().catch(() => null) : null, () => null).then(j => { WAWIDE_S2 = j; }) : null
+  ]);
+  PV = pvRes;
   if (PV) PV.re = new RegExp(`^(runs/(${Object.keys(PV.models).join("|")})/|static/(x2/)?(lut|key)_(${Object.keys(PV.models).join("|")})_${PV.static_re ? "|" + PV.static_re : ""})`);   // 11-26: static_re = extra preview-only static files (base / towns / labels of views only a preview model has)
-  const [man, sv, vf, wv, ap, px] = await Promise.all([readJSON(DATA + "manifest.json", { cache: "no-cache" }).then(pvMerge),
-                                   fetch(DATA + "static/studio_views.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
-                                   fetch(DATA + "static/view_fixes.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
-                                   fetch(DATA + "static/wave_views.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
-                                   fetch("slayers/static/town_airports.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
-                                   fetch("slayers/static/wa_pass_extras.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null),
-                                   fetch("slayers/static/views_pnwtw.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null).then(j => { SITE_VIEWS = j; }),
-                                   document.fonts.load("800 20px Montserrat"), document.fonts.load("500 12px Montserrat"),
-                                   Q.get("studio") ? fetch("slayers/static/wawide_s2.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null).then(j => { WAWIDE_S2 = j; }) : null]);
+  const man = pvMerge(rawMan);
   if (ap && ap.towns) TOWN_AIRPORTS = ap.towns;
   WA_PASS_EXTRAS = px;
   if (PV && PV.studio && sv) Object.assign(sv.models || (sv.models = {}), PV.studio);   // 11-03 preview supplement: Studio wide view
-  { const sx = await fetch("slayers/static/studio_ifsw.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null, () => null);   // 12-01 (t3515u): Studio wide view of the experimental ECMWF swell (shipped with the site: no studio_views.json write)
-    if (sx && sx.models && sv) for (const k of Object.keys(sx.models)) if (!(sv.models || (sv.models = {}))[k]) sv.models[k] = sx.models[k]; }
+  if (sx && sx.models && sv) for (const k of Object.keys(sx.models)) if (!(sv.models || (sv.models = {}))[k]) sv.models[k] = sx.models[k];
   S.man = addStudioViews(waveViews(viewFixes(applyWaPassExtras(mergeRunsX(siteViews(man, SITE_VIEWS)), WA_PASS_EXTRAS), vf), wv), sv);
   // runs: "model/cycle", newest first per model; models in a fixed order
   const order = ["hrrr", "rrfs", "rrfsna", "nbm", "gfs", "ifs", "ifs9", "aifs", "eps", "aens", "aensm", "epsm", "gfsw", "oisst", "sla", "ifsw"].filter(m => S.man.models[m] && (S.man.runs[m] || []).length);
@@ -758,7 +762,7 @@ async function boot() {
   sl.addEventListener("pointerdown", () => { S.dragging = true; });
   sl.addEventListener("touchstart", () => { S.dragging = true; }, { passive: true });
   for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel", "change"]) sl.addEventListener(ev, endDrag);
-  sl.oninput = e => { const v = +e.target.value; if (v === S.i) return; S.scrubAt = performance.now(); S.i = v; draw(); };
+  sl.oninput = e => { const v = +e.target.value; if (v === S.i) return; S.scrubAt = performance.now(); if (S.pre && Math.abs(v - (S.pre.i || 0)) > 3) S.pre.cancel = true; S.i = v; draw(); };
   $("prev").onclick = () => go(-1); $("next").onclick = () => go(1);
   $("play").onclick = () => { if (S.timer) { clearInterval(S.timer); S.timer = null; $("play").textContent = "Play"; }
                               else { S.timer = setInterval(() => go(1, true), 250); $("play").textContent = "Stop"; } };
@@ -845,8 +849,27 @@ async function onCompareMsg(e) {
     st.forEach((x, k) => { if (Math.abs(Date.parse(x.valid) - vt) < Math.abs(Date.parse(st[b].valid) - vt)) b = k; }); S.i = b; $("step").value = b; }
   cmpEcho = !lead; draw(); loadNote();
 }
+function earlyFetch(url, opts) {
+  const EF = window.__earlyFetch;
+  if (EF) {
+    const k = String(url).replace(/^\//, "");
+    if (EF[url]) { const p = EF[url]; delete EF[url]; return p; }
+    if (EF[k]) { const p = EF[k]; delete EF[k]; return p; }
+  }
+  return fetch(url, opts);
+}
+function saveSpecHint(run, pid, f, pngUrl) {
+  try {
+    if (!run || !pngUrl) return;
+    const m = run.split("/")[0], raw = localStorage.getItem("wx:spec"), sp = raw ? JSON.parse(raw) : {};
+    const rec = { run, f, runUrl: (DATA + "runs/" + run + "/" + runFile(run)).replace(/^\//, ""), pngUrl: String(pngUrl).replace(/^\//, "") };
+    sp[m + "|" + pid] = rec;
+    if (pid === "t2m" || !sp[m]) sp[m] = rec;
+    localStorage.setItem("wx:spec", JSON.stringify(sp));
+  } catch (e) {}
+}
 async function readJSON(url, opts) {
-  const r = await fetch(url, opts), text = await r.text();
+  const r = await earlyFetch(url, opts), text = await r.text();
   if (!r.ok) { const err = new Error(url + ": HTTP " + r.status + (text && text.length < 80 ? " " + JSON.stringify(text) : "")); err.status = r.status; err.url = url; throw err; }
   try { return JSON.parse(text); }
   catch (e) { const err = new Error(url + ": response is not JSON"); err.status = r.status; err.url = url; throw err; }
@@ -1693,9 +1716,17 @@ function getPixels(url, meta = null, spec = null) {   // one fetch + decode per 
   if (pixCache.has(url)) return cacheHit(pixCache, url);
   const p = (async () => {
     const t0 = performance.now(); let r = null, fe = null;
-    for (let i = 0; i < 4; i++) { try { r = await fetch(url, i ? { cache: "reload" } : undefined); if (r.ok || r.status === 404) break; fe = new Error(`${url}: HTTP ${r.status}`); } catch (e) { fe = e; r = null; } await new Promise(res => setTimeout(res, 300 * 2 ** i)); }   // 12-10: retry with backoff (404 = no such hour, no retry)
-    if (!r) throw fe; if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-    const blob = await r.blob(), t1 = performance.now();
+    const curSt = S.run && S.runs[S.run] && S.runs[S.run].steps && S.runs[S.run].steps[S.i];
+    const isActive = !!(meta && meta.run === S.run && curSt && curSt.f === meta.f);
+    if (isActive) { S.activeFetches = (S.activeFetches || 0) + 1; if (S.i === 0) saveSpecHint(S.run, S.prod, meta.f, url); }
+    let blob, t1;
+    try {
+      for (let i = 0; i < 4; i++) { try { const fo = i ? { cache: "reload", priority: isActive ? "high" : "low" } : { priority: isActive ? "high" : "low" }; r = await (i ? fetch(url, fo) : earlyFetch(url, fo)); if (r.ok || r.status === 404) break; fe = new Error(`${url}: HTTP ${r.status}`); } catch (e) { fe = e; r = null; } await new Promise(res => setTimeout(res, 300 * 2 ** i)); }   // 12-10: retry with backoff (404 = no such hour, no retry)
+      if (!r) throw fe; if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+      blob = await r.blob(); t1 = performance.now();
+    } finally {
+      if (isActive) S.activeFetches = Math.max(0, (S.activeFetches || 1) - 1);
+    }
     const decodeMain = async () => {
       const bm = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
       const w = bm.width, h = bm.height;
@@ -2335,13 +2366,6 @@ async function pump() {
     if (!fast) {
       if (S.zoomable) {
         zoomSync();
-        if (!Q.get("studio") && !Q.get("embed") && !phoneZoomLite() && WX_WORK.enabled() && !S.zSettling && S.zKey !== zk) {
-          const r0 = S.run, p0 = S.prod, i0 = S.i, st0 = S.runs[r0] && S.runs[r0].steps[i0];
-          const gr0 = S.runs[r0] && S.runs[r0].grid;
-          if (st0 && gr0 && gr0.nx * gr0.ny > 400000) productFields(r0, p0, st0.f).then(() => {
-            if (S.zoomable && S.run === r0 && S.prod === p0 && S.i === i0) preload(r0, p0, i0);
-          }, () => {});
-        }
       }
       S.zSettling = S.zFull && zk === S.zKey;
       S.zFull = false; try { await render(lite); } finally { S.zSettling = false; } S.zKey = zk;
@@ -2411,9 +2435,9 @@ async function render(lite) {
   const run = S.run, vid = S.view, pid = S.prod, Rrun = S.runs[run];
   if (!Rrun || !Rrun.steps || !Rrun.steps[S.i]) { showErr(new Error("No forecast hours are available for " + (run || "this run") + ".")); return; }
   const step = Rrun.steps[S.i], f = step.f;
-  // 12-18 phone perf: on a phone the hidden regular map under Zoomable is not loaded or drawn (base / towns / lookup table, full redraw).
+  // 12-27 instant-load perf: in Zoomable (desktop and phone, outside Studio/embed/recording), do not download or render the hidden regular map underneath.
   // The Zoomable map gets the same hour through zoomSync. Leaving Zoomable draws the regular map normally.
-  if (phoneZoomLite() && zoomFrames().length && !window.__vjNoJump) {
+  if (zoomLite() && zoomFrames().length && !window.__vjNoJump) {
     let ok = true; try { await productFields(run, pid, f); } catch (e) { ok = false; }
     if (ok) {
       if (seq !== drawSeq) return;
@@ -2717,12 +2741,13 @@ function drawCredit(ctx, st, pid, P, LW, LH, towns) {
 const cv_ = () => $("map");
 
 // 12-18 phone perf: phones (touch, short side under 500 px) showing Zoomable outside Studio
-const phoneZoomLite = () => S.zoomable && !Q.get("studio") && !Q.get("embed") && matchMedia("(pointer: coarse)").matches && Math.min(innerWidth, innerHeight) < 500;
+const zoomLite = () => S.zoomable && !Q.get("studio") && !Q.get("embed");
+const phoneZoomLite = () => zoomLite() && matchMedia("(pointer: coarse)").matches && Math.min(innerWidth, innerHeight) < 500;
 let zFirstPaint = false, zHeldPre = null;
 window.__zoomFirstPaint = () => { if (zFirstPaint) return; zFirstPaint = true; const h = zHeldPre; zHeldPre = null; if (h && S.zoomable) preload(h[0], h[1], h[2]); };
-function preload(run, pid, i) {   // next 6 steps first, then the rest of the run, 3 at a time
-  // 12-18 phone perf: on a phone in Zoomable the whole-run download waits until the first Zoomable frame is painted, then runs 2 at a time
-  if (phoneZoomLite() && !zFirstPaint) { zHeldPre = [run, pid, i]; if (!preload._t) preload._t = setTimeout(() => { preload._t = null; window.__zoomFirstPaint(); }, 12000); return; }
+function preload(run, pid, i) {   // next 6 steps first, then the rest of the run
+  // 12-27 instant-load perf: in Zoomable (desktop + phone) hold whole-run preload until the first Zoomable frame is painted
+  if (zoomLite() && !zFirstPaint) { zHeldPre = [run, pid, i]; if (!preload._t) preload._t = setTimeout(() => { preload._t = null; window.__zoomFirstPaint(); }, 4000); return; }
   const steps = S.runs[run].steps, order = [];
   { const seen = new Set([i]), add = j => { j = (j % steps.length + steps.length) % steps.length; if (!seen.has(j)) { seen.add(j); order.push(j); } };   // 12-10: both directions first (scrubbing back is as quick as forward)
     const grid_ = S.runs[run] && S.runs[run].grid;
@@ -2735,20 +2760,21 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
       for (let d = 3; d <= 12; d++) add(i - d * dir);
     } else for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); }
     for (let d = 13; d < steps.length; d++) add(i + d); for (let d = 13; d < steps.length; d++) add(i - d); }
-  if (S.pre) S.pre.cancel = true; const job = S.pre = { cancel: false };
+  if (S.pre) S.pre.cancel = true; const job = S.pre = { cancel: false, i };
   const G_ = S.runs[run] && S.runs[run].grid, huge = !!(G_ && G_.nx * G_.ny > 600000);
   let k = 0;
   const next = () => {
     if (job.cancel || k >= order.length) return;
-    const aheadInWorker = huge && WX_WORK.enabled() && !phoneZoomLite() && k < 8;
-    if (!aheadInWorker && performance.now() - (S.scrubAt || 0) < 250) { setTimeout(next, 120); return; }   // 12-26 perf: yield bandwidth + main thread during active scrubbing
+    if ((S.activeFetches || 0) > 0) { setTimeout(next, 50); return; }   // 12-27 perf: never compete with an active frame fetch or timeline jump
+    const aheadInWorker = huge && WX_WORK.enabled() && !phoneZoomLite() && k < 6;
+    if (!aheadInWorker && performance.now() - (S.scrubAt || 0) < 220) { setTimeout(next, 90); return; }   // 12-26 perf: yield bandwidth + main thread during active scrubbing
     const f = steps[order[k++]].f;
     productFields(run, pid, f)
       .then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null))
       .then(() => setTimeout(next, 0), () => setTimeout(next, 0));   // yield a macrotask between preloaded hours so rAF stays 60fps
   };
-  const conc = phoneZoomLite() ? 2 : huge ? 3 : 4;
-  for (let c = 0; c < conc; c++) next();   // 12-26 perf: 3 on huge CONUS grids (2 MB/PNG), 4 on standard grids, 2 on phone Zoomable
+  const conc = phoneZoomLite() ? 2 : huge ? 2 : 3;
+  for (let c = 0; c < conc; c++) next();   // 12-27 perf: 2 on huge CONUS grids (2-3.3 MB/hr) so jumps get instant pipe, 3 on standard grids, 2 on phone Zoomable
 }
 
 // Gust display integers (t3424u, same 11-08 caution rule as obs gust maps): floor of the
@@ -4486,7 +4512,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed.html?v=20261226perf3";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261227perf1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);

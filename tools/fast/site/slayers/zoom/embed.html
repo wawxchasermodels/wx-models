@@ -1,6 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta name="robots" content="noindex,nofollow"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Zoomable map</title>
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+<link rel="preload" href="https://tiles.openfreemap.org/styles/positron" as="fetch" crossorigin>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <!-- 12-09 (Benjamin t3779u/t3780u): the zoomable map drawn INSIDE the site's own map page / Studio frames. No menus or hour controls of its own:
      the page around it (index.html / studio.html top bar) picks model, run, product and hour. -->
@@ -125,5 +127,5 @@ body.phone #towns .tw.poi-beach .lab,body.phone #towns .tw.poi-park .lab{-webkit
   const clear = setInterval(() => { if (window.__zoomReady) { clearInterval(clear); const m = document.getElementById("msg"); if (m && m.dataset.why) { m.style.display = "none"; delete m.dataset.why; } try { sessionStorage.removeItem("zoom:bootretry"); } catch (e) {} } }, 1000);
 })();
 </script>
-<script type="module" src="embed.js?v=20261226perf3"></script>
+<script type="module" src="embed.js?v=20261227perf1"></script>
 </body></html>

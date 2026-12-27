@@ -7,7 +7,16 @@
 import * as maplibregl from "./vendor/maplibre-gl.mjs";
 const Q = new URLSearchParams(location.search), frame = Q.get("frame"), $ = id => document.getElementById(id);
 if (frame === "169" || frame === "916") document.body.classList.add("f" + frame);
-const API = await new Promise(ok => { const t = () => { try { const a = parent !== window && parent.__zoomAPI; if (a && a.state()) return ok(a); } catch (e) { /* parent not ready */ } setTimeout(t, 120); }; t(); });
+let API = null;
+function syncAPI() {
+  if (API) return API;
+  try { const a = parent !== window && parent.__zoomAPI; if (a) API = a; } catch (e) {}
+  return API;
+}
+const apiReadyP = new Promise(ok => {
+  const t = () => { const a = syncAPI(); if (a && a.state()) return ok(a); setTimeout(t, 20); };
+  t();
+});
 // 12-10 (Benjamin: roads / towns / model data "refuse to load sometimes in Studio"): every data fetch retries with backoff and a timeout, so one slow or dropped
 // request can never leave a frame empty. (A request that hangs used to stall the whole module; the map's load event could also fire before its listener existed.)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -81,6 +90,9 @@ function seaSampleAt(G, F, la, lo, maxD2 = 2.26) {   // wave products: bilinear 
   return v;
 }
 // ---- basemap (same tuning as the pilot)
+// 12-27 instant-load perf: start place JSON fetches in parallel with the basemap style (they do not block first weather paint)
+const townsDataP = Promise.all([fj("data/towns.json"), fj("data/places.json"),
+  fj("data/places_more.json" + RDV).catch(() => ({ places: [] })), fj("data/places_us.json" + RDV).catch(() => ({ places: [] }))]);
 const style = await fj("https://tiles.openfreemap.org/styles/positron");
 for (const L of style.layers) {
   if (L.type === "symbol" && /^label_(city|city_capital|town|village|other)$/.test(L.id)) L.layout = Object.assign(L.layout || {}, { visibility: "none" });
@@ -423,8 +435,9 @@ function prefetch(z) {
       } }
   }, API.work && API.work.enabled() && CUR.G && CUR.G.w * CUR.G.h > 400000 ? 0 : 90);
 }
+let startRoadsOnce = null;
 async function apply(z) {
-  if (!z) return; const key = bkey(z); if (key === CUR.key && GL.ready) { header(z); return; }
+  if (!z) return; if (!syncAPI()) await apiReadyP; const key = bkey(z); if (key === CUR.key && GL.ready) { header(z); return; }
   const my = ++applySeq; pfJob++;   // newest request wins; a prefetch in flight stops (it restarts from the new hour once this one is on screen)
   lastApplyT = performance.now(); if (lastF !== null && z.f !== lastF && CUR.z && CUR.z.pid === z.pid && CUR.z.run === z.run) lastDir = z.f > lastF ? 1 : -1; lastF = z.f;
   const md = API.model(z.run), P = API.prod(z.run, z.pid);
@@ -470,7 +483,7 @@ async function apply(z) {
   header(z); setTownNumbers(); map.triggerRepaint();
   window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, grid: md.grid, w: G.w, h: G.h, mate: mate ? mate.run + " F+" + mate.f : null, ready: true };
   window.__zoomCommit = { f: z.f, key, t: performance.now() };   // test hook: what the screen shows and when it was switched
-  try { requestAnimationFrame(() => { try { parent.__zoomFirstPaint && parent.__zoomFirstPaint(); } catch (e) {} }); } catch (e) {}   // 12-18 phone perf: the page can start the background run download after the first frame
+  try { requestAnimationFrame(() => { try { parent.__zoomFirstPaint && parent.__zoomFirstPaint(); } catch (e) {} if (startRoadsOnce) { const fn = startRoadsOnce; startRoadsOnce = null; const waitIdle = () => { if (performance.now() - lastApplyT < 350) setTimeout(waitIdle, 200); else fn(); }; setTimeout(waitIdle, 350); } }); } catch (e) {}   // 12-27 perf: start background preload & roads right after first weather frame paints
   prefetch(z);
 }
 
@@ -916,10 +929,36 @@ map.on("mousemove", e => {
 map.on("mouseout", () => { $("tip").style.display = "none"; });
 
 // ---- Town labels (pilot layout, unchanged: zoom-stable sides, big cities only at continental zoom)
-// 12-18 phone perf: the four place files are fetched together instead of one after the other (same data, same order below)
-const [TWNJ, POISJ, MOREJ, USPJ] = await Promise.all([fj("data/towns.json"), fj("data/places.json"),
-  fj("data/places_more.json" + RDV).catch(() => ({ places: [] })), fj("data/places_us.json" + RDV).catch(() => ({ places: [] }))]);
-const TWN = TWNJ.towns;
+// 12-27 instant-load perf: attach weather layer & paint first frame immediately on style.load while town layout finishes in parallel
+let townsReady = false, TWN = [], TL = [], TLP = [], APTS = [], PK = {}, UPT = PXPT, PASSLOW = new Map(), RT = { done: false }, ANCH = {}, ZPASS = Math.min(ZTOWN, ZFULL);
+const ORDER = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
+let TFS = 12.5 * TXT * PH, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns"), PSL = 1, THP = TH, SMK = 0.88;
+const mctx = document.createElement("canvas").getContext("2d");
+const tw = (txt, wt) => { mctx.font = `${wt} ${TFS}px Montserrat, system-ui, sans-serif`; return mctx.measureText(txt).width; };
+const codeOfLow = (o, z) => (o.lowCode && z < 4.6 - 1e-6) ? o.lowCode : o.code;
+const passLowCode = (t, z) => { const L = PASSLOW.get(t); if (!L) return null; for (const [z0, c] of L) if (z >= z0 - 1e-6) return c; return null; };
+let buildTLP = () => [];
+const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = true;
+  map.addLayer(layer, firstAbove);
+  map.addLayer({ id: "shore", type: "line", source: "openmaptiles", "source-layer": "water", paint: { "line-color": "#1f2329", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.6, 10, 1.4], "line-opacity": 0.85 } }, firstAbove);
+  try { map.moveLayer("shore", style.layers.find(L => /^(highway|tunnel|boundary)/.test(L.id)).id); } catch (e) {}
+  map.addSource("iso", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });
+  map.addLayer({ id: "iso-halo", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#ffffff", "line-width": 3 } });
+  map.addLayer({ id: "iso-line", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#15171c", "line-width": 1 } });
+  map.addLayer({ id: "iso-lab", type: "symbol", source: "iso", layout: { "symbol-placement": "line", "symbol-spacing": 420 * TXT, "text-field": ["get", "lab"], "text-font": ["Noto Sans Bold"],
+    "text-size": 11.5 * TXT, "text-keep-upright": true, "text-max-angle": 30, "text-padding": 6 }, paint: { "text-color": "#15171c", "text-halo-color": "#ffffff", "text-halo-width": 1.6 * TXT } });
+  mapLoaded = true;
+  const go = () => { const a = syncAPI(), z = pend || (a && a.state()); if (z) { pend = null; CUR.key = ""; apply(z); } else apiReadyP.then(() => { const z2 = pend || API.state(); pend = null; CUR.key = ""; apply(z2); }); };
+  if (layer.gl) go(); else layer._pending = go;
+  window.__zoomReady = true;
+  if (typeof window.__startRoads === "function") startRoadsOnce = window.__startRoads;
+};
+if (mapIsLoaded || map.isStyleLoaded()) onMapLoad();
+else { map.once("style.load", onMapLoad); map.once("load", onMapLoad); const kick = setInterval(() => { if (onMapLoad.done) clearInterval(kick); else if (mapIsLoaded || map.isStyleLoaded()) onMapLoad(); }, 400); }
+
+const townsInitP = (async () => {
+const [TWNJ, POISJ, MOREJ, USPJ] = await townsDataP;
+TWN = TWNJ.towns;
 // 12-10 (Benjamin: Vancouver, Kennewick, Richland, Pasco, Bremerton, Centralia must show at the WA view): the Tri-Cities label is replaced by its three towns (each on its own side of the
 // dot so they do not overlap), Bremerton and Centralia (Chehalis moves below it) are reference towns, and any town of 100,000+ is a main town (it also shows at the regional view when it has room, biggest first).
 for (const t of TWN) {
@@ -955,29 +994,27 @@ const POI_MAJOR = /^(Snoqualmie|Stevens|White|Chinook|Blewett) Pass$/;
 // 12-17 (Benjamin, phone: "On the phone I need to zoom it this far for a pass to show up"): on a phone the whole-state opening view is at a much
 // lower zoom number than ZTOWN (portrait about 4.8, landscape about 4.4, vs ZTOWN 7.9 / 7.5), so the named passes start at the whole-state view
 // itself: min(ZTOWN, ZFULL). Desktop / Studio unchanged (there ZFULL >= ZTOWN, so ZPASS = ZTOWN).
-const ZPASS = Math.min(ZTOWN, ZFULL);
+ZPASS = Math.min(ZTOWN, ZFULL);
 const POI_NAMED = /^(Snoqualmie|Stevens|White|Chinook|Blewett|Wash\/Rainy|Loup Loup|Sherman) Pass$/;
 for (const t of TWN) if (t.poi === "pass" || t.poi === "peak") t.pz = POI_NAMED.test(t.n) ? ZPASS : t.poi === "peak" || POI_MAJOR.test(t.n) ? ZTOWN + 0.4 : ZTOWN + 1.3;
 for (const t of TWN) { if (t.poi === "pass" || t.poi === "peak") t.fz = t.pz; else if (!t.poi && !t.sm && !t.us && !MAJOR(t)) t.fz = Math.max(t.fz || 0, ZTOWN); }
-const TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
+TL = TWN.map((t, id) => Object.assign(t, { id, m: mc(t.lon, t.lat) }));   // every town; one with no value in the current model shows no label
 try { await Promise.race([Promise.all([document.fonts.load("600 12px Montserrat"), document.fonts.load("800 12px Montserrat")]), sleep(2500)]); } catch (e) {}   // 12-10: never wait on the font network forever
-const TFS = 12.5 * TXT * PH, TH = Math.round(TFS * 1.18), tOv = document.getElementById("towns");
+TFS = 12.5 * TXT * PH; TH = Math.round(TFS * 1.18); tOv = document.getElementById("towns");
 // 12-17 (Benjamin, phone): a phone held sideways is wider than 700 px, so it draws desktop-size labels on a map strip only ~195 px tall, and the 8 named
 // passes cannot all fit there clear of the towns. There the pass labels only (towns unchanged) use the phone label size, like phone portrait.
-const PSL = !frame && PH === 1 && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && screen.width > screen.height ? 0.62 : 1;
-const THP = PSL < 1 ? Math.round(TH * PSL) : TH;
+PSL = !frame && PH === 1 && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && screen.width > screen.height ? 0.62 : 1;
+THP = PSL < 1 ? Math.round(TH * PSL) : TH;
 tOv.style.setProperty("--tfs", TFS + "px"); tOv.style.setProperty("--th", TH + "px");
-const mctx = document.createElement("canvas").getContext("2d");
 // 12-09 1:40 PM (Benjamin): passes / peaks = the regular maps' plum triangle (marker 4.6 pt, white edge 0.9 pt, in the same pt scale as the town name 9.5 pt = TFS)
 // drawn ON TOP of the name's outline; beaches / state parks = a smaller, names-only style shown from zoom 8.4. All of them go through the town layout (no-flicker).
-const PK = { pass: { k: 0.842, wt: 600, num: true, tri: true }, peak: { k: 0.842, wt: 700, num: false, tri: true }, beach: { k: 0.78, wt: 600, num: false, tri: false }, park: { k: 0.78, wt: 600, num: false, tri: false } };
-const UPT = PXPT;   // one regular-map point in px at this frame's scale (9:16 2.295, 16:9 1.751, main = stage height / 1050 * 100 / 72)
+PK = { pass: { k: 0.842, wt: 600, num: true, tri: true }, peak: { k: 0.842, wt: 700, num: false, tri: true }, beach: { k: 0.78, wt: 600, num: false, tri: false }, park: { k: 0.78, wt: 600, num: false, tri: false } };
+UPT = PXPT;   // one regular-map point in px at this frame's scale (9:16 2.295, 16:9 1.751, main = stage height / 1050 * 100 / 72)
 tOv.style.setProperty("--upt", UPT + "px");
-const SMK = 0.88;   // the extra tiers' labels are a bit smaller than a town name
+SMK = 0.88;   // the extra tiers' labels are a bit smaller than a town name
 for (const t of TL) { t.o = (t.sm ? 5 : 6) * PH; t.hb = (t.sm ? 3.6 : 4.5) * PH; const pk = t.poi && PK[t.poi]; if (pk) { if (pk.tri) { const tri = 4.6 * UPT; t.o = Math.round((tri / 2 + 0.45 * UPT + 3) * 10) / 10; t.hb = tri / 2 + 0.9; } else { t.o = 6 * PH; t.hb = 3.6 * PH; } } }
-const tw = (txt, wt) => { mctx.font = `${wt} ${TFS}px Montserrat, system-ui, sans-serif`; return mctx.measureText(txt).width; };
-const ANCH = { r: (w, o = 6) => [o, -TH / 2], l: (w, o = 6) => [-o - w, -TH / 2], a: (w, o = 6) => [-w / 2, -(o - 1) - TH], b: (w, o = 6) => [-w / 2, o - 1], ar: (w, o = 6) => [o - 2, -3 - TH], al: (w, o = 6) => [-(o - 2) - w, -3 - TH], br: (w, o = 6) => [o - 2, 3], bl: (w, o = 6) => [-(o - 2) - w, 3], a2: (w, o = 6) => [-w / 2, -(o - 1) - 2 * TH - 2], b2: (w, o = 6) => [-w / 2, o - 1 + TH + 2], a2r: (w, o = 6) => [o - 2, -3 - 2 * TH - 2], a2l: (w, o = 6) => [-(o - 2) - w, -3 - 2 * TH - 2], b2r: (w, o = 6) => [o - 2, 3 + TH + 2], b2l: (w, o = 6) => [-(o - 2) - w, 3 + TH + 2] };
-const ORDER = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
+ANCH = { r: (w, o = 6) => [o, -TH / 2], l: (w, o = 6) => [-o - w, -TH / 2], a: (w, o = 6) => [-w / 2, -(o - 1) - TH], b: (w, o = 6) => [-w / 2, o - 1], ar: (w, o = 6) => [o - 2, -3 - TH], al: (w, o = 6) => [-(o - 2) - w, -3 - TH], br: (w, o = 6) => [o - 2, 3], bl: (w, o = 6) => [-(o - 2) - w, 3], a2: (w, o = 6) => [-w / 2, -(o - 1) - 2 * TH - 2], b2: (w, o = 6) => [-w / 2, o - 1 + TH + 2], a2r: (w, o = 6) => [o - 2, -3 - 2 * TH - 2], a2l: (w, o = 6) => [-(o - 2) - w, -3 - 2 * TH - 2], b2r: (w, o = 6) => [o - 2, 3 + TH + 2], b2l: (w, o = 6) => [-(o - 2) - w, 3 + TH + 2] };
+// ORDER hoisted
 function layoutTowns() {
   const nw = tw("888", 800) * 0.85 + 4;
   for (const t of TL) { const pk = t.poi && PK[t.poi]; t.w = pk ? Math.ceil((tw(t.n, pk.wt) * pk.k + 4 + (pk.num ? nw * pk.k : 0)) * (t.poi === "pass" && POI_NAMED.test(t.n) ? PSL : 1)) : t.sm ? Math.ceil((tw(t.n, 600) + 4 + nw) * (t.k || SMK)) : Math.ceil(tw(t.n, 600) + 4 + nw); t.code = null; t.minZ = Infinity; }
@@ -1103,16 +1140,7 @@ async function layoutTownsAsync() {
   }
 }
 const dAnchor = "{" + Object.entries(ANCH).map(([k, f]) => JSON.stringify(k) + ":" + f.toString()).join(",") + "}";
-// Start preparing the opening hour and the hours after it while the labels are being placed.
-if (!frame && !matchMedia("(pointer: coarse)").matches && API.work && API.work.enabled()) {
-  try {
-    const z0 = API.state(), md0 = z0 && API.model(z0.run);
-    if (md0 && md0.gnx * md0.gny > 400000) {
-      const fs0 = API.steps(z0.run), i0 = fs0.indexOf(z0.f);
-      for (let d = 0; d <= 3 && i0 >= 0 && i0 + d < fs0.length; d++) bundleFor(Object.assign({}, z0, { f: fs0[i0 + d] }), d === 0).catch(() => {});
-    }
-  } catch (e) { /* the normal map load will prepare the hours */ }
-}
+// Opening hour is prepared immediately by onMapLoad() -> apply(z); background prefetch starts right after first paint.
 await layoutTownsAsync();
 // 12-16 (Benjamin: Snoqualmie Pass on Zoomable at the state view): Snoqualmie sits between the Seattle / Bellevue / Kent labels, so collision kept it off until zoom 6.3.
 // From the state view (ZTOWN) it shows with the other passes.
@@ -1121,9 +1149,8 @@ for (const t of TL) if (t.poi === "pass" && t.n === "Snoqualmie Pass" && t.minZ 
 // clear of the labels drawn at the state view (towns keep their placement: passes only take free room, towns are never moved or dropped for a pass).
 // A pass with no clear side takes the side touching the fewest drawn labels. Only frames whose whole-state view is below ZTOWN (phones) change;
 // the side used from the pass's normal zoom on is untouched.
-const PASSLOW = new Map();
-const codeOfLow = (o, z) => (o.lowCode && z < 4.6 - 1e-6) ? o.lowCode : o.code;
-const passLowCode = (t, z) => { const L = PASSLOW.get(t); if (!L) return null; for (const [z0, c] of L) if (z >= z0 - 1e-6) return c; return null; };
+PASSLOW = new Map();
+// codeOfLow / passLowCode hoisted
 if (ZPASS < ZTOWN - 1e-6) {
   const PADL = PH < 1 ? 4.5 : 2.5, THL = TH;
   const bx = (t, code, sc) => { const [dx, dy] = ANCH[code](t.w, t.o); const x = t.m.x * sc, y = t.m.y * sc; return [x + dx - PADL, y + dy - PADL, x + dx + t.w + PADL, y + dy + THL + PADL]; };
@@ -1216,6 +1243,89 @@ if (ZPASS < ZTOWN - 1e-6) {
 // (never the extra-tier duplicates) therefore show from the state-sized switch ZTOWN, the same zoom the other WA towns come in at, so they stay off the regional view.
 // 12-19: disabled stale ZTOWN forcing of Pasco/Richland/Centralia so smaller towns never bypass collision/population priority when ZTOWN falls between sweep steps
 for (const t of TL) if (false && !t.sm && t.req && (t.n === "Pasco" || t.n === "Richland" || t.n === "Centralia")) { if (!t.code) t.code = t.side || "r"; t.minZ = Math.min(t.minZ, ZTOWN); t.lowZ = Math.min(t.lowZ ?? t.minZ, ZTOWN); }
+TLP = buildTLP();
+if (typeof buildAPTS === "function") APTS = buildAPTS();
+townsReady = true;
+setTownNumbers(); placeTowns(); try { phonePassFix(); } catch (e) { RT.done = true; }
+map.triggerRepaint();
+ensureStatePlaces();
+})();
+
+// 12-27 (Benjamin): lazy-load extra Oregon and California towns when zooming into OR or CA (zero bytes on initial WA load)
+const EXTRA_STATE_PACKS = [
+  { key: "or", url: "data/places_or.json?v=20261227perf1", box: [41.9, -124.8, 46.35, -116.4] },
+  { key: "ca", url: "data/places_ca.json?v=20261227perf1", box: [32.4, -124.6, 42.1, -114.0] },
+];
+const extraStateDone = new Set();
+window.__extraPlacesLoaded = {};
+function layoutExtraTowns(rows, box) {
+  if (!rows || !rows.length) return 0;
+  const nw = tw("888", 800) * 0.85 + 4;
+  const cands = rows.map((q, idx) => {
+    const t = Object.assign({ sm: 1, us: 1, extra: 1 }, q, {
+      id: TL.length + idx,
+      m: mc(q.lon, q.lat),
+      o: 5 * PH,
+      hb: 3.6 * PH,
+      fz: (q.fz || 8.5) + AREAADJ,
+      code: null,
+      minZ: Infinity,
+      lowZ: Infinity,
+      lowCode: null,
+    });
+    t.w = Math.ceil((tw(t.n, 600) + 4 + nw) * SMK);
+    return t;
+  }).sort((a, b) => (b.pop || 0) - (a.pop || 0));
+  const SC = z => 512 * Math.pow(2, z), PAD = PH < 1 ? 4.5 : 2.5, steps = [0, 0.5, 1];
+  const boxAt = (t, code, sc) => { const [dx, dy] = ANCH[code](t.w, t.o); const x = t.m.x * sc, y = t.m.y * sc; return [x + dx - PAD, y + dy - PAD, x + dx + t.w + PAD, y + dy + TH + PAD]; };
+  const dotAt = (t, sc) => { const x = t.m.x * sc, y = t.m.y * sc, d = t.hb; return [x - d, y - d, x + d, y + d]; };
+  const hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  const [s0, w0, n0, e0] = box;
+  const placed = TL.filter(t => t.code && t.lat >= s0 - 0.8 && t.lat <= n0 + 0.8 && t.lon >= w0 - 0.8 && t.lon <= e0 + 0.8);
+  const added = [];
+  for (let z = 7.2; z <= 12.51; z += 0.2) {
+    const H = steps.map(k => {
+      const sc = SC(z + k), g = new Map();
+      const add = b => { for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const key = gx * 100003 + gy; (g.get(key) || g.set(key, []).get(key)).push(b); } };
+      for (const t of placed) { add(boxAt(t, t.code, sc)); add(dotAt(t, sc)); }
+      return { sc, g, add };
+    });
+    const near = (h, b) => { for (let gx = Math.floor(b[0] / 128); gx <= Math.floor(b[2] / 128); gx++) for (let gy = Math.floor(b[1] / 128); gy <= Math.floor(b[3] / 128); gy++) { const l = h.g.get(gx * 100003 + gy); if (l) for (const o of l) if (hit(b, o)) return true; } return false; };
+    for (const t of cands) {
+      if (t.code || t.fz > z + 1e-6) continue;
+      for (const c of ORDER) {
+        if (H.every(h => !near(h, boxAt(t, c, h.sc)) && !near(h, dotAt(t, h.sc)))) {
+          t.code = c; t.minZ = z; t.lowZ = z; t.lowCode = c;
+          placed.push(t); added.push(t);
+          for (const h of H) { h.add(boxAt(t, c, h.sc)); h.add(dotAt(t, h.sc)); }
+          break;
+        }
+      }
+    }
+  }
+  if (added.length) {
+    for (const t of added) { TL.push(t); TLP.push(t); }
+    window.__townLayout = TL.filter(t => t.code).length;
+    setTownNumbers(); placeTowns(); map.triggerRepaint();
+  }
+  return added.length;
+}
+function ensureStatePlaces() {
+  if (!townsReady || map.getZoom() < 6.8) return;
+  const b = map.getBounds(), s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
+  for (const pk of EXTRA_STATE_PACKS) {
+    if (extraStateDone.has(pk.key)) continue;
+    const [s0, w0, n0, e0] = pk.box;
+    if (n < s0 || s > n0 || e < w0 || w > e0) continue;
+    extraStateDone.add(pk.key);
+    fj(pk.url, { tries: 4 }).then(j => {
+      const cnt = layoutExtraTowns((j && j.places) || [], pk.box);
+      window.__extraPlacesLoaded[pk.key] = cnt;
+    }, () => { extraStateDone.delete(pk.key); });
+  }
+}
+map.on("moveend", ensureStatePlaces);
+map.on("zoomend", ensureStatePlaces);
 
 // ---- 12-17 (Benjamin t4174u "make sure the keys on products actually have numbers so it is actually useful"): the precip type key
 // ("Precip type (light to heavy)") only named the types (Rain / Snow / Sleet / mix / Freezing rain), and Studio labeled the raw codes
@@ -1539,7 +1649,7 @@ function drawStudioKey() {
   window.__keyInfo = { box: KEYBOX && KEYBOX.slice(), k, s: +s.toFixed(3), cbY: +(cbY * s).toFixed(1), cbW: +(cbW * s).toFixed(1), barH: barH * s, cbS: cbS * s, ticks: (P.ticks || []).slice() };
 }
 
-const TLP = TL.filter(t => t.code);
+buildTLP = () => TL.filter(t => t.code);
 function mkTown(t) {
   const e = document.createElement("div"); e.className = "tw";
   const lab = document.createElement("div"); lab.className = "lab"; lab.style.height = TH + "px";
@@ -1558,7 +1668,7 @@ function mkTown(t) {
 // the airports get their own data points (drawAirportPts). Wave products keep the airport pin sampling.
 const ZDOWNTOWN = new URLSearchParams(location.search).get("downtown") !== "0" && !(window.parent !== window && new URLSearchParams(parent.location.search).get("downtown") === "0");
 const townPt = t => (ZDOWNTOWN && !WAVE.test(CUR.pid || "")) ? [t.lat, t.lon] : [t.sa ?? t.lat, t.so ?? t.lon];
-function setTownNumbers() {
+function setTownNumbers() { if (!townsReady || !syncAPI()) return;
   const P = CUR.P, mode = (P && P.towns) || "numbers", isWave = WAVE.test(CUR.pid || "");
   for (const t of TL) { let txt = "", hide = isWave || mode === "none";
     if (!hide && CUR.G) { const [qa_, qo_] = townPt(t); let v = sampleAt(CUR.G, CUR.F, qa_, qo_, GL.cat);
@@ -1566,14 +1676,14 @@ function setTownNumbers() {
       if (!(v === v)) hide = true; else if (mode === "numbers" && !GL.cat) txt = CUR.pid === "refc" && v < 5 ? "\u2013" : API.fmt(P, v); }
     if (!isWave && t.poi) { hide = false; if (t.poi !== "pass") txt = ""; }   // 12-09 PM: passes / peaks / beaches / parks never drop out for lack of a model value (name only without one; peaks, beaches, parks have no number)
     t.hide = hide; t.val = txt; if (t.el && t.txt !== txt) { t.nv.textContent = txt; t.txt = txt; } }
-  if (typeof setWaveNumbers === "function") setWaveNumbers();
+  if (typeof setWaveNumbers === "function" && window.__waveReady) setWaveNumbers();
   map.triggerRepaint();
 }
 let tzW = 0, tzH = 0, UIR = [], HDR = null;   // HDR: the title block (outside Studio) - no town dot is drawn under it
 function readUI() { const o = map.getContainer().getBoundingClientRect(); { const he = document.querySelector(".hd"); if (!frame && he && he.offsetParent !== null) { const r = he.getBoundingClientRect(); const nh = { l: r.left - o.left - 4, r: r.right - o.left + 4, t: r.top - o.top - 4, b: r.bottom - o.top + 4 }; if (!HDR || Math.abs(HDR.r - nh.r) > 1 || Math.abs(HDR.b - nh.b) > 1) { HDR = nh; try { map.triggerRepaint(); } catch (e) {} } } else HDR = null; } UIR = [".hd", ".maplibregl-ctrl-group"].map(q => document.querySelector(q)).filter(e => e && e.offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }); }
 setInterval(readUI, 1000); addEventListener("resize", readUI); setTimeout(readUI, 0); addEventListener("resize", () => { try { drawStudioKey(); } catch (e) {} });
 function codeOf(t, z) { const rc = rtCode(t, z); if (rc) return rc; if (t.passFrom != null && z < t.passFrom - 1e-6) { const pc = passLowCode(t, z); if (pc) return pc; } return (t.lowCode && z < 4.6 - 1e-6) ? t.lowCode : t.code; }
-function placeTowns() {
+function placeTowns() { if (!townsReady) return;
   const c = map.getContainer(); tzW = c.clientWidth; tzH = c.clientHeight; const z = map.getZoom(), PADE = 4, V = [], taken = [];
   const UIR0 = UIR; if (KEYTOWN.length || LOWUI.length) UIR = UIR.concat(KEYTOWN.concat(LOWUI).map(r => ({ l: r[0], t: r[1], r: r[2], b: r[3] })));   // the on-map key: labels slide clear of it
   for (const t of TLP) {
@@ -1634,9 +1744,9 @@ function placeTowns() {
 // vertical placement of a label of height h instead of TH: side labels stay centred on the marker, labels above keep their bottom edge, labels below their top edge
 const hOf = t => PSL < 1 && t.poi === "pass" && POI_NAMED.test(t.n) ? THP : TH;
 const adjY = (code, h) => h === TH ? 0 : /^(r|l)$/.test(code) ? (TH - h) / 2 : /^(a|ar|al|a2|a2r|a2l)$/.test(code) ? TH - h : 0;
-const RT = { done: false, sides: null, tries: 0, redos: 0, sig: null };
+RT = { done: false, sides: null, tries: 0, redos: 0, sig: null };
 const ORDER_RT = ORDER.concat(["a2", "b2", "a2r", "a2l", "b2r", "b2l"]);
-function phonePassFix() {
+function phonePassFix() { if (!townsReady) return;
   if ((RT.done && !RT.sides) || !(ZPASS < ZTOWN - 1e-6)) return;
   const z = map.getZoom();
   if (Math.abs(z - ZPASS) > 0.05 || !HDR || ++RT.tries > 600) { if (RT.tries > 600) RT.done = true; return; }
@@ -1794,24 +1904,8 @@ window.__townInfo = n => TL.filter(t => t.n === n).map(t => ({ n: t.n, code: t.c
 window.__moreState = () => TL.filter(t => t.sm).map(t => ({ n: t.n, on: !!t.on, minZ: t.code ? +t.minZ.toFixed(2) : null, fz: t.fz, lat: t.lat, lon: t.lon }));   // test hook
 window.__poiState = () => TL.filter(t => t.poi).map(t => ({ n: t.n, poi: t.poi, on: !!t.on, minZ: t.code ? +t.minZ.toFixed(2) : null, lat: t.lat, lon: t.lon, hide: !!t.hide }));   // test hook
 window.__towns = () => TLP.filter(t => t.on).map(t => ({ n: t.n, text: t.lab.textContent, ap: t.ap, x: t.el.getBoundingClientRect().x, y: t.el.getBoundingClientRect().y }));
-const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = true;
-  map.addLayer(layer, firstAbove);
-  map.addLayer({ id: "shore", type: "line", source: "openmaptiles", "source-layer": "water", paint: { "line-color": "#1f2329", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.6, 10, 1.4], "line-opacity": 0.85 } }, firstAbove);
-  map.moveLayer("shore", style.layers.find(L => /^(highway|tunnel|boundary)/.test(L.id)).id);
-  // 12-19 (Benjamin pt4224u): 32 F dashed freezing contour (frz-halo / frz-line) removed from Zoomable.
-  map.addSource("iso", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });   // 12-09 isobars / height lines
-  map.addLayer({ id: "iso-halo", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#ffffff", "line-width": 3 } });
-  map.addLayer({ id: "iso-line", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#15171c", "line-width": 1 } });
-  map.addLayer({ id: "iso-lab", type: "symbol", source: "iso", layout: { "symbol-placement": "line", "symbol-spacing": 420 * TXT, "text-field": ["get", "lab"], "text-font": ["Noto Sans Bold"],
-    "text-size": 11.5 * TXT, "text-keep-upright": true, "text-max-angle": 30, "text-padding": 6 }, paint: { "text-color": "#15171c", "text-halo-color": "#ffffff", "text-halo-width": 1.6 * TXT } });
-  // ---- 12-09 11:16 AM (Benjamin): highways / interstates and their shields in the WA forecast / alert maps' style.
-  // Roads: alert/roads_wa.json (Natural Earth 1:10m) clipped to US land (mapgen foreign_land rule 10-22-26), so nothing is drawn in Canada.
-  // Style: dark casing rgba(18,20,26,.92) + light core, interstate rgb(196,200,210) 3.4, US 2.45, state 1.85 (alert.js paintFrameRoads).
-  // Shields: the official MUTCD PNGs alert/<k>.png, inner height (state 22 : 26) * max(frame)/1600 (alert.js shieldBox), one fixed spot per route.
-  // 12-10: the model layer is attached and the first draw starts right here (before, a failed / slow road or shield file stopped everything after it)
-  mapLoaded = true; const go = () => { const z = pend || API.state(); pend = null; CUR.key = ""; apply(z); };
-  if (layer.gl) go(); else layer._pending = go;
-  window.__zoomReady = true;
+// 12-27 instant-load perf: roads/shields start right after first weather paint (with a 1.5s fallback) so they never delay the first frame
+const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = true;
   // ---- 12-10 (Benjamin: roads / city names missing across the country, vertical Studio frame without roads, thinner road lines):
   // roads + shields come from nationwide tiles (data/us/t_<x>_<y>.json, 6 x 4 degrees, Census TIGER 2024 primary roads: Interstates, US routes, state highways + shields placed along
   // them) loaded as the map moves, with retry; Interstates alone from data/us/roads_over.json when zoomed far out. Visibility depends on the ground span per frame width
@@ -1917,7 +2011,9 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
   };
   (async () => { for (let i = 0; i < 6; i++) { try { await initRoads(); return; } catch (e) { window.__loadErr = "roads: " + (e && e.message); await sleep(1500 * (i + 1)); } } })();
 };
-if (mapIsLoaded) onMapLoad(); else { map.once("load", onMapLoad); const kick = setInterval(() => { if (onMapLoad.done) clearInterval(kick); else if (mapIsLoaded || map.isStyleLoaded()) onMapLoad(); }, 1500); }
+window.__startRoads = launchRoads;
+if (window.__zoomCommit) setTimeout(launchRoads, 30);
+else { startRoadsOnce = launchRoads; setTimeout(launchRoads, 1500); }
 // Save image (the page's button): basemap + weather canvas, town labels, title and key, as one picture
 window.__zoomSnapshot = async () => {
   await new Promise(r => { map.once("render", r); map.triggerRepaint(); });
@@ -1968,11 +2064,12 @@ function apLabel(code, town) {
   if (!/airport|field|NAS|naval/i.test(n)) n += " Airport";
   return n;
 }
-const APTS = (() => { const seen = new Set(), out = [];
+const buildAPTS = () => { const seen = new Set(), out = [];
   for (const t of TWN) { if (!t.ap || t.sa == null || t.poi) continue; if (seen.has(t.ap)) continue; seen.add(t.ap);
     const km = Math.hypot((t.sa - t.lat) * 111.32, (t.so - t.lon) * 111.32 * Math.cos(t.lat * Math.PI / 180));
     out.push({ code: t.ap, town: t.n, lat: t.sa, lon: t.so, km, pop: t.pop || 0, name: null, el: null }); }
-  return out.sort((a, b) => b.pop - a.pop); })();
+  return out.sort((a, b) => b.pop - a.pop); };
+if (TWN.length) APTS = buildAPTS();
 const apOv = document.createElement("div"); apOv.id = "airpts"; document.getElementById("towns").after(apOv);
 const apMeas = document.createElement("canvas").getContext("2d");
 function drawAirportPts() {
@@ -2258,4 +2355,4 @@ function drawWaveLabels() {
   }
   window.__waveLabels = shown;
 }
-map.on("render", () => { try { drawWaveLabels(); } catch (e) { window.__waveErr = String(e); } });
+window.__waveReady = true; map.on("render", () => { try { drawWaveLabels(); } catch (e) { window.__waveErr = String(e); } });
