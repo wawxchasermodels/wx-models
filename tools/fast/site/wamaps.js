@@ -586,7 +586,7 @@ async function renderTotals(cv, m, c, kind, view, w) {
 const MODELS_T = ["nbm", "ifs9", "ifs", "eps", "hrrr"];
 const S = { c: null, kind: KINDS.some(k => k[0] === Q.get("kind")) ? Q.get("kind") : "low", view: VIEWS.some(v => v[0] === Q.get("view")) ? Q.get("view") : "full",
             day: Q.get("day"), m: MODELS_T.includes(Q.get("model")) ? Q.get("model") : "nbm", f0: Q.get("from"), f1: Q.get("to"), busy: 0 };
-const fillSel = (sel, opts, cur) => { sel.innerHTML = opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join(""); };
+const fillSel = (sel, opts, cur) => { stableSelectHTML(sel, opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join("")); };
 const isTot = () => TOTALS.has(S.kind);
 function setDays() {
   const ds = daysFor(WA.runs[S.c], S.kind); S.days = ds;

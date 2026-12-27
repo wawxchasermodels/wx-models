@@ -678,8 +678,8 @@ async function boot() {
   const RUN_NOTE = { eps: "3-hourly to F+144, then 6-hourly" }, runNote = m => S.man.models[m].note || RUN_NOTE[m] || "";
   // 11-03 (Benjamin t2228u "Put these products under the waves tab"): the picker lists only the runs that belong to the open tab (runInTab)
   const runMenu = (ord0, al0) => { S._runs = [ord0, al0]; const al = al0.filter(r => r === S.run || runInTab(r, S.tab)), ord = ord0.filter(m => al.some(r => r.startsWith(m + "/")));
-    $("run").innerHTML = ord.map(m => `<optgroup label="${S.man.models[m].site}${runNote(m) ? ` \u00b7 ${runNote(m)}` : ""}">` +
-    al.filter(r => r.startsWith(m + "/") && !(S._gone && S._gone.has(r))).map(r => `<option value="${r}"${r === S.run ? " selected" : ""}>${runLabel(r)}</option>`).join("") + "</optgroup>").join(""); };
+    stableSelectHTML($("run"), ord.map(m => `<optgroup label="${S.man.models[m].site}${runNote(m) ? ` \u00b7 ${runNote(m)}` : ""}">` +
+    al.filter(r => r.startsWith(m + "/") && !(S._gone && S._gone.has(r))).map(r => `<option value="${r}"${r === S.run ? " selected" : ""}>${runLabel(r)}</option>`).join("") + "</optgroup>").join("")); };
   runMenu(order, all); S.runMenu = () => S._runs && runMenu(...S._runs);
   // 10-31 frame at a time: every 2 min re-read the manifest so a run that just started shows up in the Runs menu without a reload
   setInterval(async () => {
@@ -821,8 +821,8 @@ function loadNote() {
   if (on && document.body.classList.contains("phone")) el.textContent = `Loading F+${last}${p && p[1] ? `/${p[1]}` : ""}`; else
   el.textContent = on ? `Run still coming in: F+${last}${p && p[1] ? ` of F+${p[1]}` : ""} so far${!(p && p[1]) && R_.expected ? ` (${R_.steps.length} of ${R_.expected} maps)` : ""}` : "";
   if (!on && p) {   // finished while open: drop "(loading ...)" from the Runs menu
-    delete S.man.progress[m][c]; const o = [...$("run").options].find(x => x.value === S.run); if (o) o.textContent = o.textContent.replace(/ \(loading[^)]*\)$/, "");
-  } else if (on) { const o = [...$("run").options].find(x => x.value === S.run); if (o) o.textContent = o.textContent.replace(/ \(loading[^)]*\)$/, "") + ` (loading, to F+${last})`; }
+    delete S.man.progress[m][c]; const o = [...$("run").options].find(x => x.value === S.run); if (o) { const text = o.textContent.replace(/ \(loading[^)]*\)$/, ""); if (o.textContent !== text) o.textContent = text; }
+  } else if (on) { const o = [...$("run").options].find(x => x.value === S.run); if (o) { const text = o.textContent.replace(/ \(loading[^)]*\)$/, "") + ` (loading, to F+${last})`; if (o.textContent !== text) o.textContent = text; } }
 }
 async function refreshPartial() {
   const r = S.run, R_ = S.runs[r]; if (!R_ || R_.complete !== false || document.hidden) return;
@@ -1385,18 +1385,17 @@ function setLists() {   // products this run carries (all their fields present),
   const wavy = WAVE_PIDS.test(S.prod);
   S.view = pickPersistentView(S.wantView || S.view, V, wavy, S.view);
   fill($("prod"), tabs.find(t => t[0] === cur)[2].map(([k, p]) => [k, prodTitle(k, p.title)]), S.prod);
-  fill($("view"), Object.entries(V).filter(([k, v]) => !v.waveOnly || wavy).map(([k, v]) => [k, v.label]), S.view);
-  { const vs = $("view");
-    if (vs && ![...vs.options].some(o => o.value === "zoomable")) {
-      const o = document.createElement("option"); o.value = "zoomable"; o.textContent = "Zoomable";
-      const anchor = [...vs.options].find(x => x.value === "pnwtw") || [...vs.options].find(x => x.value === "pnwt");
-      if (anchor) anchor.after(o); else vs.appendChild(o);
+  { const views = Object.entries(V).filter(([k, v]) => !v.waveOnly || wavy).map(([k, v]) => [k, v.label]);
+    if (!views.some(([k]) => k === "zoomable")) {
+      let at = views.findIndex(([k]) => k === "pnwtw");
+      if (at < 0) at = views.findIndex(([k]) => k === "pnwt");
+      views.splice(at < 0 ? views.length : at + 1, 0, ["zoomable", "Zoomable"]);
     }
-    if (vs && S.zoomable) vs.value = "zoomable"; }
+    fill($("view"), views, S.zoomable ? "zoomable" : S.view); }
   $("step").max = R_.steps.length - 1; S.i = Math.min(S.i, R_.steps.length - 1);
   S.runMenu && S.runMenu();   // 11-03 (t2228u): Runs picker follows the open tab
 }
-function fill(sel, opts, cur) { sel.innerHTML = opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join(""); }
+function fill(sel, opts, cur) { stableSelectHTML(sel, opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join("")); }
 function zoomSettleLater() {
   clearTimeout(S.zTimer);
   S.zTimer = setTimeout(() => {
@@ -4177,8 +4176,8 @@ async function mgDraw() {
   if (MG.open === "pass") return passTable(body, D);
   const sel = $("mgtown"), towns = D.points.filter(p => p.k !== "pass"), passes = D.points.filter(p => p.k === "pass");
   if (!D.points.some(p => p.n === MG.town)) MG.town = (D.points.find(p => p.n === "Seattle") || D.points[0]).n;
-  sel.innerHTML = [["Towns (A\u2013Z)", towns], ["Mountain passes (A\u2013Z)", passes]].filter(g => g[1].length).map(([l, a]) =>
-    `<optgroup label="${l}">` + a.map(p => `<option${p.n === MG.town ? " selected" : ""}>${p.n}</option>`).join("") + "</optgroup>").join("");
+  stableSelectHTML(sel, [["Towns (A\u2013Z)", towns], ["Mountain passes (A\u2013Z)", passes]].filter(g => g[1].length).map(([l, a]) =>
+    `<optgroup label="${l}">` + a.map(p => `<option${p.n === MG.town ? " selected" : ""}>${p.n}</option>`).join("") + "</optgroup>").join(""));
   mgSyncUrl();
   const pg = $("mgpage"); if (pg) pg.href = `meteograms#s=${MG.run.split("/")[0]}&w=${encodeURIComponent(MG.town)}&r=${MG.run.split("/")[1]}${MG.cmp ? "&cmp=1" : ""}`;
   let PV = null;   // previous run (next older cycle of the same model) drawn as faint dashed lines

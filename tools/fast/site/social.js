@@ -7,7 +7,7 @@ const PNAME = { z500anom: "500 mb Height Anomaly", t2ma: "2 m Temperature Anomal
                 mslpa: "MSLP Anomaly" };
 const ORDER = ["z500anom", "mslpa", "t850a", "t2ma", "mslpqpf"], VNAME = { na: "North America", pnw: "Pacific NW" };
 const S = { idx: null, run: Q.get("run"), prod: Q.get("prod"), view: Q.get("view"), hour: +Q.get("f") || null };
-const fillSel = (sel, opts, cur) => { sel.innerHTML = opts.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join(""); };
+const fillSel = (sel, opts, cur) => { stableSelectHTML(sel, opts.map(([v, t]) => `<option value="${v}"${String(v) === String(cur) ? " selected" : ""}>${t}</option>`).join("")); };
 const nm = (k, f = S.hour, p = S.prod, v = S.view) => `${p}_${v}_f${String(f).padStart(3, "0")}_${k}`;
 const url = (n, jpg) => `${DATA}social/${S.run}/${jpg ? "jpg/" + n + ".jpg" : n + ".png"}`;
 const validLbl = f => { const c = S.run, t = Date.UTC(+c.slice(0, 4), +c.slice(4, 6) - 1, +c.slice(6, 8), +c.slice(8, 10)) + f * 3600e3;

@@ -2948,7 +2948,7 @@ function openMp4(k) {
     $s("mp4p").hidden = false; $s("mpout").hidden = true; mpMode(); mpInfo(); return;
   }
   if (!last) return; const st = S.runs[S.run].steps, a = $s("mpa"), b = $s("mpb");
-  const opts = st.map((x, i) => `<option value="${i}">${lbl(x)}</option>`).join(""); a.innerHTML = opts; b.innerHTML = opts;
+  const opts = st.map((x, i) => `<option value="${i}">${lbl(x)}</option>`).join(""); stableSelectHTML(a, opts); stableSelectHTML(b, opts);
   const e5 = st.findIndex((x) => x.f >= st[S.i].f + 120);   // default: the next 5 days (or to the end of the run)
   a.value = String(S.i); b.value = String(e5 > S.i ? e5 : st.length - 1);
   loadOpts(); $s("mpk").value = k; $s("mp4p").hidden = false; $s("mpout").hidden = true; mpMode(); mpInfo();
@@ -3053,7 +3053,7 @@ const mpSt = (t) => { $s("mpst").textContent = t; };
 function openCmpMp4(k) {
   const steps = cmpSteps(); if (!steps || steps.length < 2) { mpSt("Wait for the compare maps to load."); return; }
   const a = $s("mpa"), b = $s("mpb"), opts = steps.map((x, i) => `<option value="${i}">${lbl(x)}</option>`).join("");
-  a.innerHTML = opts; b.innerHTML = opts;
+  stableSelectHTML(a, opts); stableSelectHTML(b, opts);
   const now = Math.min((CMP.R && CMP.R.i) || 0, steps.length - 1), e5 = steps.findIndex((x) => x.f >= steps[now].f + 120);
   a.value = String(now); b.value = String(e5 > now ? e5 : steps.length - 1);
   loadOpts(); $s("mpk").value = k; $s("mpmode").value = "loop"; $s("mp4p").hidden = false; $s("mpout").hidden = true; mpMode(); mpInfo();
@@ -3229,7 +3229,7 @@ async function findStorms() {
     const land = L ? await StormFind.landMask(DATA) : () => null;
     TRK.list = tr.map((T) => StormFind.plan(T, StormFind.landfall(T, land))); TRK.run = run; TRK.view = vid; TRK.sel = -1;
     const sel = $s("mpsfl");
-    sel.innerHTML = TRK.list.map((P_, i) => `<option value="${i}">${i + 1}. ${stormLbl(P_)}</option>`).join(""); sel.hidden = TRK.list.length < 2;
+    stableSelectHTML(sel, TRK.list.map((P_, i) => `<option value="${i}">${i + 1}. ${stormLbl(P_)}</option>`).join("")); sel.hidden = TRK.list.length < 2;
     if (!TRK.list.length) { mpSt("No closed low stays in this view for 3+ maps in this run. Pick pins by hand, or try a bigger view."); $s("mpsfi").textContent = ""; return []; }
     applyStorm(0); return TRK.list;
   } catch (e) { mpSt("Storm finder: " + (e.message || e)); return []; }

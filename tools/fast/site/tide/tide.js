@@ -1589,12 +1589,12 @@ function note() {
 // ---- UI ----
 function syncURL() { const u = new URL(location.href); u.searchParams.set("st", T.st); u.searchParams.set("vl", String(T.vl)); u.searchParams.set("sd", String(T.sd)); if (T.from) u.searchParams.set("from", T.from); else u.searchParams.delete("from"); u.searchParams.set("days", String(T.days)); history.replaceState(null, "", u); try { localStorage.setItem("tide:st", T.st); } catch (e) { /* private */ } }
 function ui() {
-  const st = $("st"); st.innerHTML = STATIONS.map(([id, n]) => `<option value="${id}">${n} (${stLabel(id)})</option>`).join(""); st.value = T.st;
-  const ds = $("days"); ds.innerHTML = DAYS.map((d) => `<option value="${d}">${d}</option>`).join(""); ds.value = String(T.days);
+  const st = $("st"); stableSelectHTML(st, STATIONS.map(([id, n]) => `<option value="${id}">${n} (${stLabel(id)})</option>`).join("")); st.value = T.st;
+  const ds = $("days"); stableSelectHTML(ds, DAYS.map((d) => `<option value="${d}">${d}</option>`).join("")); ds.value = String(T.days);
   const fr = $("from"); fr.value = ymdLocal(range().start);
   const vl = $("vl"), sd = $("sd");
-  if (vl) { vl.innerHTML = LEADS.map((l) => `<option value="${l}">${l ? `${l}\u2013${l + 6} h` : "Off"}</option>`).join(""); vl.value = String(T.vl); vl.onchange = () => { T.vl = +vl.value; syncURL(); load(); }; }
-  if (sd) { sd.innerHTML = SDAYS.map((d) => `<option value="${d}">${d} days</option>`).join(""); sd.value = String(T.sd); sd.onchange = () => { T.sd = +sd.value; syncURL(); load(); }; }
+  if (vl) { stableSelectHTML(vl, LEADS.map((l) => `<option value="${l}">${l ? `${l}\u2013${l + 6} h` : "Off"}</option>`).join("")); vl.value = String(T.vl); vl.onchange = () => { T.vl = +vl.value; syncURL(); load(); }; }
+  if (sd) { stableSelectHTML(sd, SDAYS.map((d) => `<option value="${d}">${d} days</option>`).join("")); sd.value = String(T.sd); sd.onchange = () => { T.sd = +sd.value; syncURL(); load(); }; }
   const floodChip = () => { const b = $("floodtog"); if (!b) return; b.setAttribute("aria-pressed", T.flood ? "true" : "false"); b.title = T.flood ? "Hide the NWS flood stage lines" : "Show the NWS flood stage lines"; };
   const windChip = () => { const b = $("windtog"); if (!b) return; b.setAttribute("aria-pressed", T.wind ? "true" : "false"); b.title = T.wind ? "Hide the wind-driven setup from the NOAA surge model (on now)" : "Add the wind-driven setup from the NOAA surge model. Off by default."; };
   floodChip(); windChip();

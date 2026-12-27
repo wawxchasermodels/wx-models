@@ -1025,15 +1025,16 @@ async function render_(tok, sec) {
   let T = towns.find((t) => t.id === want) || (oldHit && towns.find((t) => t.id === oldHit[0])) || towns.find((t) => t.pt.n === want) || towns.find((t) => t.id === "seattle") || towns[0];
   if (!T) T = { id: "seattle", label: "Seattle (SeaTac)", pt: { n: "Seattle" } };
   S.town = T.id;
-  const town = $("town"); town.replaceChildren(); let og = null;
+  const town = document.createElement("select"); let og = null;
   for (const t of towns) { if (!t.old && !og) { og = document.createElement("optgroup"); og.label = "More places (fast site)"; town.appendChild(og); } (og || town).appendChild(new Option(t.label, t.id)); }
   if (!towns.length) town.appendChild(new Option("(no towns yet)", S.town));
-  town.value = S.town; town.onchange = () => { S.town = town.value; render(); };
+  stableSelectHTML($("town"), town.innerHTML); $("town").value = S.town; $("town").onchange = () => { S.town = $("town").value; render(); };
   const runs = runsOf(sec.id), runSel = $("mrun");
   if (runSel) {
-    runSel.replaceChildren();
-    if (!runs.length) runSel.appendChild(new Option("(no runs yet)", ""));
-    else for (const cc of runs) runSel.appendChild(new Option(menuRun(sec.id, cc), cc));
+    const nextRuns = document.createElement("select");
+    if (!runs.length) nextRuns.appendChild(new Option("(no runs yet)", ""));
+    else for (const cc of runs) nextRuns.appendChild(new Option(menuRun(sec.id, cc), cc));
+    stableSelectHTML(runSel, nextRuns.innerHTML);
     if (!(S.pinRun && S.run && runs.includes(S.run))) { S.pinRun = false; S.run = ""; }
     runSel.value = (S.run && runs.includes(S.run)) ? S.run : (runs[0] || "");
     runSel.onchange = () => { S.run = runSel.value; S.pinRun = !!S.run; render(); };
@@ -1046,9 +1047,9 @@ async function render_(tok, sec) {
     cmpBox.parentNode.title = !older ? "No older run is kept for this model" : ok ? `Draw the ${menuRun(sec.id, older)} run as faint dashed lines` : "Compare works on Surface Summary and Winter Weather";
     cmpBox.onchange = () => { S.cmp = cmpBox.checked; render(); }; }
   if (!sec.products.some((p) => p.id === S.prod)) S.prod = sec.products[0].id;
-  const sel = $("mproduct"); sel.replaceChildren();
-  for (const p of sec.products) sel.add(new Option(p.label + (p.kind ? "" : " (not on the fast site yet)"), p.id));
-  sel.value = S.prod; sel.onchange = () => { S.prod = sel.value; render(); };
+  const sel = $("mproduct"), nextProducts = document.createElement("select");
+  for (const p of sec.products) nextProducts.add(new Option(p.label + (p.kind ? "" : " (not on the fast site yet)"), p.id));
+  stableSelectHTML(sel, nextProducts.innerHTML); sel.value = S.prod; sel.onchange = () => { S.prod = sel.value; render(); };
   writeHash();
   const prod = sec.products.find((p) => p.id === S.prod);
   $("mcap-left").textContent = `${sec.label} \u00b7 ${prod.label} \u00b7 ${T.label}`; $("mcap-right").textContent = "";
