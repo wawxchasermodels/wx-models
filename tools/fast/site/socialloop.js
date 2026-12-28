@@ -23,7 +23,7 @@ const hours = () => { const L = loopInfo(), st_ = step(); return useHD() ? L.hou
 function fillStep() {   // the Step menu follows the run: 6 h / 12 h HD only where loop frames exist
   const e = $s("lpstep"), L = loopInfo(), want = e.dataset.v || (L ? String(L.every || 6) : "24");
   const o = (L ? [[L.every || 6, `${L.every || 6} h (HD frames)`], [12, "12 h (HD frames)"]] : []).concat([[24, "24 h (4K stills)"]]);
-  e.innerHTML = o.map(([v, t]) => `<option value="${v}">${t}</option>`).join(""); e.value = o.some(([v]) => String(v) === want) ? want : String(o[0][0]);
+  stableSelectHTML(e, o.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")); e.value = o.some(([v]) => String(v) === want) ? want : String(o[0][0]);
   $s("lpsteph").textContent = L ? "" : "This run has 24 h frames only (finer HD frames are kept for the newest run).";
 }
 const cur = () => ({ run: S.run, prod: S.prod, view: S.view });
@@ -32,7 +32,7 @@ const getPins = () => { try { return JSON.parse(localStorage.getItem(pinKey()) |
 const setPins = (p) => { try { localStorage.setItem(pinKey(), JSON.stringify(p)); } catch (e) { /* private mode */ } };
 function fillHours() {
   const hs = hours(), a = $s("lpa"), b = $s("lpb"), oa = a.value, ob = b.value;
-  const opts = hs.map((f) => `<option value="${f}">F+${f} \u00b7 ${validLbl(f)} PT</option>`).join(""); a.innerHTML = opts; b.innerHTML = opts;
+  const opts = hs.map((f) => `<option value="${f}">F+${f} \u00b7 ${validLbl(f)} PT</option>`).join(""); stableSelectHTML(a, opts); stableSelectHTML(b, opts);
   a.value = hs.includes(+oa) ? oa : String(hs[0]); b.value = hs.includes(+ob) && +ob > +a.value ? ob : String(hs[hs.length - 1]);
 }
 const pick = () => { const a = +$s("lpa").value, b = +$s("lpb").value; return hours().filter((f) => f >= a && f <= b); };
