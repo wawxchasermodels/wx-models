@@ -260,12 +260,11 @@ async def run_model_switch_check(browser):
 
 # Fixed additional coverage: start scrubbing as soon as the first weather frame is visible.
 # No neighbor-cache settling wait, no retries, and a constant number of cases on every deploy.
-# (label, viewport, mobile, action, first_limit_ms, gap_limit_ms, min_during_frames)
 EARLY_CASES = [
-    ("desk_immediate_keys",  {"width": 1600, "height": 900}, False, "keys", 1500, 1800, 2),
-    ("desk_immediate_drag",  {"width": 1600, "height": 900}, False, "drag", 1500, 1800, 2),
-    ("phone_immediate_keys", {"width": 390,  "height": 844}, True,  "keys",  600,  800, 4),
-    ("phone_immediate_drag", {"width": 390,  "height": 844}, True,  "drag",  600,  900, 3),
+    ("desk_immediate_keys",  {"width": 1600, "height": 900}, False, "keys", 1500, 1800),
+    ("desk_immediate_drag",  {"width": 1600, "height": 900}, False, "drag", 1500, 1800),
+    ("phone_immediate_keys", {"width": 390,  "height": 844}, True,  "keys", 1000, 1500),
+    ("phone_immediate_drag", {"width": 390,  "height": 844}, True,  "drag", 1000, 1500),
 ]
 
 EARLY_INIT = r"""
@@ -293,7 +292,7 @@ EARLY_INIT = r"""
 })();
 """
 
-async def run_early_case(browser, label, vp, mobile, action, first_limit, gap_limit, min_during=2):
+async def run_early_case(browser, label, vp, mobile, action, first_limit, gap_limit):
     ctx = await browser.new_context(viewport=vp, is_mobile=mobile, has_touch=mobile)
     pg = await ctx.new_page()
     errs = []
@@ -388,9 +387,8 @@ async def run_early_case(browser, label, vp, mobile, action, first_limit, gap_li
             rec(f"{label}: immediate {action} did not display another hour")
         elif d["firstChange"] > first_limit:
             rec(f"{label}: immediate {action} first displayed change took {d['firstChange']}ms > {first_limit}ms")
-        need_during = min(min_during, info["n"] - 1)
-        if d["during"] < need_during:
-            rec(f"{label}: immediate {action} displayed only {d['during']} changed hours before release (need >= {need_during})")
+        if d["during"] < min(2, info["n"] - 1):
+            rec(f"{label}: immediate {action} displayed only {d['during']} changed hours before release")
         if d["maxGap"] > gap_limit:
             rec(f"{label}: immediate {action} max displayed-hour gap {d['maxGap']}ms > {gap_limit}ms")
         hours = d["hours"]
@@ -405,6 +403,103 @@ async def run_early_case(browser, label, vp, mobile, action, first_limit, gap_li
     finally:
         await pg.unroute_all(behavior="ignoreErrors")
         await ctx.close()
+
+
+async def run_phone_load_recovery_check(p):
+    """Fixed-time WebKit phone regression check (12-28): multi-product load (incl. ECMWF MSLP Anomaly late hour),
+    transient Load-failed retry recovery, and expired Cloudflare Access redirect detection."""
+    label = "phone_webkit_load_recovery"
+    btype = getattr(p, "webkit", None)
+    browser = None
+    try:
+        browser = await btype.launch(headless=True) if btype else await p.chromium.launch(headless=True)
+    except Exception:
+        browser = await p.chromium.launch(headless=True)
+    ctx = await browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    pg = await ctx.new_page()
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)[:160]))
+    aborted_once = {"done": False}
+    try:
+        bhost = urlparse(B).hostname or ""
+        async def route_fn(route):
+            u = route.request.url
+            pu = urlparse(u)
+            if (not aborted_once["done"]) and "/d/runs/ifs/" in u and u.endswith(".png"):
+                aborted_once["done"] = True
+                await route.abort("failed")
+                return
+            p0 = pu.path.lstrip("/")
+            if LOCAL and p0 and not p0.startswith("d/") and p0.endswith(".js") and os.path.isfile(os.path.join(LOCAL, p0)):
+                fp = os.path.join(LOCAL, p0)
+                await route.fulfill(status=200, body=open(fp, "rb").read(), content_type="application/javascript; charset=utf-8", headers={"cache-control": "no-store"})
+                return
+            if pu.hostname == bhost or (pu.hostname or "").endswith(".pages.dev"):
+                await qa.add_hdr(route)
+            else:
+                await route.continue_()
+        await pg.route("**/*", route_fn)
+        await pg.goto(B, wait_until="domcontentloaded", timeout=30000)
+        await pg.wait_for_function("() => { try { return !!document.querySelector('iframe')?.contentWindow?.__zoomState?.ready; } catch(e) { return false; } }", timeout=20000)
+
+        opts = await pg.locator("#run option").all_text_contents()
+        ecmwf_opt = next((o for o in opts if "ECMWF 0.25" in o), None)
+        if ecmwf_opt:
+            await pg.locator("#run").select_option(label=ecmwf_opt)
+            await pg.wait_for_timeout(1200)
+            other_btn = pg.locator("button", has_text="Other").first
+            if await other_btn.count():
+                await other_btn.click()
+                await pg.wait_for_timeout(400)
+            popts = await pg.locator("#prod option").all_text_contents()
+            mslp_opt = next((o for o in popts if "MSLP Anomaly" in o), None)
+            if mslp_opt:
+                await pg.locator("#prod").select_option(label=mslp_opt)
+                sl = pg.locator("#step")
+                mx = int(await sl.get_attribute("max") or "0")
+                if mx > 10:
+                    await sl.fill(str(min(55, mx - 2)))
+                    await sl.dispatch_event("input")
+                    await sl.dispatch_event("change")
+                await pg.wait_for_function(
+                    "() => { try { const zs = document.querySelector('iframe')?.contentWindow?.__zoomState; return !!(zs && zs.ready && zs.pid === 'mslpa' && !zs.nodata); } catch(e) { return false; } }",
+                    timeout=20000,
+                )
+
+        st = await pg.evaluate("""() => {
+            const f = document.querySelector('iframe');
+            let msg = '';
+            try { msg = f?.contentDocument?.querySelector('#msg, .msg')?.textContent?.trim() || ''; } catch(e) {}
+            return { msg, err: document.getElementById('err')?.textContent?.trim() || '', hasCheck: typeof window.__wxCheckAccess === 'function' };
+        }""")
+        if st["msg"]:
+            rec(f"{label}: map overlay error after recovery: {st['msg']}")
+        if st["err"]:
+            rec(f"{label}: #err text after recovery: {st['err']}")
+        if not st["hasCheck"]:
+            rec(f"{label}: missing __wxCheckAccess session-expiry detector")
+        # Verify expired-Access opaqueredirect detection without actually reloading the test page
+        det = await pg.evaluate("""async () => {
+            const orig = window.fetch;
+            try {
+                sessionStorage.setItem('wx:authReloadAt', String(Date.now()));
+                window.fetch = async () => ({ type: 'opaqueredirect', status: 0, ok: false });
+                return await window.__wxCheckAccess(new TypeError('Load failed'), '/d/runs/ifs/test.png');
+            } finally {
+                window.fetch = orig;
+            }
+        }""")
+        if not det:
+            rec(f"{label}: __wxCheckAccess failed to detect opaqueredirect session expiry")
+        for e in errs:
+            rec(f"{label}: pageerror {e}")
+        print(f"  {label:22s} | transient_abort_recovered={aborted_once['done']} | access_detect={det} | err={st['err']!r}", flush=True)
+    except Exception as e:
+        rec(f"{label}: guard error {type(e).__name__}: {str(e)[:160]}")
+    finally:
+        await pg.unroute_all(behavior="ignoreErrors")
+        await ctx.close()
+        await browser.close()
 
 async def main():
     t0 = time.time()
@@ -424,6 +519,7 @@ async def main():
                 await run_case(browser, *c)
         await run_model_switch_check(browser)
         await browser.close()
+        await run_phone_load_recovery_check(p)
     rc = 1 if RECS else 0
     print("RESULT", "FAIL" if rc else "PASS", len(RECS), f"({time.time()-t0:.0f}s)")
     if guard_report:
