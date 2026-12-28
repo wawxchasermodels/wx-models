@@ -260,11 +260,12 @@ async def run_model_switch_check(browser):
 
 # Fixed additional coverage: start scrubbing as soon as the first weather frame is visible.
 # No neighbor-cache settling wait, no retries, and a constant number of cases on every deploy.
+# (label, viewport, mobile, action, first_limit_ms, gap_limit_ms, min_during_frames)
 EARLY_CASES = [
-    ("desk_immediate_keys",  {"width": 1600, "height": 900}, False, "keys", 1500, 1800),
-    ("desk_immediate_drag",  {"width": 1600, "height": 900}, False, "drag", 1500, 1800),
-    ("phone_immediate_keys", {"width": 390,  "height": 844}, True,  "keys", 1000, 1500),
-    ("phone_immediate_drag", {"width": 390,  "height": 844}, True,  "drag", 1000, 1500),
+    ("desk_immediate_keys",  {"width": 1600, "height": 900}, False, "keys", 1500, 1800, 2),
+    ("desk_immediate_drag",  {"width": 1600, "height": 900}, False, "drag", 1500, 1800, 2),
+    ("phone_immediate_keys", {"width": 390,  "height": 844}, True,  "keys",  600,  800, 4),
+    ("phone_immediate_drag", {"width": 390,  "height": 844}, True,  "drag",  600,  900, 3),
 ]
 
 EARLY_INIT = r"""
@@ -292,7 +293,7 @@ EARLY_INIT = r"""
 })();
 """
 
-async def run_early_case(browser, label, vp, mobile, action, first_limit, gap_limit):
+async def run_early_case(browser, label, vp, mobile, action, first_limit, gap_limit, min_during=2):
     ctx = await browser.new_context(viewport=vp, is_mobile=mobile, has_touch=mobile)
     pg = await ctx.new_page()
     errs = []
@@ -387,8 +388,9 @@ async def run_early_case(browser, label, vp, mobile, action, first_limit, gap_li
             rec(f"{label}: immediate {action} did not display another hour")
         elif d["firstChange"] > first_limit:
             rec(f"{label}: immediate {action} first displayed change took {d['firstChange']}ms > {first_limit}ms")
-        if d["during"] < min(2, info["n"] - 1):
-            rec(f"{label}: immediate {action} displayed only {d['during']} changed hours before release")
+        need_during = min(min_during, info["n"] - 1)
+        if d["during"] < need_during:
+            rec(f"{label}: immediate {action} displayed only {d['during']} changed hours before release (need >= {need_during})")
         if d["maxGap"] > gap_limit:
             rec(f"{label}: immediate {action} max displayed-hour gap {d['maxGap']}ms > {gap_limit}ms")
         hours = d["hours"]

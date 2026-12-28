@@ -430,6 +430,9 @@ function warm(z) {
   for (let n = wBusy; n < 2 && wq.length; n++) one();
 }
 function prefetch(z) {
+  let dragNow = !!(z && z.dragging);
+  if (!dragNow) { try { const st = API && API.state(); dragNow = !!(st && st.dragging); } catch (e) {} }
+  if (dragNow) { clearTimeout(pfTimer); ++pfJob; return; }
   warm(z); clearTimeout(pfTimer); const job = ++pfJob; pfTimer = setTimeout(async () => {
     let fs = []; try { fs = API.steps(z.run) || []; } catch (e) { return; } const i0 = fs.indexOf(z.f); if (i0 < 0) return;
     const order = [], seen = new Set([i0]), add = j => { if (j >= 0 && j < fs.length && !seen.has(j)) { seen.add(j); order.push(j); } };
@@ -478,6 +481,9 @@ async function apply(z) {
     if (!frame && latestApply && bkey(latestApply) !== key && (z.dragging || latestApply.dragging)) {
       ++applySeq; latestApply = z;
       if (SRCKEY.iso !== key && CUR.G) setLines("iso", CUR.iso || null, key);
+      prefetch(z);
+    } else if (!frame && !z.dragging && latestApply && latestApply.dragging) {
+      latestApply = z;
       prefetch(z);
     }
     header(z); return;

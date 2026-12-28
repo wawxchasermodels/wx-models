@@ -759,11 +759,11 @@ async function boot() {
     try { if (await ensureRrfsGrid(S.view)) setLists(); } catch (err) { showErr(err); return; }
     draw(); };
   const sl = $("step"), endDrag = () => { if (S.dragging) { S.dragging = false; draw(); } };
-  sl.addEventListener("pointerdown", () => { S.dragging = true; });
-  sl.addEventListener("touchstart", () => { S.dragging = true; }, { passive: true });
+  sl.addEventListener("pointerdown", () => { S.dragging = true; if (S.pre) S.pre.cancel = true; });
+  sl.addEventListener("touchstart", () => { S.dragging = true; if (S.pre) S.pre.cancel = true; }, { passive: true });
   for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel", "change"]) sl.addEventListener(ev, endDrag);
   sl.oninput = e => { const v = +e.target.value; if (v === S.i) return; S.scrubAt = performance.now(); if (S.pre && Math.abs(v - (S.pre.i || 0)) > 3) S.pre.cancel = true; S.i = v;
-    if (S.dragging && S.busy && zoomLite() && !phoneZoomLite() && !window.__vjNoJump && S.zKey && !S.zFull) {
+    if (S.dragging && S.busy && zoomLite() && !window.__vjNoJump && S.zKey && !S.zFull) {
       const zk = [S.run, S.prod, S.view, !!S.smooth, !!S.barbs, S.mem].join("|");
       const R = S.runs[S.run], st = R && R.steps && R.steps[v], P = PRODS()[S.prod];
       if (zk === S.zKey && st && P && st.ranges && P.fields.every(n => st.ranges[n])) {
@@ -801,7 +801,7 @@ async function boot() {
           productFields(run0, pid0, st_.f).then(() => {
             // Decode a few neighboring hours while the basemap finishes, so the first scrub does not wait for decoding.
             if (!zoomLite() || S.run !== run0 || S.prod !== pid0 || zFirstPaint) return;
-            const R0 = S.runs[run0], n0 = phoneZoomLite() ? 1 : 3;
+            const R0 = S.runs[run0], n0 = phoneZoomLite() ? 2 : 3;
             for (let d = 1; d <= n0; d++) {
               const nx = R0.steps[i0 + d];
               if (nx) productFields(run0, pid0, nx.f).catch(() => {});
@@ -1743,9 +1743,9 @@ const WX_WORK = (() => {
     });
   }
   function warm() {
-    if (disabled || coarse) return;
+    if (disabled) return;
     try {
-      const n = Math.min(max, 3);
+      const n = Math.min(max, coarse ? 2 : 3);
       while (pool.length < n) make();
       releaseWhenIdle();
     } catch (err) { /* run() creates workers or falls back as before */ }
@@ -1810,7 +1810,7 @@ function getPixels(url, meta = null, spec = null) {   // one fetch + decode per 
     const isActive = !!(meta && meta.run === S.run && curSt && curSt.f === meta.f);
     if (isActive) {
       S.activeFetches = (S.activeFetches || 0) + 1; if (S.i === 0) saveSpecHint(S.run, S.prod, meta.f, url);
-      if (!S.earlyNeighbors && zoomLite() && !phoneZoomLite()) {
+      if (!S.earlyNeighbors && zoomLite()) {
         S.earlyNeighbors = true;
         // Queue after the opening request has started; neighboring compressed files use normal priority.
         setTimeout(() => { try { fetchOpeningNeighbors(meta.run); } catch (e) { /* normal preloading will fetch them */ } }, 0);
@@ -1840,13 +1840,13 @@ function getPixels(url, meta = null, spec = null) {   // one fetch + decode per 
     if (WX_WORK.enabled() && typeof OffscreenCanvas !== "undefined" && wxLargePNG(await blob.slice(0, 24).arrayBuffer())) {
       wxRegisterViewer();
       const openingDecode = WX_WORK.run("pixels", { blob, spec }, decodeMain, meta, 0);
-      if (isActive && !S.earlyNeighborDecode && zoomLite() && !phoneZoomLite() && !window.__vjNoJump && !zFirstPaint && (navigator.hardwareConcurrency || 4) >= 6) {
+      if (isActive && !S.earlyNeighborDecode && zoomLite() && !window.__vjNoJump && !zFirstPaint && (navigator.hardwareConcurrency || 4) >= 6) {
         S.earlyNeighborDecode = true;
-        const run0 = meta.run, pid0 = S.prod, i0 = S.i;
+        const run0 = meta.run, pid0 = S.prod, i0 = S.i, nDec = phoneZoomLite() ? 2 : 3;
         queueMicrotask(() => {
           const R = S.runs[run0];
           if (S.run !== run0 || S.prod !== pid0 || S.i !== i0 || !R) return;
-          for (let d = 1; d <= 3; d++) {
+          for (let d = 1; d <= nDec; d++) {
             const nx = R.steps[i0 + d];
             if (nx) productFields(run0, pid0, nx.f).catch(() => {});
           }
@@ -2474,9 +2474,21 @@ async function pump() {
     let fast = false;
     const zk = [S.run, S.prod, S.view, !!S.smooth, !!S.barbs, S.mem].join("|");
     if (S.zoomable && !window.__vjNoJump && !S.zFull && zk === S.zKey && zoomFrames().length) {
-      const st_ = (S.runs[S.run] || {}).steps, f_ = st_ && st_[S.i] && st_[S.i].f;
+      const i0 = S.i, st_ = (S.runs[S.run] || {}).steps, f_ = st_ && st_[i0] && st_[i0].f;
       if (f_ !== undefined) { try { await productFields(S.run, S.prod, f_); fast = true; } catch (e) { fast = false; } }
-      if (fast) { preload(S.run, S.prod, S.i); await zoomSync(); zoomSettleLater(); }
+      if (fast) {
+        if (!S.dragging) preload(S.run, S.prod, S.i);
+        let syncIdx = S.i;
+        if (S.dragging && S.i !== i0 && zoomLite()) {
+          const curF = st_ && st_[S.i] && st_[S.i].f;
+          const fr = zoomFrames()[0], zc = fr && fr.contentWindow && fr.contentWindow.__zoomState;
+          if (zc && zc.run === S.run && zc.pid === S.prod && curF !== undefined &&
+              ((zc.f < f_ && f_ < curF) || (zc.f > f_ && f_ > curF))) {
+            syncIdx = i0; S.again = true;
+          }
+        }
+        await zoomSync(syncIdx); zoomSettleLater();
+      }
     }
     if (!fast) {
       if (S.zoomable) {
@@ -2866,7 +2878,7 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
   const steps = S.runs[run].steps, order = [];
   { const seen = new Set([i]), add = j => { j = (j % steps.length + steps.length) % steps.length; if (!seen.has(j)) { seen.add(j); order.push(j); } };   // 12-10: both directions first (scrubbing back is as quick as forward)
     const grid_ = S.runs[run] && S.runs[run].grid;
-    if (grid_ && grid_.nx * grid_.ny > 400000 && WX_WORK.enabled() && !phoneZoomLite()) {
+    if (grid_ && grid_.nx * grid_.ny > 400000 && WX_WORK.enabled()) {
       // Prepare the hours ahead in the direction of travel first; keep the immediately preceding hours ready too.
       const dir = S.keyDir || 1;
       for (let d = 1; d <= 8; d++) add(i + d * dir);
@@ -2881,7 +2893,7 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
   const next = () => {
     if (job.cancel || k >= order.length) return;
     if ((S.activeFetches || 0) > 0) { setTimeout(next, 50); return; }   // 12-27 perf: never compete with an active frame fetch or timeline jump
-    const aheadInWorker = huge && WX_WORK.enabled() && !phoneZoomLite() && k < 6;
+    const aheadInWorker = huge && WX_WORK.enabled() && !S.dragging && k < (phoneZoomLite() ? 3 : 6);
     if (!aheadInWorker && performance.now() - (S.scrubAt || 0) < 220) { setTimeout(next, 90); return; }   // 12-26 perf: yield bandwidth + main thread during active scrubbing
     const f = steps[order[k++]].f;
     productFields(run, pid, f)
@@ -4631,7 +4643,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261227earlyscrub1";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261227phonescrub1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
@@ -4659,14 +4671,14 @@ function zoomSet(on) {
   } else { const f = document.createElement("iframe"); f.className = "zoomfr"; f.title = "Zoomable map"; f.src = ZOOM_SRC; $("wrap").appendChild(f); }
 }
 // state for the embeds; they pull fields through window.__zoomAPI (same origin, no second download: productFields is cached)
-function zoomState() {
-  const R_ = S.runs[S.run], st = R_ && R_.steps && R_.steps[S.i]; if (!st) return null; const P = PRODS()[S.prod] || {};
-  return { run: S.run, rk: rk(S.run), pid: S.prod, f: st.f, i: S.i, valid: st.valid, valid_line: st.valid_line, runline: R_.runline, mem: S.mem,
+function zoomState(idx = S.i) {
+  const R_ = S.runs[S.run], st = R_ && R_.steps && R_.steps[idx]; if (!st) return null; const P = PRODS()[S.prod] || {};
+  return { run: S.run, rk: rk(S.run), pid: S.prod, f: st.f, i: idx, valid: st.valid, valid_line: st.valid_line, runline: R_.runline, mem: S.mem,
     title: prodTitle(S.prod, P.title), vtitle: prodValid(S.prod, P.title, st.valid_line), playing: !!S.timer, dragging: !!S.dragging,
     smooth: !!(S.smooth && SMOOTH_PIDS.test(S.prod)), barbs: !!S.barbs };   // 12-09: Smoothing / Barbs toggles redraw the zoomable map too. 12-13 (Benjamin): no base-sector label (vlabel) for Zoomable any more; its source line shows only the model and run
 }
-function zoomSync() {   // returns a promise that resolves when every frame has switched to this hour (all layers together)
-  const z = zoomState(); if (!z) return Promise.resolve(); const ps = [];
+function zoomSync(idx = S.i) {   // returns a promise that resolves when every frame has switched to this hour (all layers together)
+  const z = zoomState(idx); if (!z) return Promise.resolve(); const ps = [];
   for (const f of zoomFrames()) { try { const r = f.contentWindow.__zoomSet && f.contentWindow.__zoomSet(z); if (r && r.then) ps.push(r.then(() => 0, () => 0)); } catch (e) { /* not loaded yet: it pulls state on ready */ } }
   return Promise.all(ps);
 }

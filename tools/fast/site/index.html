@@ -29,8 +29,8 @@ try {
   } catch (e) {}
   if (zoom && !q.get("studio")) {
     const add = (rel, href, as, x) => { const l = document.createElement("link"); l.rel = rel; l.href = href; if (as) l.as = as; if (x) l.crossOrigin = "anonymous"; document.head.appendChild(l); };
-    add("preload", "slayers/zoom/embed?v=20261227earlyscrub1", "document");
-    add("modulepreload", "slayers/zoom/embed.js?v=20261227earlyscrub1");
+    add("preload", "slayers/zoom/embed?v=20261227phonescrub1", "document");
+    add("modulepreload", "slayers/zoom/embed.js?v=20261227phonescrub1");
     add("modulepreload", "slayers/zoom/vendor/maplibre-gl.mjs");
     add("preload", "https://tiles.openfreemap.org/styles/positron", "fetch", true);
     add("preload", "slayers/zoom/data/towns.json", "fetch");
@@ -171,11 +171,11 @@ table.pf td small.el{color:#a7abb3;font-weight:500;font-size:11px}table.pf td.fz
   <span id="stat"></span>
 </div>
 <div id="wrap"><canvas id="map"></canvas><div id="tip" hidden></div></div>
-<script>if(window.__earlyZoom){document.body.classList.add("zoomable");var zs=document.createElement("style");zs.id="zoomcss";zs.textContent="iframe.zoomfr{position:absolute;border:0;background:#111316;z-index:1}body.zoomable #wrap>canvas#map{visibility:hidden}body.zoomable #zreset{display:none}body.zoomable #jumpnote,body.zoomable #misshour{z-index:6}html body.zoomable #wrap>iframe.zoomfr{left:0;top:0;width:100%;height:100%}iframe.zoomfr.st{position:fixed;transform-origin:0 0;z-index:4}";document.head.appendChild(zs);var zf=document.createElement("iframe");zf.className="zoomfr";zf.title="Zoomable map";zf.src="slayers/zoom/embed?v=20261227earlyscrub1";document.getElementById("wrap").appendChild(zf);}</script>
+<script>if(window.__earlyZoom){document.body.classList.add("zoomable");var zs=document.createElement("style");zs.id="zoomcss";zs.textContent="iframe.zoomfr{position:absolute;border:0;background:#111316;z-index:1}body.zoomable #wrap>canvas#map{visibility:hidden}body.zoomable #zreset{display:none}body.zoomable #jumpnote,body.zoomable #misshour{z-index:6}html body.zoomable #wrap>iframe.zoomfr{left:0;top:0;width:100%;height:100%}iframe.zoomfr.st{position:fixed;transform-origin:0 0;z-index:4}";document.head.appendChild(zs);var zf=document.createElement("iframe");zf.className="zoomfr";zf.title="Zoomable map";zf.src="slayers/zoom/embed?v=20261227phonescrub1";document.getElementById("wrap").appendChild(zf);}</script>
 <div id="dock"></div>
 <script src="meteo_math.js?v=20261225meteo1"></script>
 <script src="dropdowns.js?v=20261227menu1"></script>
-<script src="viewer.js?v=20261227earlyscrub1"></script>
+<script src="viewer.js?v=20261227phonescrub1"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>
