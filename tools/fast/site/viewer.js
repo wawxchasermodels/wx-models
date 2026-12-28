@@ -762,7 +762,19 @@ async function boot() {
   sl.addEventListener("pointerdown", () => { S.dragging = true; });
   sl.addEventListener("touchstart", () => { S.dragging = true; }, { passive: true });
   for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel", "change"]) sl.addEventListener(ev, endDrag);
-  sl.oninput = e => { const v = +e.target.value; if (v === S.i) return; S.scrubAt = performance.now(); if (S.pre && Math.abs(v - (S.pre.i || 0)) > 3) S.pre.cancel = true; S.i = v; draw(); };
+  sl.oninput = e => { const v = +e.target.value; if (v === S.i) return; S.scrubAt = performance.now(); if (S.pre && Math.abs(v - (S.pre.i || 0)) > 3) S.pre.cancel = true; S.i = v;
+    if (S.dragging && S.busy && zoomLite() && !phoneZoomLite() && !window.__vjNoJump && S.zKey && !S.zFull) {
+      const zk = [S.run, S.prod, S.view, !!S.smooth, !!S.barbs, S.mem].join("|");
+      const R = S.runs[S.run], st = R && R.steps && R.steps[v], P = PRODS()[S.prod];
+      if (zk === S.zKey && st && P && st.ranges && P.fields.every(n => st.ranges[n])) {
+        // Let the Zoomable map start on the newest drag position and display any completed intermediate hour.
+        // The normal pump still draws the final selected hour.
+        for (const fr of zoomFrames()) {
+          try { const w = fr.contentWindow; if (w && w.__zoomDrag) w.__zoomDrag(zoomState()); } catch (err) { /* normal pump will draw it */ }
+        }
+      }
+    }
+    draw(); };
   $("prev").onclick = () => go(-1); $("next").onclick = () => go(1);
   $("play").onclick = () => { if (S.timer) { clearInterval(S.timer); S.timer = null; $("play").textContent = "Play"; }
                               else { S.timer = setInterval(() => go(1, true), 250); $("play").textContent = "Stop"; } };
@@ -785,6 +797,7 @@ async function boot() {
         const st_ = S.runs[S.run] && S.runs[S.run].steps[S.i];
         if (st_) {
           const run0 = S.run, pid0 = S.prod, i0 = S.i;
+          try { wxRegisterViewer(); WX_WORK.warm(); } catch (e) { /* normal worker startup */ }
           productFields(run0, pid0, st_.f).then(() => {
             // Decode a few neighboring hours while the basemap finishes, so the first scrub does not wait for decoding.
             if (!zoomLite() || S.run !== run0 || S.prod !== pid0 || zFirstPaint) return;
@@ -1400,7 +1413,7 @@ function zoomSettleLater() {
   clearTimeout(S.zTimer);
   S.zTimer = setTimeout(() => {
     const since = performance.now() - (S.scrubAt || 0);
-    if (S.zoomable && !Q.get("studio") && since < 280) { zoomSettleLater(); return; }
+    if (S.zoomable && !Q.get("studio") && (since < 280 || (S.dragging && zoomLite() && !window.__vjNoJump))) { zoomSettleLater(); return; }
     S.zTimer = null; S.zFull = true; draw();
   }, 280);
 }
@@ -1525,7 +1538,16 @@ const WX_WORK = (() => {
         }
       }
     } catch (err) { /* page starting */ }
-    if (m && m.urgent) p = Math.min(p, 1);
+    if (m && m.urgent) {
+      let stale = false;
+      try {
+        if (S.dragging && m.run === S.run) {
+          const steps = S.runs[S.run].steps, i = steps.findIndex(x => x.f === m.f);
+          stale = i >= 0 && Math.abs(i - S.i) > 2;
+        }
+      } catch (err) { /* use normal priority */ }
+      if (!stale) p = Math.min(p, 1);
+    }
     // finish an hour already in the pipeline before starting another one at a similar distance
     return p - (job.stage || 0) * 0.2;
   }
@@ -1720,7 +1742,15 @@ const WX_WORK = (() => {
       dispatch();
     });
   }
-  return { register, constant, run, enabled: () => !disabled, stats, pool };
+  function warm() {
+    if (disabled || coarse) return;
+    try {
+      const n = Math.min(max, 3);
+      while (pool.length < n) make();
+      releaseWhenIdle();
+    } catch (err) { /* run() creates workers or falls back as before */ }
+  }
+  return { register, constant, run, warm, enabled: () => !disabled, stats, pool };
 })();
 window.__wxWork = WX_WORK.stats;
 
@@ -1778,7 +1808,14 @@ function getPixels(url, meta = null, spec = null) {   // one fetch + decode per 
     const t0 = performance.now(); let r = null, fe = null;
     const curSt = S.run && S.runs[S.run] && S.runs[S.run].steps && S.runs[S.run].steps[S.i];
     const isActive = !!(meta && meta.run === S.run && curSt && curSt.f === meta.f);
-    if (isActive) { S.activeFetches = (S.activeFetches || 0) + 1; if (S.i === 0) saveSpecHint(S.run, S.prod, meta.f, url); }
+    if (isActive) {
+      S.activeFetches = (S.activeFetches || 0) + 1; if (S.i === 0) saveSpecHint(S.run, S.prod, meta.f, url);
+      if (!S.earlyNeighbors && zoomLite() && !phoneZoomLite()) {
+        S.earlyNeighbors = true;
+        // Queue after the opening request has started; neighboring compressed files use normal priority.
+        setTimeout(() => { try { fetchOpeningNeighbors(meta.run); } catch (e) { /* normal preloading will fetch them */ } }, 0);
+      }
+    }
     let blob, t1;
     try {
       for (let i = 0; i < 4; i++) { try { const fo = i ? { cache: "reload", priority: isActive ? "high" : "low" } : { priority: isActive ? "high" : "low" }; r = await (i ? fetch(url, fo) : earlyFetch(url, fo)); if (r.ok || r.status === 404) break; fe = new Error(`${url}: HTTP ${r.status}`); } catch (e) { fe = e; r = null; } await new Promise(res => setTimeout(res, 300 * 2 ** i)); }   // 12-10: retry with backoff (404 = no such hour, no retry)
@@ -1802,7 +1839,20 @@ function getPixels(url, meta = null, spec = null) {   // one fetch + decode per 
     let decoded;
     if (WX_WORK.enabled() && typeof OffscreenCanvas !== "undefined" && wxLargePNG(await blob.slice(0, 24).arrayBuffer())) {
       wxRegisterViewer();
-      decoded = await WX_WORK.run("pixels", { blob, spec }, decodeMain, meta, 0);
+      const openingDecode = WX_WORK.run("pixels", { blob, spec }, decodeMain, meta, 0);
+      if (isActive && !S.earlyNeighborDecode && zoomLite() && !phoneZoomLite() && !window.__vjNoJump && !zFirstPaint && (navigator.hardwareConcurrency || 4) >= 6) {
+        S.earlyNeighborDecode = true;
+        const run0 = meta.run, pid0 = S.prod, i0 = S.i;
+        queueMicrotask(() => {
+          const R = S.runs[run0];
+          if (S.run !== run0 || S.prod !== pid0 || S.i !== i0 || !R) return;
+          for (let d = 1; d <= 3; d++) {
+            const nx = R.steps[i0 + d];
+            if (nx) productFields(run0, pid0, nx.f).catch(() => {});
+          }
+        });
+      }
+      decoded = await openingDecode;
     } else decoded = await decodeMain();
     const { px, w, h } = decoded;
     const result = { px, w, h, bytes: blob.size };
@@ -2395,7 +2445,8 @@ function urlNow() {
 function scheduleDraw() {
   rafOn = true;
   // Zoomable hour changes upload to WebGL and request their own repaint; start loading the hour without waiting for another animation frame.
-  if (zoomKeyFast() && !S.zFull && S.zKey && performance.now() - (S.scrubAt || 0) < 300) setTimeout(pump, 0);
+  const zoomDrag = S.dragging && zoomLite() && !window.__vjNoJump;
+  if ((zoomKeyFast() || zoomDrag) && !S.zFull && S.zKey && performance.now() - (S.scrubAt || 0) < 300) setTimeout(pump, 0);
   else requestAnimationFrame(pump);
 }
 function draw() {
@@ -4580,7 +4631,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261227roads1";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261227earlyscrub1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);

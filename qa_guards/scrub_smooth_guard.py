@@ -6,6 +6,7 @@ Same with clicking and dragging while holding the hour scrubber." + "The smooth 
 
 Tests BOTH held ArrowRight key-repeat stepping AND continuous click-and-drag across #step on Desktop (1600x900) first, then Phone (390x844),
 covering representative smooth products (IFS t2m) and heavy precip-type / upper-air products (HRRR ptype, HRRR w500, RRFS ptype, HRRR ptype Zoomable).
+Also tests held arrow keys and click-and-drag immediately after the first data appears on the default Zoomable map (desktop, then phone).
 Usage: scrub_smooth_guard.py <site url> [--json PATH]      OVERRIDE_SITE=<site dir> serves local files instead of the URL's.
 # GUARD: key=scrub_smooth trigger=NEED_SCRUB_SMOOTH limit=registry viewports=1600x900,390x844 upstream=none browser=shared fixed-wait-ok: waits for initial frame + neighbor cache settle and paces arrow-key repeats / slider drag steps
 """
@@ -256,12 +257,169 @@ async def run_model_switch_check(browser):
         await pg.unroute_all(behavior="ignoreErrors")
         await ctx.close()
 
+
+# Fixed additional coverage: start scrubbing as soon as the first weather frame is visible.
+# No neighbor-cache settling wait, no retries, and a constant number of cases on every deploy.
+EARLY_CASES = [
+    ("desk_immediate_keys",  {"width": 1600, "height": 900}, False, "keys", 1500, 1800),
+    ("desk_immediate_drag",  {"width": 1600, "height": 900}, False, "drag", 1500, 1800),
+    ("phone_immediate_keys", {"width": 390,  "height": 844}, True,  "keys", 1000, 1500),
+    ("phone_immediate_drag", {"width": 390,  "height": 844}, True,  "drag", 1000, 1500),
+]
+
+EARLY_INIT = r"""
+(() => {
+  if (window === window.top) {
+    window.__earlyScrub = { first: null, frames: [], start: null, released: null };
+  }
+  let commit;
+  Object.defineProperty(window, '__zoomCommit', {
+    configurable: true, enumerable: true,
+    get() { return commit; },
+    set(v) {
+      commit = v;
+      try {
+        const t = window.top, rec = t.__earlyScrub, z = window.__zoomState;
+        if (!rec || !v || !z) return;
+        const now = t.performance.now();
+        const last = rec.frames[rec.frames.length - 1];
+        if (rec.first === null) rec.first = now;
+        if (!last || last.run !== z.run || last.pid !== z.pid || last.f !== z.f)
+          rec.frames.push({ t: now, run: z.run, pid: z.pid, f: z.f });
+      } catch (e) {}
+    }
+  });
+})();
+"""
+
+async def run_early_case(browser, label, vp, mobile, action, first_limit, gap_limit):
+    ctx = await browser.new_context(viewport=vp, is_mobile=mobile, has_touch=mobile)
+    pg = await ctx.new_page()
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)[:160]))
+    try:
+        await ctx.add_init_script(EARLY_INIT)
+        await install_local_override(pg)
+        await pg.goto(f"{B}/", wait_until="domcontentloaded", timeout=25000)
+        await pg.wait_for_function("() => window.__earlyScrub && window.__earlyScrub.first !== null", timeout=20000, polling="raf")
+        info = await pg.evaluate("""() => {
+            const S = window.__S, r = window.__earlyScrub;
+            return {i: S.i, n: S.runs[S.run].steps.length, zoom: !!S.zoomable, first: r.first};
+        }""")
+        if not info["zoom"]:
+            raise RuntimeError("default page did not open the Zoomable map")
+        if info["n"] < 2:
+            raise RuntimeError("run has fewer than two forecast hours")
+        forward = info["n"] - 1 - info["i"] >= info["i"]
+        key = "ArrowRight" if forward else "ArrowLeft"
+        sl = pg.locator("#step")
+        box = None
+        if action == "drag":
+            box = await sl.bounding_box()
+            if not box:
+                raise RuntimeError("#step slider not visible")
+
+        await pg.evaluate("""() => {
+            const r = window.__earlyScrub;
+            r.start = performance.now();
+            r.n0 = r.frames.length;
+        }""")
+        if action == "keys":
+            try:
+                await pg.keyboard.down(key)
+                for _ in range(9):
+                    await pg.wait_for_timeout(70)  # fixed-wait-ok: realistic held-key repeat cadence
+                    await pg.keyboard.down(key)
+            finally:
+                await pg.keyboard.up(key)
+        else:
+            y = box["y"] + box["height"] / 2
+            a, b = (0.05, 0.65) if forward else (0.95, 0.35)
+            x0 = box["x"] + box["width"] * a
+            x1 = box["x"] + box["width"] * b
+            await pg.mouse.move(x0, y)
+            await pg.mouse.down()
+            try:
+                for s in range(1, 13):
+                    await pg.mouse.move(x0 + (x1 - x0) * s / 12, y)
+                    await pg.wait_for_timeout(50)  # fixed-wait-ok: realistic pointer drag cadence
+            finally:
+                await pg.mouse.up()
+
+        await pg.evaluate("() => { window.__earlyScrub.released = performance.now(); }")
+        matched = True
+        try:
+            await pg.wait_for_function("""() => {
+                const S = window.__S, st = S && S.runs[S.run] && S.runs[S.run].steps[S.i];
+                const fr = document.querySelector('iframe.zoomfr');
+                const z = fr && fr.contentWindow && fr.contentWindow.__zoomState;
+                return !!st && !S.dragging && +document.getElementById('step').value === S.i &&
+                       !!z && z.run === S.run && z.pid === S.prod && z.f === st.f;
+            }""", timeout=3000)
+        except Exception:
+            matched = False
+
+        d = await pg.evaluate("""() => {
+            const r = window.__earlyScrub, S = window.__S;
+            const fs = r.frames.slice(r.n0);
+            const during = fs.filter(f => f.t <= r.released);
+            let gap = 0, prev = r.start;
+            for (const f of fs) { gap = Math.max(gap, f.t - prev); prev = f.t; }
+            const initial = r.n0 ? r.frames[r.n0 - 1] : null;
+            const seq = (initial ? [initial] : []).concat(fs);
+            return {
+                end: S.i, displayed: fs.length, during: during.length,
+                firstChange: fs.length ? Math.round(fs[0].t - r.start) : null,
+                maxGap: Math.round(gap),
+                mixed: seq.some(f => f.run !== S.run || f.pid !== S.prod),
+                hours: seq.map(f => f.f)
+            };
+        }""")
+        print(f"  {label:22s} | first data {info['first']:.0f}ms | first change {d['firstChange']}ms | "
+              f"max change gap {d['maxGap']}ms | displayed {d['displayed']} ({d['during']} during input) | "
+              f"hour index {info['i']}->{d['end']}", flush=True)
+
+        advanced = d["end"] - info["i"] if forward else info["i"] - d["end"]
+        need = min(3, info["n"] - 1)
+        if advanced < need:
+            rec(f"{label}: immediate {action} advanced only {advanced} steps (need >= {need})")
+        if d["firstChange"] is None:
+            rec(f"{label}: immediate {action} did not display another hour")
+        elif d["firstChange"] > first_limit:
+            rec(f"{label}: immediate {action} first displayed change took {d['firstChange']}ms > {first_limit}ms")
+        if d["during"] < min(2, info["n"] - 1):
+            rec(f"{label}: immediate {action} displayed only {d['during']} changed hours before release")
+        if d["maxGap"] > gap_limit:
+            rec(f"{label}: immediate {action} max displayed-hour gap {d['maxGap']}ms > {gap_limit}ms")
+        hours = d["hours"]
+        if d["mixed"] or any((b < a if forward else b > a) for a, b in zip(hours, hours[1:])):
+            rec(f"{label}: immediate {action} displayed hours out of order: {hours}")
+        if not matched:
+            rec(f"{label}: map or slider did not match the final hour after immediate {action}")
+        for e in errs:
+            rec(f"{label}: pageerror {e}")
+    except Exception as e:
+        rec(f"{label}: guard error {type(e).__name__}: {str(e)[:160]}")
+    finally:
+        await pg.unroute_all(behavior="ignoreErrors")
+        await ctx.close()
+
 async def main():
     t0 = time.time()
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
+        for early in EARLY_CASES:
+            if not early[2]:
+                await run_early_case(browser, *early)
         for c in CASES:
-            await run_case(browser, *c)
+            if not c[2]:
+                await run_case(browser, *c)
+        for early in EARLY_CASES:
+            if early[2]:
+                await run_early_case(browser, *early)
+        for c in CASES:
+            if c[2]:
+                await run_case(browser, *c)
         await run_model_switch_check(browser)
         await browser.close()
     rc = 1 if RECS else 0

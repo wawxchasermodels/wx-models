@@ -460,9 +460,29 @@ function prefetch(z) {
   }, API.work && API.work.enabled() && CUR.G && CUR.G.w * CUR.G.h > 400000 ? 0 : 90);
 }
 let startRoadsOnce = null;
+let latestApply = null, lineApplySeq = 0;
+// During a continuous drag, show a completed intermediate hour instead of discarding every hour until the pointer stops.
+// It must be the same map and move toward the latest requested hour; the latest request still commits the final hour.
+function canCommitApply(z, my) {
+  if (my === applySeq) return true;
+  const n = latestApply, c = CUR.z;
+  if (frame || !n || !c || !GL.ready || !mapLoaded || lineApplySeq > my) return false;
+  let now = null; try { now = API && API.state(); } catch (e) { return false; }
+  if (!now || !(n.dragging || now.dragging)) return false;
+  const same = o => o && o.run === z.run && o.rk === z.rk && o.pid === z.pid && !!o.smooth === !!z.smooth && !!o.barbs === !!z.barbs && o.mem === z.mem;
+  if (!same(n) || !same(c) || !same(now)) return false;
+  return (c.f < z.f && z.f <= n.f && z.f <= now.f) || (c.f > z.f && z.f >= n.f && z.f >= now.f);
+}
 async function apply(z) {
-  if (!z) return; if (!syncAPI()) await apiReadyP; const key = bkey(z); if (key === CUR.key && GL.ready) { header(z); return; }
-  const my = ++applySeq; pfJob++;   // newest request wins; a prefetch in flight stops (it restarts from the new hour once this one is on screen)
+  if (!z) return; if (!syncAPI()) await apiReadyP; const key = bkey(z); if (key === CUR.key && GL.ready) {
+    if (!frame && latestApply && bkey(latestApply) !== key && (z.dragging || latestApply.dragging)) {
+      ++applySeq; latestApply = z;
+      if (SRCKEY.iso !== key && CUR.G) setLines("iso", CUR.iso || null, key);
+      prefetch(z);
+    }
+    header(z); return;
+  }
+  const my = ++applySeq; latestApply = z; pfJob++;   // newest request wins; a prefetch in flight stops (it restarts from the new hour once this one is on screen)
   lastApplyT = performance.now(); if (lastF !== null && z.f !== lastF && CUR.z && CUR.z.pid === z.pid && CUR.z.run === z.run) lastDir = z.f > lastF ? 1 : -1; lastF = z.f;
   const md = API.model(z.run), P = API.prod(z.run, z.pid);
   if (!P) { showMsg("This product is not available for this model."); return; }
@@ -470,7 +490,7 @@ async function apply(z) {
   for (let attempt = 0; attempt < 5 && !b; attempt++) {   // a failed load is tried again (backoff), unless a newer hour / product was asked for meanwhile
     try { b = await bundleFor(z, true); } catch (e) { err = e; if (my !== applySeq) return; if (String(e && e.message).startsWith("nodata:") || /^(noprod|nogrid)$/.test(String(e && e.message))) break; await sleep(300 * 2 ** attempt); if (my !== applySeq) return; }
   }
-  if (my !== applySeq) return;   // like the canvas map: no weather drawn for an hour / run that has none (the page shows its own note and jump button)
+  if (my !== applySeq && !(b && canCommitApply(z, my))) return;   // like the canvas map: no weather drawn for an hour / run that has none (the page shows its own note and jump button)
   if (!b) {
     if (err && err.message === "nogrid") { showMsg(md.name + ": this grid is not supported here yet"); return; }
     showMsg(String(err && err.message).startsWith("nodata:") ? `No ${z.title} map at F+${z.f}` : "This map could not load");
@@ -480,8 +500,9 @@ async function apply(z) {
   // lines first, then everything else in the same task
   // 12-12: the lines' new tiles are waited for only briefly (they used to hold every hour step 65 - 125 ms, so the weather crawled while scrubbing);
   // the lines are set right now and land a frame or two later at most. Newest hour still wins: a stale hour is never committed.
+  lineApplySeq = my;
   await Promise.race([setLines("iso", b.iso, b.key), sleep(LINE_WAIT)]);
-  if (my !== applySeq) return;
+  if (!canCommitApply(z, my)) return;
   const { G, G1, mate, D } = b;
   showMsg("");
   const L = P.levels || [0, 1], cols = (P.colors || ["#888888"]).map(hex);
@@ -494,6 +515,7 @@ async function apply(z) {
   const prodChanged = !CUR.P || CUR.P !== P;
   Object.assign(CUR, { key, z, P, G, F: D.fill, G1, F1: mate && mate.D.fill, D, D1: mate && mate.D, md, pid: z.pid, mate, sk: b.sk }); try { if (API.wantRates) { API.wantRates(D); if (mate) API.wantRates(mate.D); } } catch (e) { /* page busy */ } setTimeout(() => window.__prxRefresh && window.__prxRefresh(), 60);
   OVL.barbs = b.ovl.barbs; OVL.hl = b.ovl.hl; OVL.hlSets = b.hlSets; OVL.lows = b.ovl.lows; OVL.lowSets = b.lowSets || new Map();
+  CUR.iso = b.iso || null;
   isoKey = b.iso ? key : ""; frzKey = "";
   if (prodChanged) { try { isoStyle(); } catch (e) { /* layers not there yet */ } }
   if (b.iso) { window.__isoInfo = { n: b.iso.feats.length, ms: b.iso.ms, every: b.iso.I.every }; const I = b.iso.I, feats = b.iso.feats;
@@ -508,7 +530,7 @@ async function apply(z) {
   window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, grid: md.grid, w: G.w, h: G.h, mate: mate ? mate.run + " F+" + mate.f : null, ready: true };
   window.__zoomCommit = { f: z.f, key, t: performance.now() };   // test hook: what the screen shows and when it was switched
   try { requestAnimationFrame(() => { try { parent.__zoomFirstPaint && parent.__zoomFirstPaint(); } catch (e) {} if (startRoadsOnce) { const fn = startRoadsOnce; startRoadsOnce = null; const waitIdle = () => { if (performance.now() - lastApplyT < 350) setTimeout(waitIdle, 200); else fn(); }; setTimeout(waitIdle, 350); } }); } catch (e) {}   // 12-27 perf: start background preload & roads right after first weather frame paints
-  prefetch(z);
+  if (my === applySeq) prefetch(z);
 }
 
 // ---- 12-09 isobar / height lines: the same smoothed field (D.iso) and spacing (P.isobars.every, 2 mb for MSLP) the regular maps contour,
@@ -885,7 +907,18 @@ function drawOverlays() {
   window.__ovInfo = { barbs: nb, hl: nh, pxpt: +PXPT.toFixed(3), lows: lowVis ? lowVis.length : 0, core: OVL.lows ? OVL.lows.core.length : 0 };
 }
 map.on("render", drawOverlays);
+let dragSidePending = false;
 window.__zoomSet = z => apply(z);
+window.__zoomDrag = z => {
+  if (frame || !z || !mapLoaded || !GL.ready || !CUR.z || !syncAPI()) return;
+  // Keep one intermediate hour moving forward; start another only if the current work is already on screen or ready.
+  if (latestApply && bkey(latestApply) === bkey(z)) return;
+  if (dragSidePending) return;
+  const p = apply(z);
+  dragSidePending = true;
+  Promise.resolve(p).finally(() => { dragSidePending = false; });
+};
+
 function header(z) {
   const md = CUR.md || API.model(z.run), c = z.run.split("/")[1] || "";
   $("mdl").textContent = md.site || md.m.toUpperCase();
@@ -981,6 +1014,20 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
 if (mapIsLoaded || map.isStyleLoaded()) onMapLoad();
 else { map.once("style.load", onMapLoad); map.once("load", onMapLoad); const kick = setInterval(() => { if (onMapLoad.done) clearInterval(kick); else if (mapIsLoaded || map.isStyleLoaded()) onMapLoad(); }, 400); }
 
+// Prepare the next hours in workers as soon as the opening hour is ready, while the basemap and labels finish.
+if (!frame && !matchMedia("(pointer: coarse)").matches) {
+  apiReadyP.then(async a => {
+    try {
+      const z0 = a.state(), md0 = z0 && a.model(z0.run);
+      if (!md0 || !a.work || !a.work.enabled() || !(md0.gnx * md0.gny > 400000)) return;
+      await bundleFor(z0, true);
+      const now = a.state();
+      if (!now || now.run !== z0.run || now.pid !== z0.pid) return;
+      const fs0 = a.steps(now.run), i0 = fs0.indexOf(now.f);
+      for (let d = 1; d <= 3 && i0 >= 0 && i0 + d < fs0.length; d++) bundleFor(Object.assign({}, now, { f: fs0[i0 + d] }), false).catch(() => {});
+    } catch (e) { /* the normal map load will prepare the hours */ }
+  });
+}
 const townsInitP = (async () => {
 const [TWNJ, POISJ, MOREJ, USPJ] = await townsDataP;
 TWN = TWNJ.towns;
@@ -1124,21 +1171,67 @@ function layoutTowns() {
 // Text widths are measured here with the loaded fonts; only the resulting placement is copied back.
 async function layoutTownsAsync() {
   if (typeof Worker === "undefined" || typeof Blob === "undefined" || !URL.createObjectURL) { layoutTowns(); return; }
-  let worker = null, url = null;
+  let worker = null, url = null, saveLayout = false;
   try {
     const widths = {};
     const measure = (txt, wt) => { const key = wt + "|" + txt; if (!(key in widths)) widths[key] = tw(txt, wt); };
     measure("888", 800);
     for (const t of TL) { const pk = t.poi && PK[t.poi]; measure(t.n, pk ? pk.wt : 600); }
     const zoom = map.getZoom();
-    const source = "self.onmessage=ev=>{try{const d=ev.data;" +
-      "const {TL,TWN,PK,POI_NAMED,PSL,SMK,PH,TH,ORDER,ZTOWN,NA_MINZ,p0,p1}=d;" +
+    const cacheLayout = async (d, sourceKey) => {
+      const stable = o => JSON.stringify(o, (k, v) => {
+        if (v instanceof RegExp) return { __regexp: String(v) };
+        if (typeof v === "number" && !Number.isFinite(v)) return { __number: String(v) };
+        if (v === undefined) return { __undefined: true };
+        return v;
+      });
+      let input = null;
+      try { input = stable([sourceKey, d]); } catch (err) { return { result: null, save() {} }; }
+      const db = await new Promise(resolve => {
+        try {
+          const req = indexedDB.open("wx-town-layout", 1);
+          req.onupgradeneeded = () => req.result.createObjectStore("layouts", { keyPath: "slot" });
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+          req.onblocked = () => resolve(null);
+        } catch (err) { resolve(null); }
+      });
+      if (!db) return { result: null, save() {} };
+      const all = await new Promise(resolve => {
+        try {
+          const tx = db.transaction("layouts", "readonly"), req = tx.objectStore("layouts").getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => resolve([]);
+        } catch (err) { resolve([]); }
+      });
+      const hit = all.find(x => x.input === input);
+      if (hit) { db.close(); return { result: hit.result, save() {} }; }
+      return {
+        result: null,
+        save(result) {
+          try {
+            const slot = all.length < 3 ? all.length : all.slice().sort((a, b) => a.time - b.time)[0].slot;
+            const tx = db.transaction("layouts", "readwrite");
+            tx.objectStore("layouts").put({ slot, input, result, time: Date.now() });
+            tx.oncomplete = tx.onerror = tx.onabort = () => db.close();
+          } catch (err) { db.close(); }
+        }
+      };
+    };
+    const compute = "const {TL,TWN,PK,POI_NAMED,PSL,SMK,PH,TH,ORDER,ZTOWN,NA_MINZ,p0,p1}=d;" +
       "const ANCH=" + dAnchor + ";" +
       "const map={getZoom:()=>d.zoom},window={};" +
       "const tw=(txt,wt)=>d.widths[wt+'|'+txt];" +
       layoutTowns.toString() + ";" +
       "layoutTowns();" +
-      "self.postMessage({rows:TL.map(t=>[t.w,t.code,t.minZ,t.lowZ,t.lowCode,t.lowSet,t.swZ]),count:window.__townLayout});" +
+      "return {rows:TL.map(t=>[t.w,t.code,t.minZ,t.lowZ,t.lowCode,t.lowSet,t.swZ]),count:window.__townLayout};";
+    const source = "const cacheLayout=" + cacheLayout.toString() + ";" +
+      "const compute=d=>{" + compute + "};" +
+      "self.onmessage=async ev=>{try{const d=ev.data;" +
+      "let cache=null;try{cache=await Promise.race([cacheLayout(d," + JSON.stringify(compute) + "),new Promise(r=>setTimeout(()=>r(null),150))]);}catch(e){}" +
+      "if(cache&&cache.result){self.postMessage(Object.assign({},cache.result,{cached:true}));return;}" +
+      "const result=compute(d);self.postMessage(result);" +
+      "try{if(cache)cache.save(result);}catch(e){}" +
       "}catch(e){self.postMessage({error:String(e&&e.message||e)});}};";
     url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
     worker = new Worker(url);
@@ -1156,28 +1249,19 @@ async function layoutTownsAsync() {
     TL.forEach((t, i) => keys.forEach((k, j) => { const v = result.rows[i][j]; if (v !== undefined) t[k] = v; }));
     window.__townLayout = result.count;
     window.__townLayoutWorker = true;
+    window.__townLayoutCached = !!result.cached;
+    saveLayout = !result.cached;
   } catch (e) {
     layoutTowns();
   } finally {
-    if (worker) worker.terminate();
+    if (worker && saveLayout) {
+      const w = worker;
+      setTimeout(() => w.terminate(), 1000);   // give the worker time to save this layout for the next visit
+    } else if (worker) worker.terminate();
     if (url) URL.revokeObjectURL(url);
   }
 }
 const dAnchor = "{" + Object.entries(ANCH).map(([k, f]) => JSON.stringify(k) + ":" + f.toString()).join(",") + "}";
-// Prepare the next hours in workers as soon as the opening hour is ready, while the basemap and labels finish.
-if (!frame && !matchMedia("(pointer: coarse)").matches) {
-  apiReadyP.then(async a => {
-    try {
-      const z0 = a.state(), md0 = z0 && a.model(z0.run);
-      if (!md0 || !a.work || !a.work.enabled() || !(md0.gnx * md0.gny > 400000)) return;
-      await bundleFor(z0, true);
-      const now = a.state();
-      if (!now || now.run !== z0.run || now.pid !== z0.pid) return;
-      const fs0 = a.steps(now.run), i0 = fs0.indexOf(now.f);
-      for (let d = 1; d <= 3 && i0 >= 0 && i0 + d < fs0.length; d++) bundleFor(Object.assign({}, now, { f: fs0[i0 + d] }), false).catch(() => {});
-    } catch (e) { /* the normal map load will prepare the hours */ }
-  });
-}
 await layoutTownsAsync();
 // 12-16 (Benjamin: Snoqualmie Pass on Zoomable at the state view): Snoqualmie sits between the Seattle / Bellevue / Kent labels, so collision kept it off until zoom 6.3.
 // From the state view (ZTOWN) it shows with the other passes.
@@ -1522,14 +1606,29 @@ function keyCreditLines() {
 // Candidates = the product's own ticks + "nice" steps (1-2-2.5-5 x 10^k) across the scale, placed with the bar's own bin positions (P.kw).
 // The kept set is the one with the most labels that all fit with a small gap (0.35 em; gust numbers on the bar 0.45 em), so labels never overlap.
 // Precip-type keys (names) keep their labels. Studio frames are not changed.
+let denseTickCache = new WeakMap();
+try { document.fonts && document.fonts.addEventListener("loadingdone", () => { denseTickCache = new WeakMap(); }); } catch (e) { /* no font events */ }
 function zoomDenseTicks(P, c, cbW, cbS, barH) {
+  const sig = JSON.stringify([cbW, cbS, barH, P.key, P.levels, P.ticks, P.ticklabels, P.kw, P.core && P.core.color, P.fill]);
+  const hit = denseTickCache.get(P);
+  if (hit && hit.sig === sig) {
+    if (hit.font !== null) c.font = hit.font;
+    return hit.result;
+  }
+  const before = c.font;
+  const result = computeZoomDenseTicks(P, c, cbW, cbS, barH);
+  denseTickCache.set(P, { sig, result, font: c.font !== before ? c.font : null });
+  return result;
+}
+function computeZoomDenseTicks(P, c, cbW, cbS, barH) {
   const L = P.levels || [], tk = (P.ticks || []).slice();
   if (L.length < 2 || P.fill === "prt" || !tk.length) return P;
   if (P.ticklabels && P.ticklabels.some(t => /[A-Za-z]/.test(String(t).replace(/^[\d.+-]+\+?$/, "")))) return P;
   const lo = L[0], hi = L[L.length - 1], n = L.length - 1;
   const KW = Array.isArray(P.kw) && P.kw.length === n ? P.kw : null, CW = [0]; for (let i = 0; i < n; i++) CW.push(CW[i] + (KW ? KW[i] : 1));
   let barW = cbW; if (P.core && P.core.color) barW = cbW * (0.872 - 0.150) / (0.976 - 0.150);
-  const X = v => { let i = 0; while (i < n - 1 && v > L[i + 1]) i++; const fr = Math.min(1, Math.max(0, (v - L[i]) / ((L[i + 1] - L[i]) || 1))); return (CW[i] + fr * (CW[i + 1] - CW[i])) / CW[n] * barW; };
+  const xCache = new Map(), widthCache = new Map();
+  const X = v => { let hit = xCache.get(v); if (hit !== undefined) return hit; let i = 0; while (i < n - 1 && v > L[i + 1]) i++; const fr = Math.min(1, Math.max(0, (v - L[i]) / ((L[i + 1] - L[i]) || 1))); const x = (CW[i] + fr * (CW[i + 1] - CW[i])) / CW[n] * barW; xCache.set(v, x); return x; };
   const gust = /gust/i.test(P.key || "") && /mph/i.test(P.key || "");
   const fs0 = gust ? Math.round(Math.min(barH * 0.68, cbS * 0.78)) : cbS;
   const temp = /°[CF]/.test(P.key || "");
@@ -1537,7 +1636,8 @@ function zoomDenseTicks(P, c, cbW, cbS, barH) {
   const lab = new Map(); if (P.ticklabels) tk.forEach((t, i) => { if (P.ticklabels[i] != null) lab.set(+t, String(P.ticklabels[i])); });
   const txt = (t, Q) => lab.has(+t) ? lab.get(+t) : API.tickText(t, Q);
   const fits = (T, Q, fs) => { const gap = fs * (gust ? 0.45 : 0.3);
-    let lastR = -1e9; for (const t of T) { const tx = X(t), tw = c.measureText(txt(t, Q)).width;
+    let lastR = -1e9; const font = c.font; for (const t of T) { const tx = X(t), label = String(txt(t, Q)), wk = font + "|" + label;
+      let tw = widthCache.get(wk); if (tw === undefined) { tw = c.measureText(label).width; widthCache.set(wk, tw); }
       if (tx - tw / 2 < lastR + gap) {
         if (gust) return false;
         const lx = tx + fs * 0.2; if (Math.abs(t - hi) > 1e-9 || lx < lastR + fs * 0.3) return false;   // top tick may hang past the right end
@@ -1553,6 +1653,12 @@ function zoomDenseTicks(P, c, cbW, cbS, barH) {
   const cands = [base];
   if (linear) {
     for (const st of nice) {
+      // Dense ticks cannot fit even at the smallest font. Avoid allocating millions of candidates (for example freezing level).
+      // The first three generated ticks include two consecutive non-endpoint transitions, so the top-tick exception cannot save them.
+      const minFs = temp && !gust ? Math.min(fs0, Math.max(7, +(fs0 * 0.75).toFixed(2))) : fs0;
+      const minGap = minFs * (gust ? 0.45 : 0.3);
+      const spacing = st / (hi - lo) * barW;
+      if (hi > lo && barW > 0 && (hi - lo) / st >= 4 && spacing < minGap - 1e-6) continue;
       const gen = []; for (let k = Math.ceil(lo / st - 1e-9); k * st <= hi + 1e-9; k++) gen.push(+(k * st).toPrecision(10));
       if (gen.length < 2) continue;
       cands.push(gen);
