@@ -759,8 +759,8 @@ async function boot() {
     try { if (await ensureRrfsGrid(S.view)) setLists(); } catch (err) { showErr(err); return; }
     draw(); };
   const sl = $("step"), endDrag = () => { if (S.dragging) { S.dragging = false; draw(); } };
-  sl.addEventListener("pointerdown", () => { S.dragging = true; });
-  sl.addEventListener("touchstart", () => { S.dragging = true; }, { passive: true });
+  sl.addEventListener("pointerdown", () => { S.dragging = true; if (S.pre) S.pre.cancel = true; });
+  sl.addEventListener("touchstart", () => { S.dragging = true; if (S.pre) S.pre.cancel = true; }, { passive: true });
   for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel", "change"]) sl.addEventListener(ev, endDrag);
   sl.oninput = e => { const v = +e.target.value; if (v === S.i) return; S.scrubAt = performance.now(); if (S.pre && Math.abs(v - (S.pre.i || 0)) > 3) S.pre.cancel = true; S.i = v;
     if (S.dragging && S.busy && zoomLite() && !phoneZoomLite() && !window.__vjNoJump && S.zKey && !S.zFull) {
@@ -942,8 +942,36 @@ function saveSpecHint(run, pid, f, pngUrl) {
     localStorage.setItem("wx:spec", JSON.stringify(sp));
   } catch (e) {}
 }
+let _authProbeP = null;
+function isLoadErr(e) { return /load failed|failed to fetch|networkerror|network request failed/i.test(String(e && e.message || e || "")); }
+async function checkAccessSession(err, url) {
+  const u = String(url || "");
+  if (!isLoadErr(err) || (!u.includes("/d/") && !u.startsWith("d/"))) return false;
+  try {
+    if (!_authProbeP) {
+      _authProbeP = fetch(DATA + "manifest.json", { redirect: "manual", cache: "no-store" })
+        .then(r => r.type === "opaqueredirect" || r.status === 302 || r.status === 401 || r.status === 403, () => false)
+        .finally(() => { setTimeout(() => { _authProbeP = null; }, 5000); });
+    }
+    if (await _authProbeP) {
+      showErr(new Error("Sign-in session expired — reloading…"));
+      try {
+        const last = +sessionStorage.getItem("wx:authReloadAt") || 0;
+        if (Date.now() - last > 30000) {
+          sessionStorage.setItem("wx:authReloadAt", String(Date.now()));
+          setTimeout(() => location.reload(), 150);
+        }
+      } catch (e) {}
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+window.__wxCheckAccess = checkAccessSession;
 async function readJSON(url, opts) {
-  const r = await earlyFetch(url, opts), text = await r.text();
+  let r, text;
+  try { r = await earlyFetch(url, opts); text = await r.text(); }
+  catch (e) { await checkAccessSession(e, url); throw e; }
   if (!r.ok) { const err = new Error(url + ": HTTP " + r.status + (text && text.length < 80 ? " " + JSON.stringify(text) : "")); err.status = r.status; err.url = url; throw err; }
   try { return JSON.parse(text); }
   catch (e) { const err = new Error(url + ": response is not JSON"); err.status = r.status; err.url = url; throw err; }
@@ -1816,11 +1844,23 @@ function getPixels(url, meta = null, spec = null) {   // one fetch + decode per 
         setTimeout(() => { try { fetchOpeningNeighbors(meta.run); } catch (e) { /* normal preloading will fetch them */ } }, 0);
       }
     }
-    let blob, t1;
+    let blob = null, t1 = 0;
     try {
-      for (let i = 0; i < 4; i++) { try { const fo = i ? { cache: "reload", priority: isActive ? "high" : "low" } : { priority: isActive ? "high" : "low" }; r = await (i ? fetch(url, fo) : earlyFetch(url, fo)); if (r.ok || r.status === 404) break; fe = new Error(`${url}: HTTP ${r.status}`); } catch (e) { fe = e; r = null; } await new Promise(res => setTimeout(res, 300 * 2 ** i)); }   // 12-10: retry with backoff (404 = no such hour, no retry)
-      if (!r) throw fe; if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-      blob = await r.blob(); t1 = performance.now();
+      for (let i = 0; i < 4; i++) {
+        try {
+          const fo = i ? { cache: "reload", priority: isActive ? "high" : "low" } : { priority: isActive ? "high" : "low" };
+          r = await (i ? fetch(url, fo) : earlyFetch(url, fo));
+          if (r.status === 404) break;
+          if (r.ok) { blob = await r.blob(); break; }
+          fe = new Error(`${url}: HTTP ${r.status}`);
+        } catch (e) { fe = e; r = null; blob = null; }
+        await new Promise(res => setTimeout(res, 300 * 2 ** i));
+      }   // 12-10 + 12-28: retry both fetch and r.blob() with backoff (404 = no such hour, no retry)
+      if (!blob) {
+        if (!r) { await checkAccessSession(fe, url); throw fe; }
+        throw new Error(`${url}: HTTP ${r.status}`);
+      }
+      t1 = performance.now();
       if (isActive && !S.earlyNeighbors) {
         S.earlyNeighbors = true;
         try { fetchOpeningNeighbors(meta.run); } catch (e) { /* normal preloading will fetch them */ }
@@ -4631,7 +4671,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261227earlyscrub1";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261228loadfix1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
