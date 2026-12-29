@@ -132,8 +132,13 @@ def _get(url, rng=None):
         time.sleep(5 * (k + 1))
 
 
+_PRE = {}   # (url, rng) -> bytes downloaded ahead by Reader.prefetch; each is used once
+
 def get(url, rng=None):
     t0 = time.perf_counter()
+    if _PRE and (url, rng) in _PRE:
+        b = _PRE.pop((url, rng), None)
+        if b is not None: return b
     try:
         if not GRIB_CACHE:
             return _get(url, rng)
@@ -197,6 +202,7 @@ class Step:
         return lat, lon[o], v[:, o]
 
 
+_LL_CACHE = {}
 _OROG_CACHE = {}   # process-local cache for ECMWF step-0 orography (avoids re-fetching step 0 on every step)
 
 
@@ -225,6 +231,28 @@ class Reader:
 
     def f(self, name):
         return self._locked(name, self._f, name)
+
+    def prefetch(self, names):
+        """12-29-26: download several pressure-level messages of an idx model in parallel (decoding stays serial). Best effort."""
+        if MODELS[self.m]["kind"] != "idx": return
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            url = self.prs
+            if url not in self.idxs: self.idxs[url] = get(url + ".idx").decode().splitlines()
+            idx = self.idxs[url]; pmap = {"T": "TMP", "Z": "HGT", "Q": "SPFH"}
+            want = {f"{pmap[v]}:{l} mb" for v, l in (n.split(":") for n in names if n not in self.cache)}
+            jobs = []
+            for k, l in enumerate(idx):
+                p = l.split(":")
+                if len(p) > 5 and f"{p[3]}:{p[4]}" in want and not any(w in p[5] for w in ("ave", "acc", "max", "min")):
+                    want.discard(f"{p[3]}:{p[4]}"); a = int(p[1])
+                    jobs.append((a, int(idx[k + 1].split(":")[1]) - 1 if k + 1 < len(idx) else a + 40_000_000))
+            def one(rg):
+                try: _PRE[(url, rg)] = get(url, rg)
+                except Exception: pass
+            if len(_PRE) > 200: _PRE.clear()
+            with ThreadPoolExecutor(6) as ex: list(ex.map(one, jobs))
+        except Exception: pass
 
     def _f(self, name):
         if name in self.cache:
@@ -332,9 +360,18 @@ class Reader:
                     o = np.argsort(lon)
                     return lat, lon[o], v[:, o]
                 ni, nj = ec.codes_get(g, "Nx"), ec.codes_get(g, "Ny")
-                la = ec.codes_get_array(g, "latitudes")
-                lo = ec.codes_get_array(g, "longitudes")
+                # 12-29-26: lat/lon of a projected grid is computed once per process (it cost more than decoding the values)
+                gk = (ec.codes_get(g, "md5GridSection"), ni, nj) if ec.codes_is_defined(g, "md5GridSection") else None
+                ll = _LL_CACHE.get(gk) if gk else None
+                if ll is None:
+                    la = ec.codes_get_array(g, "latitudes")
+                    lo = ec.codes_get_array(g, "longitudes")
+                    lo = np.where(lo > 180, lo - 360, lo)
+                    ll = (la.reshape(nj, ni), lo.reshape(nj, ni))
+                    if gk:
+                        ll[0].flags.writeable = False; ll[1].flags.writeable = False
+                        if len(_LL_CACHE) > 8: _LL_CACHE.clear()
+                        _LL_CACHE[gk] = ll
                 ec.codes_release(g)
-                lo = np.where(lo > 180, lo - 360, lo)
-                return la.reshape(nj, ni), lo.reshape(nj, ni), v.reshape(nj, ni)
+                return ll[0], ll[1], v.reshape(nj, ni)
         raise KeyError(key)

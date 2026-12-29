@@ -443,6 +443,10 @@ def _lr75(R, m):   # 700-500 mb lapse rate, C/km
 FRZP_LEVS = (1000, 925, 850, 700, 600, 500)
 KU_LEVS_NOAA = (1000, 950, 925, 900, 850, 800, 750, 700, 600, 500)
 KU_LEVS_EC = (1000, 925, 850, 700, 600, 500)
+# 12-29-26 (Benjamin): denser pressure levels for the freezing / snow level on the NOAA models. With ECMWF's 6 levels an 850 mb
+# level under high terrain left a ~5,000 ft gap up to 700 mb and hid warm layers aloft. Kuchera keeps its own KU_LEVS_* sets.
+FRZP_LEVS_HIRES = (1000, 950, 925, 900, 875, 850, 825, 800, 775, 750, 700, 600, 500)
+FRZP_LEVS_BY_MODEL = {"hrrr": FRZP_LEVS_HIRES, "rrfs": FRZP_LEVS_HIRES, "gfs": KU_LEVS_NOAA}
 
 def _rh_from_q(t_c, q, p_hpa):
     q = np.maximum(np.asarray(q, float), 0.0)
@@ -462,6 +466,47 @@ def stull_wet_bulb_c(t_c, rh):
           + np.arctan(t_c + rh) - np.arctan(rh - 1.676331)
           + 0.00391838 * (rh ** 1.5) * np.arctan(0.023101 * rh) - 4.686035)
     return np.minimum(tw, t_c)
+
+def wet_bulb_c(t_c, rh, p_hpa=1013.25):
+    """12-29-26: pressure-aware psychrometric wet-bulb temperature (C) from T (C), RH (%) and pressure (hPa), used for the snow
+    level only (FRAM freezing rain keeps stull_wet_bulb_c). Solves es(Tw) - e = gamma (T - Tw) with Newton steps."""
+    t_c = np.asarray(t_c, float)
+    rh = np.clip(np.asarray(rh, float), 1.0, 100.0)
+    gamma = np.maximum(np.asarray(p_hpa, float), 100.0) * (1004.67 / (0.62198 * 2.501e6))
+    with np.errstate(invalid="ignore", over="ignore"):
+        d = np.maximum(t_c + 243.5, 50.0)
+        es = 6.112 * np.exp(17.67 * t_c / d)
+        e = es * (rh / 100.0)
+        tw = t_c - (es - e) / (es * (17.67 * 243.5) / (d * d) + gamma)
+        for _ in range(4):
+            d = np.maximum(tw + 243.5, 50.0)
+            es_w = 6.112 * np.exp(17.67 * tw / d)
+            tw = tw - (es_w - e - gamma * (t_c - tw)) / (es_w * (17.67 * 243.5) / (d * d) + gamma)
+    return np.minimum(tw, t_c)
+
+def _tw_profile(z_sfc, sp, levs, Z_list, T_list, RH_list, thresh=0.5, warm_sfc=None):
+    """Wet-bulb profile for profile_crossing_ft, solved only where it can matter: walking down from the top, cells whose
+    crossing is already found higher up are skipped, and cold cells (T <= thresh, so Tw <= thresh) are solved only when
+    the next valid level below could be the crossing."""
+    n = len(levs); out = [None] * n
+    done = np.zeros(np.shape(z_sfc), bool)
+    def ok(k):
+        v = np.isfinite(Z_list[k]) & np.isfinite(T_list[k]) & (Z_list[k] > z_sfc + 1.0)
+        return v if sp is None else v & (sp >= levs[k] * 100.0)
+    oks = [ok(k) for k in range(n)]
+    warm_below = np.ones_like(done) if warm_sfc is None else np.asarray(warm_sfc, bool); wb = [None] * n
+    for k in range(n):   # is the next valid level below k possibly above thresh?
+        wb[k] = warm_below
+        warm_below = np.where(oks[k], T_list[k] > thresh, warm_below)
+    for k in range(n - 1, -1, -1):
+        T = T_list[k]; need = oks[k] & ~done & ((T > thresh) | wb[k])
+        tw = np.array(T, float)
+        if need.any():
+            h = RH_list[k]; h = _rh_from_q(T[need], h[1][need], float(levs[k])) if isinstance(h, tuple) else h[need]
+            tw[need] = wet_bulb_c(T[need], h, float(levs[k]))
+        done |= need & (tw > thresh)
+        out[k] = tw
+    return out
 
 def profile_crossing_ft(z_sfc, val_sfc, sp_pa, levs, Z_list, V_list, thresh=0.0):
     """Highest above-ground level (ft MSL) where a vertical profile crosses 'thresh' searching TOP-DOWN.
@@ -505,13 +550,17 @@ def _frz_and_snwlvl(R, m):
     t2m_c = np.asarray(R.f("t2m")[2], float) - 273.15
     try: td2m_c = np.asarray(R.f("td2m")[2], float) - 273.15
     except KeyError: td2m_c = t2m_c
-    tw2m_c = stull_wet_bulb_c(t2m_c, _rh_from_td(t2m_c, td2m_c))
     try: z_sfc = np.asarray(R.f("orog")[2], float)
     except KeyError: z_sfc = np.zeros_like(t2m_c)
     try: sp = np.asarray(R.f("sp")[2], float)
     except KeyError: sp = None
+    sp_hpa = (sp / 100.0) if sp is not None else 1013.25 * np.exp(-np.maximum(z_sfc, 0.0) / 8400.0)
+    tw2m_c = wet_bulb_c(t2m_c, _rh_from_td(t2m_c, td2m_c), sp_hpa)
+    want_levs = FRZP_LEVS_BY_MODEL.get(m, FRZP_LEVS)
+    if want_levs is not FRZP_LEVS and hasattr(R, "prefetch"):   # download the extra levels side by side
+        R.prefetch([f"{v}:{p}" for p in want_levs for v in ("T", "Z", "Q")])
     levs, Z_list, T_list, Tw_list = [], [], [], []
-    for p in FRZP_LEVS:
+    for p in want_levs:
         try:
             tp = np.asarray(R.f(f"T:{p}")[2], float) - 273.15
             zp = np.asarray(R.f(f"Z:{p}")[2], float)
@@ -519,12 +568,13 @@ def _frz_and_snwlvl(R, m):
             continue
         try:
             qp = np.asarray(R.f(f"Q:{p}")[2], float)
-            rhp = _rh_from_q(tp, qp, float(p))
+            rhp = ("q", qp)
         except KeyError:
             try: rhp = np.asarray(R.f(f"RH:{p}")[2], float)
             except KeyError: rhp = np.full_like(tp, 80.0)
-        levs.append(p); Z_list.append(zp); T_list.append(tp); Tw_list.append(stull_wet_bulb_c(tp, rhp))
+        levs.append(p); Z_list.append(zp); T_list.append(tp); Tw_list.append(rhp if isinstance(rhp, tuple) else np.asarray(rhp, float))
     if not levs: raise KeyError("frz")
+    Tw_list = _tw_profile(z_sfc, sp, levs, Z_list, T_list, Tw_list, 0.5, tw2m_c > 0.5)
     frz = profile_crossing_ft(z_sfc, t2m_c, sp, levs, Z_list, T_list, thresh=0.0)
     snw = np.minimum(frz, profile_crossing_ft(z_sfc, tw2m_c, sp, levs, Z_list, Tw_list, thresh=0.5))
     R.cache["_frz_snw"] = (frz, snw)
@@ -2148,64 +2198,168 @@ def _decode_field_png(rd, s_meta, name):
     if is_sqrt: u = u * u
     return lo + u * (hi - lo)
 
-def _accumulate_run_fields(m, rd, ordered, meta, P):
-    """Pre-accumulate per-step increments ('kinc'->'kuch', 'fzinc'->'fzra', and for GFS 'gsnow_inc'->'asnow')
-    into cumulative run-total SQRT PNGs so the browser fetches 1-2 PNGs instead of 50-120."""
-    from PIL import Image
+def acc_pairs(m):
+    """(per-step increment, run total) pairs that _accumulate_run_fields builds for model m."""
     pairs = [("kinc", "kuch"), ("fzinc", "fzra")]
     if m == "gfs": pairs.append(("gsnow_inc", "asnow"))
+    return pairs
+
+def _field_file(s_meta, name):
+    pk = (s_meta.get("packs") or {}).get(name)
+    return f"single/{pk[0] if pk else name}_f{s_meta['f']:03d}.png"
+
+def _acc_qstep(v, rng_):
+    """Size of one 8-bit quantization step of a sqrt-encoded total at value v."""
+    span = max(float(rng_[1]) - float(rng_[0]), 1e-9)
+    return 2.0 * np.sqrt(np.maximum(v - float(rng_[0]), 0.0) * span) / 255.0 + span / 65025.0
+
+def acc_drop(prev, prev_rng, new, new_rng):
+    """12-29-26 guard: True when a run total fell beyond 8-bit quantization noise (a reset). Compares decoded grids.
+    Missing or mismatched inputs never block."""
+    if prev is None or new is None or prev_rng is None or new_rng is None: return False
+    prev = np.asarray(prev, float); new = np.asarray(new, float)
+    if prev.shape != new.shape: return False
+    tol = 1.5 * (_acc_qstep(prev, prev_rng) + _acc_qstep(new, new_rng)) + 1e-6
+    bad = (prev - new) > tol
+    n = int(bad.sum())
+    if n == 0: return False
+    return n >= max(3, int(0.0005 * prev.size)) or float(np.sum(np.where(bad, prev - new, 0.0))) > 0.02 * float(prev.sum()) + 0.05
+
+def _acc_pts(rd, f, name, fetch=None):
+    rel = f"single/pts_f{f:03d}.json"
+    if not os.path.exists(f"{rd}/{rel}") and fetch: fetch(rel)
+    try: pv = json.load(open(f"{rd}/{rel}")).get(name)
+    except Exception: return None
+    return None if pv is None else np.array([0.0 if x is None else float(x) for x in pv], float)
+
+def _acc_grid(rd, s_, name, fetch=None):
+    rel = _field_file(s_, name)
+    if not os.path.exists(f"{rd}/{rel}") and fetch: fetch(rel)
+    try: return np.clip(_decode_field_png(rd, s_, name), 0.0, None)
+    except Exception: return None
+
+def _acc_seed(m, rd, prior, inc_n, cum_n, state, P, fetch):
+    """Run total at the end of the already published steps 'prior'. Returns (ok, acc, pt_acc, last_f, ref, ref_rng, ref_pt).
+    12-29-26: a fresh GitHub runner has no _acc_state.npz, so the total is read back from the published total of the last
+    earlier step that carries it (or rebuilt from the stored increments) instead of starting again from zero."""
+    anchors = [k for k, s_ in enumerate(prior) if cum_n in s_.get("ranges", {})]
+    if not anchors and not any(inc_n in s_.get("ranges", {}) for s_ in prior):
+        return True, None, None, None, None, None, None   # nothing was accumulated before: this is the start
+    tries = anchors[-1:] + [k for k in anchors[-2::-12][:2]] + [None]
+    for k in tries:
+        acc = pt_acc = ref = ref_rng = ref_pt = last_f = None
+        if k is not None:
+            s_ = prior[k]; f = s_["f"]; ref_rng = s_["ranges"][cum_n]
+            if f"{cum_n}_arr" in state and f"{cum_n}_f" in state and int(state[f"{cum_n}_f"]) == f:
+                acc = np.asarray(state[f"{cum_n}_arr"], float)
+                if f"{cum_n}_pt" in state: pt_acc = np.asarray(state[f"{cum_n}_pt"], float)
+                ref_pt = pt_acc
+            else:
+                acc = _acc_grid(rd, s_, cum_n, fetch)
+                if acc is None: continue
+                if P:
+                    pt_acc = _acc_pts(rd, f, cum_n, fetch); ref_pt = pt_acc
+                    if pt_acc is None or len(pt_acc) != len(P):
+                        pt_acc = np.array([0.0 if x is None else x for x in sample_pts(acc, P)], float); ref_pt = None
+            ref = acc; last_f = f
+        elif not any(inc_n in s_.get("ranges", {}) for s_ in prior):
+            return False, None, None, None, None, None, None
+        ok = True
+        for s_ in prior[(k + 1) if k is not None else 0:]:
+            if inc_n not in s_.get("ranges", {}): continue
+            inc = _acc_grid(rd, s_, inc_n, fetch)
+            if inc is None or (acc is not None and inc.shape != acc.shape): ok = False; break
+            acc = inc if acc is None else acc + inc
+            if P:
+                iv = _acc_pts(rd, s_["f"], inc_n, fetch)
+                if iv is None or len(iv) != len(P): iv = np.array([0.0 if x is None else x for x in sample_pts(inc, P)], float)
+                pt_acc = iv if pt_acc is None else pt_acc + iv
+            last_f = s_["f"]
+        if ok and acc is not None: return True, acc, pt_acc, last_f, ref, ref_rng, ref_pt
+    return False, None, None, None, None, None, None
+
+def _accumulate_run_fields(m, rd, ordered, meta, P, fetch=None):
+    """Pre-accumulate per-step increments ('kinc'->'kuch', 'fzinc'->'fzra', and for GFS 'gsnow_inc'->'asnow')
+    into cumulative run-total SQRT PNGs so the browser fetches 1-2 PNGs instead of 50-120.
+    'ordered' may be only the next chunk; earlier published steps are read from 'meta'. fetch(relpath) pulls a published
+    file into rd. When a total cannot be carried forward, or would decrease, only that total is left off these steps:
+    the other fields still publish and the next chunk tries again from the last good total."""
+    from PIL import Image
+    pairs = acc_pairs(m)
     state_p = f"{rd}/_acc_state.npz"
-    state = dict(np.load(state_p)) if os.path.exists(state_p) else {}
+    try: state = dict(np.load(state_p)) if os.path.exists(state_p) else {}
+    except Exception: state = {}
     changed = False
     for inc_n, cum_n in pairs:
         if not any(inc_n in s_["ranges"] and cum_n not in s_["ranges"] for s_ in ordered):
             continue
-        acc = None; pt_acc = None; last_f = None
-        if f"{cum_n}_arr" in state and f"{cum_n}_f" in state:
-            acc = np.asarray(state[f"{cum_n}_arr"], float)
-            last_f = int(state[f"{cum_n}_f"])
-            if f"{cum_n}_pt" in state: pt_acc = np.asarray(state[f"{cum_n}_pt"], float)
+        prior = [meta[f_] for f_ in sorted(meta) if f_ < ordered[0]["f"]]
+        ok, acc, pt_acc, last_f, ref, ref_rng, ref_pt = _acc_seed(m, rd, prior, inc_n, cum_n, state, P, fetch)
+        if not ok:
+            print(f"[acc] {m} {cum_n}: earlier total before f{ordered[0]['f']:03d} unavailable; total left off this chunk", flush=True)
+            continue
         for s_ in ordered:
             f = s_["f"]
             if cum_n in s_["ranges"]:
                 if last_f is None or f > last_f:
-                    png_p = f"{rd}/single/{cum_n}_f{f:03d}.png"
-                    if os.path.exists(png_p):
-                        acc = _decode_field_png(rd, s_, cum_n); last_f = f
-                        pts_p = f"{rd}/single/pts_f{f:03d}.json"
-                        if P and os.path.exists(pts_p):
-                            pv = json.load(open(pts_p)).get(cum_n)
-                            if pv is not None: pt_acc = np.array([0.0 if x is None else float(x) for x in pv], float)
+                    g_ = _acc_grid(rd, s_, cum_n, fetch)
+                    if g_ is None: acc = None; ref = None; ref_rng = None; ref_pt = None; break
+                    acc = g_; last_f = f; ref = g_; ref_rng = s_["ranges"][cum_n]
+                    if P:
+                        pv = _acc_pts(rd, f, cum_n, fetch)
+                        if pv is not None: pt_acc = pv; ref_pt = pv
                 continue
             if inc_n not in s_["ranges"]:
                 break
             if f != ordered[0]["f"] and acc is None:
                 break
             inc_arr = np.clip(_decode_field_png(rd, s_, inc_n), 0.0, None)
-            acc = inc_arr if acc is None else (acc + inc_arr)
-            lo_, hi_ = rng(acc)
-            a8 = q8(np.sqrt(np.clip((acc - lo_) / (hi_ - lo_), 0, 1)), 0, 1)
+            if acc is not None and acc.shape != inc_arr.shape:
+                print(f"[acc] {m} {cum_n}: grid changed at f{f:03d}; total left off", flush=True); break
+            new_acc = inc_arr if acc is None else (acc + inc_arr)
+            lo_, hi_ = rng(new_acc)
+            a8 = q8(np.sqrt(np.clip((new_acc - lo_) / (hi_ - lo_), 0, 1)), 0, 1)
+            dec = lo_ + (a8 / 255.0) ** 2 * (hi_ - lo_); new_rng = [lo_, hi_, 2]
+            pts_p = f"{rd}/single/pts_f{f:03d}.json"
+            ptd = json.load(open(pts_p)) if P and os.path.exists(pts_p) else None
+            ref_pt_next = None
+            new_pt = pt_acc; out_pt = None
+            if ptd is not None:
+                if inc_n in ptd:
+                    iv = np.array([0.0 if x is None else float(x) for x in ptd[inc_n]], float)
+                    if pt_acc is not None and len(pt_acc) != len(iv):
+                        pt_acc = None if acc is None else np.array([0.0 if x is None else x for x in sample_pts(acc, P)], float); ref_pt = None
+                    new_pt = iv if pt_acc is None else (pt_acc + iv)
+                    out_pt = [round(float(x), 2) for x in new_pt]
+                else:
+                    out_pt = sample_pts(new_acc, P)
+                    if ref_pt is not None and len(ref_pt) == len(out_pt):   # a seed read back from the 8-bit PNG must not dip a point total
+                        out_pt = [x if x is None else max(x, round(float(y), 2)) for x, y in zip(out_pt, ref_pt)]
+                    ref_pt_next = np.array([0.0 if x is None else x for x in out_pt], float)
+            pt_drop = (out_pt is not None and ref_pt is not None and inc_n in ptd and len(ref_pt) == len(out_pt)
+                       and bool(np.any(np.asarray(ref_pt, float) - np.asarray(out_pt, float) > 0.011)))
+            if pt_drop or acc_drop(ref, ref_rng, dec, new_rng):
+                print(f"[acc] BLOCKED {m} {cum_n} f{f:03d}: run total would decrease; total left off", flush=True); break
+            acc, pt_acc = new_acc, new_pt
             Image.fromarray(a8, "L").save(f"{rd}/single/{cum_n}_f{f:03d}.png", optimize=True)
             s_["ranges"][cum_n] = [lo_, hi_, 2]
             if f in meta: meta[f]["ranges"][cum_n] = [lo_, hi_, 2]
-            pts_p = f"{rd}/single/pts_f{f:03d}.json"
-            if P and os.path.exists(pts_p):
-                ptd = json.load(open(pts_p))
-                if inc_n in ptd:
-                    iv = np.array([0.0 if x is None else float(x) for x in ptd[inc_n]], float)
-                    pt_acc = iv if pt_acc is None else (pt_acc + iv)
-                    ptd[cum_n] = [round(float(x), 2) for x in pt_acc]
-                else:
-                    ptd[cum_n] = sample_pts(acc, P)
+            if ptd is not None:
+                ptd[cum_n] = out_pt
                 json.dump(ptd, open(pts_p, "w"), separators=(",", ":"))
+                ref_pt = pt_acc if inc_n in ptd else ref_pt_next
+            ref, ref_rng = dec, new_rng
             last_f = f; changed = True
-        if acc is not None and last_f is not None:
+        if acc is not None and last_f is not None and (last_f in meta and cum_n in meta[last_f].get("ranges", {})):
             state[f"{cum_n}_arr"] = acc; state[f"{cum_n}_f"] = np.array(last_f, dtype=np.int32)
+            if pt_acc is None and ref_pt is not None and inc_n not in PT_FIELDS: pt_acc = ref_pt
             if pt_acc is not None: state[f"{cum_n}_pt"] = pt_acc
+            else: state.pop(f"{cum_n}_pt", None)
+            changed = True
     if changed and state:
         np.savez_compressed(state_p, **state)
 
-def steps(m, cycle, want, out, workers, only_missing=True, deadline=None):
+def steps(m, cycle, want, out, workers, only_missing=True, deadline=None, fetch=None):
     TM = RD
     man = json.load(open(f"{out}/manifest.json")); crop = man["models"][m]["crop"]; i0, i1, j0, j1 = crop
     c = dt.datetime.strptime(cycle, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc)
@@ -2238,7 +2392,7 @@ def steps(m, cycle, want, out, workers, only_missing=True, deadline=None):
     for s in want:
         if s in meta: ordered.append(meta[s])
         else: break
-    _accumulate_run_fields(m, rd, ordered, meta, P)
+    _accumulate_run_fields(m, rd, ordered, meta, P, fetch)
     fields = sorted({k for s_ in ordered for k in s_["ranges"]})
     MM = minfo(m)
     run = dict(model=m, cycle=cycle, init=c.isoformat(), base=f"runs/{m}/{cycle}", fields=fields, grid=dict(ny=i1 - i0, nx=j1 - j0),

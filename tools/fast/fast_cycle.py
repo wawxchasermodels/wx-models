@@ -194,16 +194,15 @@ def main():
             if nxt and avail(m, c, nxt[0]):
                 nxt = [s for s in nxt if avail(m, c, s)] if not avail(m, c, nxt[-1]) else nxt
                 first = not (r0 or {}).get("steps")
-                if not first and not os.path.exists(f"{rd}/_acc_state.npz"):
-                    prev_s = r0["steps"][-1]; pf = prev_s["f"]
-                    for cn in ("kuch", "fzra", "asnow"):
-                        if cn in prev_s.get("ranges", {}) and not os.path.exists(f"{rd}/single/{cn}_f{pf:03d}.png"):
-                            try: s3.download_file(BUCKET, f"runs/{m}/{cyc}/single/{cn}_f{pf:03d}.png", f"{rd}/single/{cn}_f{pf:03d}.png")
-                            except Exception: pass
-                    if not os.path.exists(f"{rd}/single/pts_f{pf:03d}.json"):
-                        try: s3.download_file(BUCKET, f"runs/{m}/{cyc}/single/pts_f{pf:03d}.json", f"{rd}/single/pts_f{pf:03d}.json")
-                        except Exception: pass
-                run, new = FE.steps(m, cyc, nxt, D, W)   # 9 km: ~3 GB per worker (global 0.1 deg fields)
+                def fetch_prev(rel, _rd=rd, _pre=f"runs/{m}/{cyc}/"):
+                    """12-29-26: pull an already published file so run totals carry over to a fresh runner."""
+                    for k_try in range(3):
+                        try: s3.download_file(BUCKET, _pre + rel, f"{_rd}/{rel}"); return True
+                        except Exception as e:
+                            if "404" in str(e) or "NoSuchKey" in str(e) or "Not Found" in str(e): return False
+                            time.sleep(1 + 2 * k_try)
+                    print(m, cyc, "could not fetch", rel, flush=True); return False
+                run, new = FE.steps(m, cyc, nxt, D, W, fetch=fetch_prev)   # 9 km: ~3 GB per worker (global 0.1 deg fields)
                 # steps() kept only the unbroken run of the chunk; rebuild the full list with the old steps
                 full = json.load(open(lp)); old = {x["f"]: x for x in ((r0 or {}).get("steps", []))}
                 for x in full["steps"]: old[x["f"]] = x
