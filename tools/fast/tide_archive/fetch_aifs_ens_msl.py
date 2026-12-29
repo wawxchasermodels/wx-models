@@ -29,6 +29,7 @@ STATIONS = {
     "9446484": ("Tacoma, WA", 47.2667, -122.4133),
     "westbeach": ("West Beach (Whidbey), WA", 48.3108, -122.7495),
     "driftwood": ("Driftwood Shores (Camano), WA", 48.19232, -122.47321),
+    "everett": ("Everett, WA", 47.98, -122.223),
 }
 HOSTS = [
     "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",

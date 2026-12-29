@@ -42,6 +42,9 @@ pass_chart_guard.py and label_sharpness_guard.py (towns only). Checks:
     dropdown is A to Z by name and matches TIDE.stations, the default is still Westport 9441102.
     If West Beach (Whidbey) or Driftwood Shores (Camano) are listed, they load with official + observed + Conditional,
     show a visible Port Townsend observed-source note, and draw no flood lines (no official NWS flood levels).
+    Everett, WA (12-29) must be listed and loads with official + observed + Conditional from its own NOAA
+    9447659 predictions plus the Port Townsend residual, uses the precomputed R2 file, draws no flood lines, and is
+    never described as a subordinate tide.
   11 Conditional minus official (the default / wind-off residual) must not jump unrealistically from one
      hour to the next. A step larger than 0.30 ft in an hour fails. That catches a forecast-pressure
      seam such as snapping back to the issue-time inverse-barometer term when the AIFS extract ends.
@@ -510,6 +513,29 @@ async def stations_check(br, table, alias):
                 if not q.get(k): fail(f"stations: {nm} has no {k} points", block=not DATA_DOWN)
             if q.get("floods"):
                 fail(f"stations: {nm} drew flood levels {q.get('floods')} but has no official NWS flood levels")
+        if key == "everett" or nm.startswith("Everett"):
+            # 12-29 Everett (Benjamin t4574u): NOAA Everett 9447659 own harmonic 6-min predictions (not a subordinate tide),
+            # observed line = that prediction + Port Townsend 9444900 residual, no official NWS flood levels, served from R2.
+            if not any(k == "everett" for k, _ in sts): fail("stations: Everett, WA is missing from TIDE.stations")
+            if sid != "9447659" and q.get("predSid") != "9447659":
+                fail(f"stations: {nm} prediction station is {sid}/{q.get('predSid')} (expected NOAA Everett 9447659)")
+            if q.get("residualSid") != "9444900":
+                fail(f"stations: {nm} residual source is {q.get('residualSid')} (expected Port Townsend 9444900)")
+            notes = " ".join(q.get("canvasNotes") or []) + " " + (q.get("proxyNote") or "") + " " + (q.get("products") or "")
+            if "Port Townsend" not in notes:
+                fail(f"stations: {nm} is missing the visible Port Townsend observed-source note ({q.get('canvasNotes')})")
+            for k in ("pred", "obs", "cond"):
+                if not q.get(k): fail(f"stations: {nm} has no {k} points", block=not DATA_DOWN)
+            if q.get("floods"):
+                fail(f"stations: {nm} drew flood levels {q.get('floods')} but has no official NWS flood levels")
+            ev = await pg.evaluate("""() => { const D = window.TIDE.state() || {}; const r2 = window.__tideR2 || {};
+              let src = ''; try { const dl = document.querySelector('#details'); src = dl ? dl.textContent : ''; } catch (e) {}
+              return { own: !!(D.proxy && D.proxy.own), r2used: !!r2.used, r2why: r2.why || null, src }; }""")
+            if not ev.get("own"): fail(f"stations: {nm} is not using Everett's own official predictions (proxy.own missing)")
+            if "subordinate" in (ev.get("src") or "").lower():
+                fail(f"stations: {nm} details call Everett a subordinate tide")
+            if not ev.get("r2used"):
+                fail(f"stations: {nm} default chart was not drawn from the precomputed R2 file ({ev.get('r2why')})", block=not DATA_DOWN)
         got = {f["k"]: f["v"] for f in q.get("floods") or []}
         if table is not None:
             for k in FLV:

@@ -20,7 +20,7 @@ const TZ = "America/Los_Angeles";
 // plus the Port Townsend 9444900 residual (observed minus predicted) at the same clock time. No official NWS flood levels.
 const STATIONS = [
   ["9439040", "Astoria, OR"], ["birchbay", "Birch Bay, WA"], ["9440581", "Cape Disappointment, WA"], ["9449424", "Cherry Point, WA"],
-  ["driftwood", "Driftwood Shores (Camano), WA"], ["9449880", "Friday Harbor, WA"],
+  ["driftwood", "Driftwood Shores (Camano), WA"], ["everett", "Everett, WA"], ["9449880", "Friday Harbor, WA"],
   ["9442396", "La Push, WA"], ["9443090", "Neah Bay, WA"], ["9444090", "Port Angeles, WA"], ["9444900", "Port Townsend, WA"],
   ["9447130", "Seattle, WA"], ["9446484", "Tacoma, WA"], ["9440910", "Toke Point, WA"], ["westbeach", "West Beach (Whidbey), WA"], ["9441102", "Westport, WA"],
 ];
@@ -33,6 +33,11 @@ const PROXY = {
     off: { typ: "R", htR: 0.87, ltR: 0.95, htMin: -27, ltMin: -16 }, lat: 48.3108, lon: -122.7495 },
   driftwood: { pred: "9448094", predName: "Kayak Point", ref: "9447130", residual: "9444900",
     off: { typ: "R", htR: 0.99, ltR: 0.99, htMin: 0, ltMin: -2 }, lat: 48.19232, lon: -122.47321 },
+  // Everett (12-29, Benjamin t4574u): NOAA Everett 9447659 is a harmonic (typ R) prediction station with its own official
+  // 6-min predictions but no live gauge (removed 1996). Official curve = Everett's own 6-min predictions (own: true skips
+  // the subordinate warp). Observed line = that prediction + Port Townsend 9444900 residual, as for Driftwood / West Beach.
+  everett: { pred: "9447659", predName: "Everett", ref: "9447659", residual: "9444900", own: true,
+    off: { typ: "R", htR: 1, ltR: 1, htMin: 0, ltMin: 0 }, lat: 47.98, lon: -122.223 },
 };
 const PROXY_NOTE = "Observed water level comes from the Port Townsend gauge.";
 const stLabel = (k) => ALIAS[k] ? `Cherry Point ${ALIAS[k]}` : (PROXY[k] ? PROXY[k].pred : k);
@@ -241,20 +246,20 @@ function rhoUnesco(T, S) {
 }
 function alphaThermal(T, S) { const dT = 0.05, r1 = rhoUnesco(T - dT, S), r2 = rhoUnesco(T + dT, S); return -(r2 - r1) / (2 * dT) / ((r1 + r2) / 2); }
 function Wft(dT, T, S, He) { if (dT == null || T == null || !He) return 0; return alphaThermal(T, S) * dT * He * FT_PER_M; }
-const COORDS = {"9439040":[46.207306,-123.7683],"9440581":[46.28103,-124.04628],"9440910":[46.7075,-123.96694],"9441102":[46.90431,-124.10508],"9442396":[47.912838,-124.63574],"9443090":[48.370724,-124.601585],"9444090":[48.125,-123.44],"9444900":[48.11122,-122.759674],"9449880":[48.545277,-123.0125],"9449424":[48.862717,-122.75858],"9447130":[47.60264,-122.3393],"9446484":[47.2667,-122.4133],"westbeach":[48.3108,-122.7495],"driftwood":[48.19232,-122.47321]};
-const SALT = {"9439040":25,"9440581":32.2,"9440910":32.2,"9441102":32.2,"9442396":32.2,"9443090":32.2,"9444090":31,"9444900":31,"9449880":31,"9449424":31,"9447130":30,"9446484":30,"westbeach":31,"driftwood":30};
+const COORDS = {"9439040":[46.207306,-123.7683],"9440581":[46.28103,-124.04628],"9440910":[46.7075,-123.96694],"9441102":[46.90431,-124.10508],"9442396":[47.912838,-124.63574],"9443090":[48.370724,-124.601585],"9444090":[48.125,-123.44],"9444900":[48.11122,-122.759674],"9449880":[48.545277,-123.0125],"9449424":[48.862717,-122.75858],"9447130":[47.60264,-122.3393],"9446484":[47.2667,-122.4133],"westbeach":[48.3108,-122.7495],"driftwood":[48.19232,-122.47321],"everett":[47.98,-122.223]};
+const SALT = {"9439040":25,"9440581":32.2,"9440910":32.2,"9441102":32.2,"9442396":32.2,"9443090":32.2,"9444090":31,"9444900":31,"9449880":31,"9449424":31,"9447130":30,"9446484":30,"westbeach":31,"driftwood":30,"everett":30};
 const SST_MAP = {}; // each station uses its own Coral Reef Watch or MUR pixel in sst.json; Birch Bay uses ALIAS -> Cherry Point
 const SST_OWN = {9441102:1,9442396:1,9443090:1,9444090:1,9444900:1,9446484:1};
 // Pressure neighbors (nearest first, from COORDS). Any gauge with no NOAA air pressure for the window uses the plain
 // hourly average of the first P_NEIGHBORS_N neighbors that do have it (observed/past hours). Forecast hours always use
 // the per-station AIFS ENS mean (forecastPressure). Keep identical to P_NEIGHBORS in tools/fast/tide_archive/tide_archive.py.
-const P_NEIGHBORS = {"9439040":["9440581","9440910","9441102","9442396"],"9440581":["9439040","9440910","9441102","9442396"],"9440910":["9441102","9440581","9439040","9442396"],"9441102":["9440910","9440581","9439040","9442396"],"9442396":["9443090","9444090","9441102","9440910"],"9443090":["9442396","9444090","9449880","9444900"],"9444090":["9444900","9449880","9443090","9449424"],"9444900":["9444090","9449880","9447130","9449424"],"9449880":["9449424","9444900","9444090","9447130"],"9449424":["9449880","9444900","9444090","9447130"],"9447130":["9446484","9444900","9444090","9449880"],"9446484":["9447130","9444900","9444090","9449880"],"westbeach":["9444900","9449880","9444090","9449424"],"driftwood":["9444900","9449880","9447130","9444090"]};
+const P_NEIGHBORS = {"9439040":["9440581","9440910","9441102","9442396"],"9440581":["9439040","9440910","9441102","9442396"],"9440910":["9441102","9440581","9439040","9442396"],"9441102":["9440910","9440581","9439040","9442396"],"9442396":["9443090","9444090","9441102","9440910"],"9443090":["9442396","9444090","9449880","9444900"],"9444090":["9444900","9449880","9443090","9449424"],"9444900":["9444090","9449880","9447130","9449424"],"9449880":["9449424","9444900","9444090","9447130"],"9449424":["9449880","9444900","9444090","9447130"],"9447130":["9446484","9444900","9444090","9449880"],"9446484":["9447130","9444900","9444090","9449880"],"westbeach":["9444900","9449880","9444090","9449424"],"driftwood":["9444900","9449880","9447130","9444090"],"everett":["9447130","9444900","9449880","9444090"]};
 const P_NEIGHBORS_N = 2;
 function avgPressure(series) {   // plain mean per hour over the series that have that hour
   const m = new Map(); for (const pts of series) for (const [t, v] of pts) { const a = m.get(t) || [0, 0]; a[0] += v; a[1]++; m.set(t, a); }
   return [...m.entries()].sort((x, y) => x[0] - y[0]).map(([t, a]) => [t, a[0] / a[1]]);
 }
-const H_EFF = {"9439040":0,"9440581":0,"9440910":0,"9441102":0,"9442396":0,"9443090":0,"9444090":0,"9444900":0,"9449880":0,"9449424":0,"9447130":0,"9446484":0,"westbeach":0,"driftwood":0};   // filled from backtest (m); 0 means no SST height until calibrated
+const H_EFF = {"9439040":0,"9440581":0,"9440910":0,"9441102":0,"9442396":0,"9443090":0,"9444090":0,"9444900":0,"9449880":0,"9449424":0,"9447130":0,"9446484":0,"westbeach":0,"driftwood":0,"everett":0};   // filled from backtest (m); 0 means no SST height until calibrated
 let AUX = null, AUX_P = null;
 function loadAux() {   // 11-17 speed: one shared request set per page (was downloaded twice per load), files in parallel
   if (AUX) return Promise.resolve(AUX);
@@ -981,7 +986,7 @@ async function load() {
     let pred, obs;
     if (ov && ov.fresh && fetchPlan !== "live") {
       if (proxy) {
-        const tailPred = (refPred && refPred.length) ? applyPredOffsets(refPred, proxy.off) : [];
+        const tailPred = (refPred && refPred.length) ? (proxy.own ? refPred.slice() : applyPredOffsets(refPred, proxy.off)) : [];
         pred = mergePts(ov.pred, tailPred);
         obs = ov.obs.slice();
         if (obsRaw && obsRaw.length) {
@@ -997,7 +1002,7 @@ async function load() {
         }
       } else { pred = mergePts(ov.pred, refPred); obs = mergePts(ov.obs, obsRaw); }
     } else if (proxy) {
-      pred = applyPredOffsets(refPred, proxy.off);
+      pred = (proxy.own ? refPred.slice() : applyPredOffsets(refPred, proxy.off));
       if (!pred.length) throw new Error("no official predictions for this station");
       const ptPred = (resSt === predRef) ? refPred : (resPred || []);
       if (!ptPred.length) throw new Error("no Port Townsend predictions returned");
@@ -1549,7 +1554,7 @@ function fillDetails() {
   const pt = D.partsAt ? D.partsAt(tHover != null ? tHover : tRef) : {};
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   const bits = [];
-  if (D.proxy) bits.push(row("Observed source", `No NOAA gauge at this location. Official prediction is the ${D.proxy.predName} (${D.proxy.pred}) subordinate tide (from ${D.proxy.ref}). The observed line is that prediction plus the Port Townsend (9444900) residual (observed minus predicted).`));
+  if (D.proxy) bits.push(row("Observed source", D.proxy.own ? `No live NOAA gauge at this location. Official prediction is NOAA ${D.proxy.predName} (${D.proxy.pred}) harmonic tide predictions. The observed line is that prediction plus the Port Townsend (9444900) residual (observed minus predicted).` : `No NOAA gauge at this location. Official prediction is the ${D.proxy.predName} (${D.proxy.pred}) subordinate tide (from ${D.proxy.ref}). The observed line is that prediction plus the Port Townsend (9444900) residual (observed minus predicted).`));
   if (lastObs) bits.push(row("Latest observed", `${lastObs[1].toFixed(2)} ft at ${fTime.format(new Date(lastObs[0]))} ${zoneName(lastObs[0])}`));
   if (D.rNow != null) bits.push(row("Residual", `${sgn(D.rNow, 2)} ft (observed \u2212 official prediction)`));
   if (pt.p != null) bits.push(row("Air pressure", `${pt.p.toFixed(1)} hPa, about ${sgn(pt.ib, 2)} ft on the water`));

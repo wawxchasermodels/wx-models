@@ -147,7 +147,13 @@ def load_stations_from_tide_js(path: str | None = None) -> None:
     proxy_src = _js_object(text, "PROXY") or "{}"
     # tide.js uses unquoted keys: pred: "9447951". typ=S pred IDs publish hi/lo
     # only — they are not 6-min gauges and must not go on the frequent observed path.
-    proxy_pred = re.findall(r'(?:^|[,{\s])pred:\s*"(\d{7})"', proxy_src)
+    # 12-29 Everett: a proxy marked own: true uses its prediction station's own official 6-min predictions
+    # (NOAA harmonic station, e.g. Everett 9447659), so that id is a 6-min source, never a typ=S hi/lo source.
+    own_pred = []
+    for body in re.findall(r'\{[^{}]*\{[^{}]*\}[^{}]*\}|\{[^{}]*\}', proxy_src):
+        if re.search(r'(?:^|[,{\s])own:\s*true\b', body):
+            own_pred += re.findall(r'(?:^|[,{\s])pred:\s*"(\d{7})"', body)
+    proxy_pred = [s for s in re.findall(r'(?:^|[,{\s])pred:\s*"(\d{7})"', proxy_src) if s not in own_pred]
     proxy_obs = re.findall(r'(?:^|[,{\s])(?:ref|residual):\s*"(\d{7})"', proxy_src)
     noaa = []
     for k in keys:
@@ -155,6 +161,9 @@ def load_stations_from_tide_js(path: str | None = None) -> None:
         if re.fullmatch(r"\d{7}", sid) and sid not in noaa:
             noaa.append(sid)
     for sid in proxy_obs:
+        if sid not in noaa:
+            noaa.append(sid)
+    for sid in own_pred:
         if sid not in noaa:
             noaa.append(sid)
     # Also ingest any neighbor gauge not already on the page.
