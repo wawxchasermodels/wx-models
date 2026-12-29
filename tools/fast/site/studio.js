@@ -3309,7 +3309,7 @@ async function zipStore(files) {   // plain "stored" zip (no compression), UTF-8
 async function setCombo(m, p, v) {
   const rs = S.man.runs[m] || []; if (!rs.length) return "no run";
   if (!(S.man.models[m].views || {})[v]) return "view not in this model";
-  const run = `${m}/${rs[rs.length - 1]}`; await loadRun(run); S.run = run; $("run").value = run; S.view = v; S.prod = p; setLists();
+  let run = `${m}/${rs[rs.length - 1]}`; const firstRun = await loadRun(run); if (!runUsable(run, firstRun)) { markEmptyRun(run, firstRun); const alt = await firstUsableRun([...rs].reverse().map(c => m + "/" + c).filter(r => r !== run)); if (!alt) return "no run"; run = alt; } S.run = run; $("run").value = run; S.view = v; S.prod = p; setLists();
   if (S.prod !== p) return "product not in this run"; if (S.view !== v) return "view not in this model";
   $("prod").value = p; $("view").value = v; await draw(); return null;
 }

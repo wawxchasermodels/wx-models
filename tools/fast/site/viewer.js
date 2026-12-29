@@ -669,6 +669,15 @@ async function boot() {
     if (refreshKeepsRun(qr, newest, Q.get("f"), vKeep, known) === qr && !(S.runs[qr] && S.runs[qr].steps)) { try { await loadRun(qr); } catch (e) { /* newest stays */ } }
     if (refreshKeepsRun(qr, newest, Q.get("f"), vKeep, r => (S.runs[r] || {}).steps) === qr) { S.run = qr; vKeep = null; }
   }
+  if (S.run && S.runs[S.run] && !runUsable(S.run)) {   // 12-28: the chosen run has no hours / no products yet -> newest usable run of its model, then any usable run
+    markEmptyRun(S.run, S.runs[S.run]);
+    const mE = String(S.run).split("/")[0], cE = [];
+    for (const c of [...(S.man.runs[mE] || [])].reverse()) if (mE + "/" + c !== S.run) cE.push(mE + "/" + c);
+    if (qr && qr !== S.run && !cE.includes(qr)) cE.push(qr);
+    for (const r of all) if (r !== S.run && !cE.includes(r)) cE.push(r);
+    const altE = await firstUsableRun(cE);
+    if (altE) { if (altE === qr) vKeep = null; S.run = altE; }
+  }
   // "Runs" menu (Benjamin 10-29 7:10 PM): every available run, grouped by model, newest first; picking one keeps the valid time
   const runLabel = r => { const [m, c] = r.split("/"), p = ((S.man.progress || {})[m] || {})[c];
     if (DAILY_M.includes(m)) { const st = (S.runs[r] || {}).steps, d = x => { const v = new Date(x.valid); return `${v.getUTCMonth() + 1}-${v.getUTCDate()}`; };   // 11-03: daily analyses, not a run time
@@ -679,17 +688,18 @@ async function boot() {
   // 11-03 (Benjamin t2228u "Put these products under the waves tab"): the picker lists only the runs that belong to the open tab (runInTab)
   const runMenu = (ord0, al0) => { S._runs = [ord0, al0]; const al = al0.filter(r => r === S.run || runInTab(r, S.tab)), ord = ord0.filter(m => al.some(r => r.startsWith(m + "/")));
     stableSelectHTML($("run"), ord.map(m => `<optgroup label="${S.man.models[m].site}${runNote(m) ? ` \u00b7 ${runNote(m)}` : ""}">` +
-    al.filter(r => r.startsWith(m + "/") && !(S._gone && S._gone.has(r))).map(r => `<option value="${r}"${r === S.run ? " selected" : ""}>${runLabel(r)}</option>`).join("") + "</optgroup>").join("")); };
+    al.filter(r => r.startsWith(m + "/") && !(S._gone && S._gone.has(r)) && !(r !== S.run && ((S._empty && S._empty.has(r)) || manifestRunEmpty(r)))).map(r => `<option value="${r}"${r === S.run ? " selected" : ""}>${runLabel(r)}</option>`).join("") + "</optgroup>").join("")); };
   runMenu(order, all); S.runMenu = () => S._runs && runMenu(...S._runs);
   // 10-31 frame at a time: every 2 min re-read the manifest so a run that just started shows up in the Runs menu without a reload
   setInterval(async () => {
     if (document.hidden) return; let M2; try { M2 = await readJSON(DATA + "manifest.json", { cache: "no-cache" }); } catch (e) { return; }
-    mergeRunsX(pvMerge(M2)); if (JSON.stringify([M2.runs, M2.progress]) === JSON.stringify([S.man.runs, S.man.progress])) return;
+    mergeRunsX(pvMerge(M2)); if (JSON.stringify([M2.runs, M2.progress]) === JSON.stringify([S.man.runs, S.man.progress])) { if (S._empty && S._empty.size) checkEmptyListed().catch(() => {}); return; }
     S.man.runs = M2.runs; S.man.progress = M2.progress; S.man.mgruns = M2.mgruns;
     const o2 = order.filter(m => (S.man.runs[m] || []).length), a2 = []; for (const m of o2) for (const c of [...S.man.runs[m]].reverse()) a2.push(`${m}/${c}`);
     if (!a2.includes(S.run)) a2.push(S.run);
-    runMenu(o2, a2); loadNote();
+    runMenu(o2, a2); loadNote(); checkEmptyListed().catch(() => {});
   }, 120e3);
+  checkEmptyListed().catch(() => {});
   setLists();
   // 12-09 Zoomable draws each run on its own grid (no camera), so a ?run= / ?model= of RRFS NA stays RRFS NA: no swap to 3 km RRFS for
   // the hidden base view; the base view follows the run instead (same as an explicit Runs menu pick).
@@ -712,28 +722,41 @@ async function boot() {
   $("run").addEventListener("pointerdown", warmTopRuns, { passive: true });
   $("run").addEventListener("focus", warmTopRuns, { passive: true });
   $("run").onchange = async e => {   // keep the same valid time when switching runs/models (nearest step)
-    const prev = S.run, R0 = S.runs[prev]; if (!R0 || !R0.steps || !R0.steps[S.i]) return;
+    const prev = S.run, R0 = S.runs[prev]; if (!R0 || !R0.steps || (R0.steps.length && !R0.steps[S.i])) return;
     const rseq = (S.runSeq = (S.runSeq || 0) + 1);
     if (S.pre) S.pre.cancel = true;   // 12-26 perf: stop old model's preload immediately so new model's run.json & frame never queue behind old PNGs
     clearTimeout(S.zTimer); clearTimeout(wantRates._t); S.scrubAt = performance.now(); ++drawSeq;
     if ($("stat")) $("stat").textContent = "Loading\u2026";
-    const vt = Date.parse(R0.steps[S.i].valid), next = e.target.value, m = next.split("/")[0];
+    const vt = R0.steps[S.i] ? Date.parse(R0.steps[S.i].valid) : NaN, next = e.target.value, m = next.split("/")[0];
     const cands = [next, ...[...(S.man.runs[m] || [])].reverse().map(c => m + "/" + c).filter(r => r !== next)];
     try {
-      const got = await loadListed(cands), R_ = got.data;
+      const got = await loadListed(cands); let R_ = got.data;
       if (rseq !== S.runSeq) return;   // superseded by a newer model click
+      if (R_ && Array.isArray(R_.steps) && !runUsable(got.run, R_)) {   // 12-28: picked a run with no data yet
+        markEmptyRun(got.run, R_);
+        const rest = cands.filter(c => c !== got.run);
+        for (const [mm, cs] of Object.entries(S.man.runs || {})) if (mm !== m && S.man.models[mm]) for (const c of [...cs].reverse()) { const c2 = mm + "/" + c; if (!rest.includes(c2) && c2 !== got.run) rest.push(c2); }
+        const alt = await firstUsableRun(rest);
+        if (rseq !== S.runSeq) return;
+        if (S.runMenu) S.runMenu();
+        if (!alt) { const err = new Error("This forecast is not available yet. Try another run."); err.emptyRun = true; throw err; }
+        got.run = alt; got.data = R_ = S.runs[alt];
+      }
       if (!R_ || !R_.steps || !R_.steps.length) throw new Error(next + ": run has no hours");
       S.run = got.run; S.zKey = ""; setLists();
       if (await reconcileRrfsSelectedView()) { if (rseq !== S.runSeq) return; setLists(); }
-      const st = S.runs[S.run].steps; let b = 0; st.forEach((x, k) => { if (Math.abs(Date.parse(x.valid) - vt) < Math.abs(Date.parse(st[b].valid) - vt)) b = k; });
+      const st = S.runs[S.run].steps; let b = 0; if (isFinite(vt)) st.forEach((x, k) => { if (Math.abs(Date.parse(x.valid) - vt) < Math.abs(Date.parse(st[b].valid) - vt)) b = k; });
       S.i = b; $("step").value = b; memUI();
       productFields(S.run, S.prod, st[b].f).catch(() => {});   // start fetching the new model's active frame immediately
       if (S.zoomable) zoomSync();
       draw(); loadNote();
-      if (got.run !== next) showErr(new Error(next + " is listed but its data is missing. Showing " + got.run + "."));
+      { const e0 = document.getElementById("err"); if (e0 && e0.textContent.startsWith("No forecast maps are available right now.")) e0.remove(); }
+      if (got.run !== next && S._empty && S._empty.has(next)) { if (S.runMenu) S.runMenu(); jumpNote("That run is not ready yet. Showing another run.", 2500); }
+      else if (got.run !== next) showErr(new Error(next + " is listed but its data is missing. Showing " + got.run + "."));
     } catch (err) {
       if (rseq !== S.runSeq) return;
       S.run = prev; if ($("run")) $("run").value = prev;
+      if (err && err.emptyRun) { if (S.runMenu) S.runMenu(); jumpNote(err.message, 2500); return; }
       showErr(new Error("Could not load " + next + ". Still showing " + prev + ". " + (err && err.message || err)));
     } };
   memUI();
@@ -841,8 +864,11 @@ async function refreshPartial() {
   const r = S.run, R_ = S.runs[r]; if (!R_ || R_.complete !== false || document.hidden) return;
   let N; try { N = await readJSON(`${DATA}runs/${r}/${runFile(r)}`, { cache: "no-cache" }); } catch (e) { return; }
   if (S.run !== r || !N || !N.steps || N.steps.length < R_.steps.length) return;
-  const newF = N.fields.join() !== R_.fields.join();
-  S.runs[r] = prepRun(N); if (newF) setLists(); $("step").max = N.steps.length - 1; $("step").value = S.i; loadNote();
+  const newF = (N.fields || []).join() !== (R_.fields || []).join(), wasEmpty = !runUsable(r, R_);
+  if (!wasEmpty && !runUsable(r, N)) return;
+  S.runs[r] = prepRun(N); if (newF) setLists();
+  if (wasEmpty && runUsable(r, N)) { if (S._empty) S._empty.delete(r); const e0 = document.getElementById("err"); if (e0 && e0.textContent.startsWith("No forecast maps are available right now.")) e0.remove(); setLists(); if (S.runMenu) S.runMenu(); draw(); }
+  $("step").max = N.steps.length - 1; $("step").value = S.i; loadNote();
 }
 // Side-by-side viewer (10-31, Benjamin: "a side by side viewer"): compare.html shows two of these pages in frames (?embed=compare&id=L|R).
 // Each frame tells the page what it shows after every draw; the page sends "set" to the other frame when sync is on.
@@ -877,7 +903,7 @@ async function onCompareMsg(e) {
   const d0 = e.data; if (d0 && e.source === parent && d0.wx === "menus") { cmpMenus(!!d0.show, true); return; }
   if (d0 && e.source === parent && d0.wx === "box") { CMPBOX = d0.w > 0 && d0.h > 0 ? { w: d0.w, h: d0.h } : null; fitPhone(); return; }
   const d = e.data; if (!d || d.wx !== "set" || e.source !== parent) return;
-  if (d.run && d.run !== S.run) { try { await loadRun(d.run); S.run = d.run; $("run").value = d.run; } catch (err) { return; } }
+  if (d.run && d.run !== S.run) { try { const dR = await loadRun(d.run); if (runUsable(d.run, dR)) { S.run = d.run; $("run").value = d.run; } } catch (err) { return; } }
   const P = PRODS(), has = new Set(S.runs[S.run].fields);
   if (d.prod && P[d.prod] && P[d.prod].fields.every(x => has.has(x))) { S.prod = d.prod; S.tab = null; }
   if (d.view) { await ensureRrfsGrid(d.view); if (rrfsMenuViews()[d.view]) { S.view = d.view; S.wantView = d.view; } }
@@ -989,8 +1015,45 @@ function refreshKeepsRun(qr, newest, fQuery, vKeep, stepsOf) {
   return newest;
 }
 window.refreshKeepsRun = refreshKeepsRun;
+// 12-28 empty-run crash (Benjamin 5:01 PM PT, iPhone: "undefined is not an object (evaluating '(t ? t[2][0] : prods[0])[0]')"):
+// a new cycle is listed as soon as its run.json exists, before its first hour is encoded (HRRR 00Z 12-29: fields [], steps []).
+// Opening the page on such a run crashed startup before the menus were connected. A run is usable once it has an hour and a product.
+function runUsable(r, R_) {
+  R_ = R_ || S.runs[r];
+  if (!R_ || !Array.isArray(R_.steps) || !R_.steps.length) return false;
+  const md = S.man && S.man.models && S.man.models[String(r || "").split("/")[0]]; if (!md) return false;
+  const has = new Set(Array.isArray(R_.fields) ? R_.fields : []);
+  return Object.values(allProds(md)).some(p => p && Array.isArray(p.fields) && p.fields.every(f => has.has(f)));
+}
+function manifestRunEmpty(r) {
+  const [m, c] = String(r || "").split("/"), p = ((S.man && S.man.progress || {})[m] || {})[c];
+  return Array.isArray(p) && p[0] == null && !(S.runs[r] && runUsable(r, S.runs[r]));
+}
+function markEmptyRun(r, R_) { const E = S._empty || (S._empty = new Set()); if (runUsable(r, R_)) E.delete(r); else E.add(r); }
+async function firstUsableRun(cands) {   // first candidate that loads and is usable; never marks a run gone (an empty run fills in later)
+  for (const r of cands) {
+    if (!r || (S._gone && S._gone.has(r))) continue;
+    let d; try { d = await loadRun(r); } catch (e) { continue; }
+    markEmptyRun(r, d); if (runUsable(r, d)) return r;
+  }
+  return null;
+}
+// Runs listed while still coming in with no hour yet (manifest progress [null, expected]) are checked once, off the startup path,
+// so a run with no data stays out of the Runs menu; it comes back as soon as its run.json has an hour.
+async function checkEmptyListed() {
+  const prog = (S.man && S.man.progress) || {}, todo = [];
+  for (const m of Object.keys(prog)) for (const [c, p] of Object.entries(prog[m] || {})) if (Array.isArray(p) && p[0] == null) todo.push(`${m}/${c}`);
+  for (const r of [...(S._empty || [])]) if (!todo.includes(r)) todo.push(r);
+  let changed = false;
+  for (const r of todo) {
+    const before = !!(S._empty && S._empty.has(r));
+    let d; try { d = await loadRun(r); } catch (e) { continue; }
+    markEmptyRun(r, d); if (before !== S._empty.has(r)) changed = true;
+  }
+  if (changed && S.runMenu) S.runMenu();
+}
 async function loadRun(r) {
-  if (S.runs[r] && Array.isArray(S.runs[r].steps)) return S.runs[r];
+  if (S.runs[r] && Array.isArray(S.runs[r].steps) && runUsable(r, S.runs[r])) return S.runs[r];   // 12-28: a run cached before its first hour is read again
   const url = `${DATA}runs/${r}/${runFile(r)}`, N = await readJSON(url, { cache: "no-cache", priority: "high" });
   if (!N || !Array.isArray(N.steps)) { const err = new Error(url + ": run has no hours"); err.url = url; throw err; }
   // 11-06 NA west shift, simple cutover (t2643u): a run encoded on an older crop than the manifest's (old NA frame) is skipped like a
@@ -1008,7 +1071,7 @@ async function loadRun(r) {
         } catch (e) {}
       }
       const err = new Error(url + ": run is on the old map frame"); err.url = url; throw err; } }
-  S.runs[r] = prepRun(N); return S.runs[r];
+  S.runs[r] = prepRun(N); if (S._empty && S._empty.has(r) && runUsable(r, N)) S._empty.delete(r); return S.runs[r];
 }
 // candidates: newest first. A listed cycle whose run.json 404s is skipped; the first one that loads is returned.
 async function loadListed(cands) {
@@ -1124,6 +1187,7 @@ async function ensureRrfsGrid(vid) {
   const next = pickRrfsRun(want, c);
   if (!next) return false;
   try { await loadRun(next); } catch (e) { return false; }
+  if (!runUsable(next)) return false;   // 12-28: the other RRFS grid's run has no hours yet
   const cur = S.runs[S.run], vt = cur && cur.steps && cur.steps[S.i] ? Date.parse(cur.steps[S.i].valid) : null;
   S.run = next;
   if ($("run") && [...$("run").options].some(o => o.value === next)) $("run").value = next;
@@ -1389,12 +1453,15 @@ function pickPersistentView(want, V, wavy, cur) {
 }
 
 function setLists() {   // products this run carries (all their fields present), views this model has
-  const R_ = S.runs[S.run], has = new Set(R_.fields), P = PRODS(), V = rrfsMenuViews();
+  const R_ = S.runs[S.run]; if (!R_) return;
+  const has = new Set(Array.isArray(R_.fields) ? R_.fields : []), P = PRODS(), V = rrfsMenuViews();
   const prods = Object.entries(P).filter(([k, p]) => p.fields.every(f => has.has(f)));
   const tabs = [...TABS, ["other", "Other", []]].map(([id, label, ids]) => [id, label,
     prods.filter(([k]) => id === "other" ? tabOf(k) === "other" : ids.includes(k)).sort((a, b) => ids.indexOf(a[0]) - ids.indexOf(b[0]))]).filter(t => t[2].length);
   if (!prods.some(([k]) => k === S.prod)) {   // not in this run: stay in the same tab when it can
-    const t = tabs.find(t => t[0] === (S.tab || tabOf(S.prod))) || tabs.find(t => t[0] === tabOf(S.prod)); S.prod = (t ? t[2][0] : prods[0])[0]; }
+    const t = tabs.find(t => t[0] === (S.tab || tabOf(S.prod))) || tabs.find(t => t[0] === tabOf(S.prod)); const pick = t ? t[2][0] : prods[0];
+    if (!pick) return;   // 12-28: this run has no usable product yet; leave the menus as they are instead of throwing
+    S.prod = pick[0]; }
   const inTab = id => tabs.some(t => t[0] === id && t[2].some(([k]) => k === S.prod));
   const cur = S.tab && inTab(S.tab) ? S.tab : tabOf(S.prod); S.tab = cur; S.lastTab[cur] = S.prod;
   $("tabs").innerHTML =
@@ -1425,7 +1492,8 @@ function setLists() {   // products this run carries (all their fields present),
     S.tab = t[0]; S.prod = t[2].some(([k]) => k === keep) ? keep : t[2][0][0]; setLists(); draw(); };
   const wavy = WAVE_PIDS.test(S.prod);
   S.view = pickPersistentView(S.wantView || S.view, V, wavy, S.view);
-  fill($("prod"), tabs.find(t => t[0] === cur)[2].map(([k, p]) => [k, prodTitle(k, p.title)]), S.prod);
+  const curTab = tabs.find(t => t[0] === cur); if (!curTab) return;
+  fill($("prod"), curTab[2].map(([k, p]) => [k, prodTitle(k, p.title)]), S.prod);
   { const views = Object.entries(V).filter(([k, v]) => !v.waveOnly || wavy).map(([k, v]) => [k, v.label]);
     if (!views.some(([k]) => k === "zoomable")) {
       let at = views.findIndex(([k]) => k === "pnwtw");
@@ -1433,7 +1501,7 @@ function setLists() {   // products this run carries (all their fields present),
       views.splice(at < 0 ? views.length : at + 1, 0, ["zoomable", "Zoomable"]);
     }
     fill($("view"), views, S.zoomable ? "zoomable" : S.view); }
-  $("step").max = R_.steps.length - 1; S.i = Math.min(S.i, R_.steps.length - 1);
+  const nSteps = Array.isArray(R_.steps) ? R_.steps.length : 0; $("step").max = nSteps - 1; S.i = Math.min(S.i, nSteps - 1); if (nSteps === 0) S.i = 0;
   S.runMenu && S.runMenu();   // 11-03 (t2228u): Runs picker follows the open tab
 }
 function fill(sel, opts, cur) { stableSelectHTML(sel, opts.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join("")); }
@@ -2588,6 +2656,7 @@ async function render(lite) {
   const dir = lastKey === S.run && lastI !== null && S.i < lastI ? -1 : 1; lastI = S.i; lastKey = S.run;
   if ((VIEWS()[S.view] || {}).waveOnly && !WAVE_PIDS.test(S.prod)) setLists();   // wave-only view (West Coast) + another product
   const run = S.run, vid = S.view, pid = S.prod, Rrun = S.runs[run];
+  if (Rrun && Array.isArray(Rrun.steps) && !runUsable(run, Rrun)) { showErr(new Error("No forecast maps are available right now. Choose another run in the Runs menu or try again shortly.")); return; }
   if (!Rrun || !Rrun.steps || !Rrun.steps[S.i]) { showErr(new Error("No forecast hours are available for " + (run || "this run") + ".")); return; }
   const step = Rrun.steps[S.i], f = step.f;
   // 12-27 instant-load perf: in Zoomable (desktop and phone, outside Studio/embed/recording), do not download or render the hidden regular map underneath.
@@ -2625,7 +2694,7 @@ async function render(lite) {
       }
       otherRunWith(run, pid).then((r2) => { if (S.run !== run || S.prod !== pid) return;
         const n = jumpNote(`This run has no ${PRODS()[pid].title} maps.` + (r2 ? ` <button type="button" id="jumprun">Open ${r2.split("/")[1].slice(8)}Z ${r2.split("/")[1].slice(4, 6)}-${r2.split("/")[1].slice(6, 8)} run</button>` : " Try another run in the Runs menu."), 0);
-        const b = n.querySelector("#jumprun"); if (b) b.onclick = async () => { await loadRun(r2); S.run = r2; $("run").value = r2; n.hidden = true; setLists(); draw(); }; });
+        const b = n.querySelector("#jumprun"); if (b) b.onclick = async () => { const d = await loadRun(r2); if (!runUsable(r2, d)) { markEmptyRun(r2, d); if (S.runMenu) S.runMenu(); return; } S.run = r2; $("run").value = r2; n.hidden = true; setLists(); draw(); }; });
     }
     // Drag: keep the last good map. Only wipe to the basemap + message when there is no frame to hold
     // (first paint, Studio no-jump recording, or a product missing from the whole run after pointer-up).
@@ -4176,7 +4245,7 @@ function mgRuns() {   // newest run of each model that carries town points; EPS 
     const cycles = m === "eps"
       ? [...new Set([...(S.man.runs[m] || []), ...((S.man.mgruns || {})[m] || [])])].sort().reverse()
       : [...(S.man.runs[m] || [])].reverse();
-    for (const c of cycles) { const r = `${m}/${c}`; if (S.runs[r] && !S.runs[r].points) continue; out.push(r); if (m !== "eps") break; }
+    for (const c of cycles) { const r = `${m}/${c}`; if (S.runs[r] && !S.runs[r].points) continue; if ((S._empty && S._empty.has(r)) || manifestRunEmpty(r)) continue; out.push(r); if (m !== "eps") break; }
   }
   return out;
 }
@@ -4261,9 +4330,16 @@ function mgFitWide() {
 }
 let mgT = null; function mgResize() { clearTimeout(mgT); mgT = setTimeout(() => MG.open && mgDraw(), 150); }
 async function mgDraw() {
+  const mgR = S.runs[MG.run];
+  if (mgR && Array.isArray(mgR.steps) && !mgR.steps.length) {   // 12-28: Meteogram / Passes on a run with no hours yet
+    const orig = MG.run, m = orig.split("/")[0]; MG.cache.delete(orig); markEmptyRun(orig, mgR);
+    const pick = await firstUsableRun([orig, ...mgCycles(m).map(c => m + "/" + c).filter(r => r !== orig)]);
+    if (pick) MG.run = pick;
+  }
   const tok = ++mgTok; mgSyncPickers(); mgSyncUrl(); mgFitWide();
   const body = $("mgbody"), D = await mgSeries(MG.run); if (!MG.open || tok !== mgTok) return;
   if (!D) { body.innerHTML = `<div class="mg-msg">This run was made before town forecasts were added. Pick a newer run.</div>`; return; }
+  if (S.runs[MG.run] && Array.isArray(S.runs[MG.run].steps) && !S.runs[MG.run].steps.length) { body.innerHTML = '<div class="mg-msg">This forecast is not available yet. Pick another run.</div>'; return; }
   if (MG.open === "pass") return passTable(body, D);
   const sel = $("mgtown"), towns = D.points.filter(p => p.k !== "pass"), passes = D.points.filter(p => p.k === "pass");
   if (!D.points.some(p => p.n === MG.town)) MG.town = (D.points.find(p => p.n === "Seattle") || D.points[0]).n;
@@ -4671,7 +4747,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261228loadfix1";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261228emptyrun1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
