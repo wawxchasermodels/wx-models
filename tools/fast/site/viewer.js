@@ -4747,7 +4747,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261228emptyrun1";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261228alllows1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);

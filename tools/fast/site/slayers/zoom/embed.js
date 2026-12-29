@@ -340,9 +340,28 @@ function wxZoomBundle(d) {
   }
   if (d.needHL) {
     let hl = hlCentres(G, c.D, c.md, d.par);
-    if (G1) for (const q of hlCentres(G1, c.D1, d.mate.md, d.par)) {
-      const [fi, fj] = G.ij(q[1], q[0]);
-      if (!(fi >= 2 && fj >= 2 && fi <= G.h - 3 && fj <= G.w - 3)) hl.push(q);
+    if (G1) {
+      const primary = hl.length;
+      for (const q of hlCentres(G1, c.D1, d.mate.md, d.par)) {
+        const [fi, fj] = G.ij(q[1], q[0]);
+        if (!(fi >= 2 && fj >= 2 && fi <= G.h - 3 && fj <= G.w - 3)) {
+          if (!q[3]) {
+            let duplicate = false;
+            for (let k = 0; k < primary; k++) {
+              const o = hl[k];
+              if (!o || o[3] || !(o[4] || q[4])) continue;
+              const dl = Math.abs(o[0] - q[0]) % 360;
+              if (Math.hypot((o[1] - q[1]) * 111.2, Math.min(dl, 360 - dl) * 111.2 * Math.cos(q[1] * Math.PI / 180)) >= 150) continue;
+              if (q[4]) { duplicate = true; break; }
+              // Keep the existing mate-grid marker unchanged; remove only a new marker inside the fine grid.
+              hl[k] = null;
+            }
+            if (duplicate) continue;
+          }
+          hl.push(q);
+        }
+      }
+      if (hl.includes(null)) hl = hl.filter(Boolean);
     }
     out.hl = hl;
   }
@@ -679,6 +698,7 @@ function hlCentres(G, Dd, md, par, lowsOnly) {   // lowsOnly (12-14): the ensemb
   const ll = md.grid === "ll", ck = ll ? (md.m === "ifs9" ? 11.1 : 27.8) : parseFloat(md.res) || 3, s = ll ? 1 : Math.max(1, Math.round(9 / ck)), w0 = G.w, h0 = G.h;
   const [rk, prom, smk] = par, cell = ck * s, w = Math.floor((w0 - 1) / s) + 1, h = Math.floor((h0 - 1) / s) + 1, a0 = new Float32Array(w * h);
   for (let i = 0; i < h; i++) for (let j = 0; j < w; j++) a0[i * w + j] = raw[i * s * w0 + j * s];
+  let lowCand = null, lowPlaced = null;
   const a = blurNaN(a0, w, h, Math.max(0.6, smk / cell)), inv = gridInv(G);
   const latOf = i => inv(i * s, w0 / 2)[1];
   const ry = Math.max(2, Math.round(rk / cell)), rxOf = i => ll ? Math.max(2, Math.round(rk / (cell * Math.max(0.25, Math.cos(latOf(i) * D2R))))) : ry, out = [];
@@ -687,6 +707,7 @@ function hlCentres(G, Dd, md, par, lowsOnly) {   // lowsOnly (12-14): the ensemb
     for (let i = 1; i < h - 1; i++) for (let j = 1; j < w - 1; j++) { const v = sgn * a[i * w + j]; if (!(v === v)) continue;
       if (v < sgn * a[i * w + j - 1] || v < sgn * a[i * w + j + 1] || v < sgn * a[(i - 1) * w + j] || v < sgn * a[(i + 1) * w + j]) continue; cand.push([v, i, j]); }
     cand.sort((x, y) => y[0] - x[0]); const placed = [];
+    if (sgn < 0) { lowCand = cand; lowPlaced = placed; }
     for (const [v, i, j] of cand) {
       if (placed.length >= 60) break; const rx = rxOf(i); let ok = true;
       for (let di = -ry; di <= ry && ok; di++) { const ii = i + di; if (ii < 0 || ii >= h) continue;
@@ -703,6 +724,70 @@ function hlCentres(G, Dd, md, par, lowsOnly) {   // lowsOnly (12-14): the ensemb
       const [lo, la] = inv(i * s, j * s); out.push([lo, la, sgn * ex, sgn > 0]);
     }
   }
+  // 12-28 (Benjamin): also mark distinct, closed secondary lows that are weaker than a nearby low.
+  // Reuse this hour's smoothed field. The result is cached with the hour; ensemble-member low maps keep their own labelling.
+  if (!lowsOnly && lowCand) {
+    const depth = 2.5;
+    let seen = null, queue = null, stamp = 0;
+    for (const [, i, j] of lowCand) {
+      const k0 = i * w + j, v = a[k0];
+      if (!Number.isFinite(v) || v >= 1013) continue;
+      const dx = ll ? cell * Math.max(0.25, Math.cos(latOf(i) * D2R)) : cell;
+      let duplicate = false;
+      for (const [pi, pj] of lowPlaced) {
+        if ((pi === i && pj === j) || ((i - pi) * cell) ** 2 + ((j - pj) * dx) ** 2 < 100 ** 2) { duplicate = true; break; }
+      }
+      if (duplicate) continue;
+      let local = true, strict = false;
+      for (let di = -1; di <= 1 && local; di++) for (let dj = -1; dj <= 1; dj++) {
+        if (!di && !dj) continue;
+        const q = a[(i + di) * w + j + dj];
+        if (!(q === q) || q < v) { local = false; break; }
+        if (q > v) strict = true;
+      }
+      if (!local || !strict) continue;
+      if (!seen) { seen = new Int32Array(w * h); queue = new Int32Array(w * h); }
+      stamp++;
+      let head = 0, tail = 1, closed = true;
+      queue[0] = k0; seen[k0] = stamp;
+      let minI = i, maxI = i, minJ = j, maxJ = j;
+      const level = v + depth;
+      // Follow the basin until pressure has risen 2.5 mb in every direction. Reaching a deeper low,
+      // missing data or the domain edge means this is not a separate, closed centre.
+      while (head < tail && closed) {
+        const k = queue[head++], r = (k / w) | 0, c = k - r * w;
+        if (r === 0 || c === 0 || r === h - 1 || c === w - 1) { closed = false; break; }
+        if (r < minI) minI = r; if (r > maxI) maxI = r;
+        if (c < minJ) minJ = c; if (c > maxJ) maxJ = c;
+        for (let di = -1; di <= 1 && closed; di++) for (let dj = -1; dj <= 1; dj++) {
+          if (!di && !dj) continue;
+          const qk = k + di * w + dj, q = a[qk];
+          if (!(q === q)) { closed = false; break; }
+          if (q >= level || seen[qk] === stamp) continue;
+          if (q < v) { closed = false; break; }
+          seen[qk] = stamp; queue[tail++] = qk;
+        }
+        if (tail > 30000) closed = false;
+      }
+      if (!closed || tail < 4) continue;
+      const ns = (maxI - minI + 1) * cell, ew = (maxJ - minJ + 1) * dx;
+      if (Math.min(ns, ew) < 50) continue;
+      for (const [pi, pj] of lowPlaced) if (seen[pi * w + pj] === stamp) { duplicate = true; break; }
+      if (duplicate) continue;
+      lowPlaced.push([i, j]);
+      // Same central-pressure reading as the existing markers: raw minimum within about 30 km.
+      const R = Math.max(1, Math.round(30 / ck)); let ex = Infinity;
+      for (let di = -R; di <= R; di++) for (let dj = -R; dj <= R; dj++) {
+        const ii = i * s + di, jj = j * s + dj;
+        if (ii >= 0 && jj >= 0 && ii < h0 && jj < w0) {
+          const q = raw[ii * w0 + jj];
+          if (q === q) ex = Math.min(ex, q);
+        }
+      }
+      if (!Number.isFinite(ex)) continue;
+      const [lo, la] = inv(i * s, j * s); out.push([lo, la, ex, false, true]);
+    }
+  }
   return out;
 }
 function blurNaN(a, w, h, sig) {   // separable gaussian that ignores missing points (RRFS NA outside its domain stays missing)
@@ -714,7 +799,28 @@ function blurNaN(a, w, h, sig) {   // separable gaussian that ignores missing po
 }
 function hlCompute(c, par) {
   let out = hlCentres(c.G, c.D, c.md, par);
-  if (c.G1 && c.D1) { const md1 = API.model(c.mate.run); for (const q of hlCentres(c.G1, c.D1, md1, par)) { const [fi, fj] = c.G.ij(q[1], q[0]); if (!(fi >= 2 && fj >= 2 && fi <= c.G.h - 3 && fj <= c.G.w - 3)) out.push(q); } }
+  if (c.G1 && c.D1) {
+    const md1 = API.model(c.mate.run), G = c.G, primary = out.length;
+    for (const q of hlCentres(c.G1, c.D1, md1, par)) {
+      const [fi, fj] = G.ij(q[1], q[0]);
+      if (!(fi >= 2 && fj >= 2 && fi <= G.h - 3 && fj <= G.w - 3)) {
+        if (!q[3]) {
+          let duplicate = false;
+          for (let k = 0; k < primary; k++) {
+            const o = out[k];
+            if (!o || o[3] || !(o[4] || q[4])) continue;
+            const dl = Math.abs(o[0] - q[0]) % 360;
+            if (Math.hypot((o[1] - q[1]) * 111.2, Math.min(dl, 360 - dl) * 111.2 * Math.cos(q[1] * Math.PI / 180)) >= 150) continue;
+            if (q[4]) { duplicate = true; break; }
+            out[k] = null;
+          }
+          if (duplicate) continue;
+        }
+        out.push(q);
+      }
+    }
+    if (out.includes(null)) out = out.filter(Boolean);
+  }
   return out;
 }
 function hlFor(z) {
