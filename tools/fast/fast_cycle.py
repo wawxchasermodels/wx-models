@@ -259,13 +259,19 @@ def main():
         for m in models:
             if run_due(s3, m): MORE.add(m)   # still due when the budget ends -> re-dispatch (chains until the run is in)
     # 12-29-26 (Benjamin 5:19 PM PT): experimental terrain-adjusted snow for a finished ifs9 run. Runs last, in its own process with a hard
-    # time limit, and can never fail this job. The light (gfs) job retries a run the ECMWF job had no time for.
-    if not a.dry_run and not a.steps and "tsnow" not in paused and "ifs9" not in paused and ("ifs9" in models or ("gfs" in models and not a.cycle)):
+    # time limit, and can never fail this job. The HRRR job retries a run the ECMWF job had no time for.
+    if not a.dry_run and not a.steps and "tsnow" not in paused and "ifs9" not in paused and ("ifs9" in models or ("hrrr" in models and not a.cycle)):
         try: terrain_snow_after(t_end, "ifs9" in models)
         except Exception as e: print("[tsnow] skipped:", repr(e)[:200], flush=True)
 
 def terrain_snow_after(t_end, own):
     left = t_end - time.time()
+    if not own:   # stay clear of the ECMWF job's own windows (00/12Z to +610 min, 06/18Z to +545 min after the cycle)
+        now = dt.datetime.now(dt.timezone.utc)
+        for back in range(0, 12):
+            c = (now - dt.timedelta(hours=back)).replace(minute=0, second=0, microsecond=0)
+            age = (now - c).total_seconds() / 60
+            if (c.hour in (0, 12) and 430 <= age <= 625) or (c.hour in (6, 18) and (360 <= age <= 455 or 480 <= age <= 560)): return
     limit = min(240, max(left, 150 if own else 0))
     if limit < 90: print("[tsnow] no time left, a later job will add it", flush=True); return
     try: subprocess.run([sys.executable, "-u", os.path.join(HERE, "terrain_snow.py")], timeout=limit, check=False)
