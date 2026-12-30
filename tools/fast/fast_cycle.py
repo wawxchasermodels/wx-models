@@ -267,6 +267,23 @@ def main():
     if not a.dry_run and not a.steps and "ttemp" not in paused and "ifs9" not in paused and ("ifs9" in models or ("hrrr" in models and not a.cycle)):
         try: terrain_temp_after(t_end, "ifs9" in models, t_start)
         except Exception as e: print("[ttemp] skipped:", repr(e)[:200], flush=True)
+    if not a.dry_run and not a.steps and "ifs9" not in paused and not ({"psnow", "tpsnow", "tkuch"} <= paused) and ("ifs9" in models or ("hrrr" in models and not a.cycle)):
+        try: terrain_kuchera_psd_after(t_end, "ifs9" in models, t_start)
+        except Exception as e: print("[tkuch_psd] skipped:", repr(e)[:200], flush=True)
+
+def terrain_kuchera_psd_after(t_end, own, t_start):
+    """Run terrain_kuchera_psd.py (psnow, tpsnow, tkuch) with a tight time cap, skipping ECMWF's own windows on HRRR jobs."""
+    if not own:
+        now = dt.datetime.now(dt.timezone.utc)
+        for back in range(0, 12):
+            c = (now - dt.timedelta(hours=back)).replace(minute=0, second=0, microsecond=0)
+            age = (now - c).total_seconds() / 60
+            if (c.hour in (0, 12) and 430 <= age <= 625) or (c.hour in (6, 18) and (360 <= age <= 455 or 480 <= age <= 560)): return
+    left = t_end - time.time()
+    limit = min(240, max(left, 150 if own else 0)) if own else min(240, left, max(0, 900 - (time.time() - t_start)))
+    if limit < 90: print("[tkuch_psd] no time left, a later job will add it", flush=True); return
+    try: subprocess.run([sys.executable, "-u", os.path.join(HERE, "terrain_kuchera_psd.py")], timeout=limit, check=False)
+    except subprocess.TimeoutExpired: print("[tkuch_psd] time limit reached, a later job will retry", flush=True)
 
 def terrain_temp_after(t_end, own, t_start):
     left = t_end - time.time()
@@ -348,41 +365,3 @@ def publish_manifest(s3, D, m, prog=None):
     # (run.json + pts_/mem_ JSON); map images of runs that left the map list are deleted ("slim" runs, marker key .../slim).
     mg = present[-MG_KEEP:]
     # 10-31: runs the box published for the hidden preview before this code was pushed (manifest "runs_x", file run_x.json, so
-    # the old workflow never listed them). Once this code runs they are dropped from the manifest and deleted below.
-    xr = []
-    def both(mn):
-        mn.setdefault("runs", {})[m] = kept; mn.setdefault("mgruns", {})[m] = sorted(set(mg) | set(kept))
-        # 10-31: runs still coming in -> manifest "progress" {model: {cycle: [last hour live, last hour expected]}} so the site can
-        # say "loading" (the production page ignores the key); dropped once complete or out of the list
-        pg = mn.setdefault("progress", {}).setdefault(m, {})
-        if prog:
-            if prog[3]: pg.pop(prog[0], None)
-            else: pg[prog[0]] = [prog[1], prog[2]]
-        for k in [k for k in pg if k not in kept]: pg.pop(k)
-        if not pg: mn["progress"].pop(m)
-        xr[:] = (mn.get("runs_x") or {}).pop(m, None) or []
-        if "runs_x" in mn and not mn["runs_x"]: del mn["runs_x"]
-    man = update_manifest(s3, both)
-    for old in [r for r in xr if r not in present_all]:
-        ks = [o["Key"] for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=f"runs/{m}/{old}/") for o in pg.get("Contents", [])]
-        for i in range(0, len(ks), 1000): s3.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": k} for k in ks[i:i + 1000]]})
-        print("pruned preview run", m, old, len(ks), "objects", flush=True)
-    json.dump(man, open(f"{D}/manifest.json", "w"))
-    for old in [r for r in present if r not in kept]:
-        slim = old in mg
-        if slim:
-            try: s3.head_object(Bucket=BUCKET, Key=f"runs/{m}/{old}/slim"); continue   # already slimmed
-            except Exception: pass
-        ks = [o["Key"] for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=f"runs/{m}/{old}/") for o in pg.get("Contents", [])]
-        if slim: ks = [k for k in ks if not (k.endswith("/run.json") or k.split("/")[-1].startswith(("pts_", "mem_")))]
-        for i in range(0, len(ks), 1000): s3.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": k} for k in ks[i:i + 1000]]})
-        if slim: s3.put_object(Bucket=BUCKET, Key=f"runs/{m}/{old}/slim", Body=b"1")
-        print("slimmed" if slim else "pruned", m, old, len(ks), "objects", flush=True)
-
-if __name__ == "__main__":
-    main()
-    print("more work left:", sorted(MORE) or "none", flush=True)
-    if GEO_BLOCKED: print("::error::GEO GATE kept these runs off the site (misaligned frame or label slots):", ", ".join(GEO_BLOCKED), flush=True)
-    if os.environ.get("GITHUB_OUTPUT"):
-        with open(os.environ["GITHUB_OUTPUT"], "a") as f: f.write(f"more={'true' if MORE else 'false'}\n")
-    sys.stdout.flush(); os._exit(0)
