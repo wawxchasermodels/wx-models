@@ -84,12 +84,16 @@ const memPad = () => String(S.mem).padStart(2, "0");
 // 12-29 (Benjamin 5:19 PM PT): Terrain-Adjusted Snow (Experimental) on ECMWF 9 km. tools/fast/terrain_snow.py adds run.json "tsnow"
 // and single/tsnow_fFFF.png (a finer sub-grid over Washington: fine (i, j) = ((fi - r0) * k, (fj - c0) * k)) after a run completes.
 const TSNOW_NOTE = "Estimate derived from ECMWF data with temperature adjusted for elevation.";
+// 12-29 (Benjamin 6:16 PM PT): Terrain-Adjusted Temperature (Experimental) uses the same layout (tools/fast/terrain_temp.py, run.json "ttemp").
+const TTEMP_NOTE = "Estimate derived from ECMWF data, adjusted for elevation.";
 function tsnowPrep(R_) {
-  const T = R_ && R_.tsnow;
-  if (!T || R_.model !== "ifs9" || !T.ranges || !(T.k > 0) || !Array.isArray(R_.steps) || !Array.isArray(R_.fields)) return;
-  if (!R_.steps.every(x => x.ranges && Array.isArray(T.ranges[x.f]))) return;
-  for (const x of R_.steps) x.ranges.tsnow = T.ranges[x.f];
-  if (!R_.fields.includes("tsnow")) R_.fields = R_.fields.concat("tsnow");
+  for (const n of ["tsnow", "ttemp"]) {
+    const T = R_ && R_[n];
+    if (!T || R_.model !== "ifs9" || !T.ranges || !(T.k > 0) || !Array.isArray(R_.steps) || !Array.isArray(R_.fields)) continue;
+    if (!R_.steps.every(x => x.ranges && Array.isArray(T.ranges[x.f]))) continue;
+    for (const x of R_.steps) x.ranges[n] = T.ranges[x.f];
+    if (!R_.fields.includes(n)) R_.fields = R_.fields.concat(n);
+  }
 }
 function tsnowStatic(st, T) {   // same per-pixel lookup as viewStatic, moved onto the finer sub-grid (built once per view)
   const key = [T.r0, T.c0, T.k, T.ny, T.nx].join(",");
@@ -888,10 +892,10 @@ function loadNote() {
 }
 async function refreshPartial() {
   const r = S.run, R_ = S.runs[r];
-  if (R_ && R_.complete && r.startsWith("ifs9/") && !R_.tsnow && !document.hidden && (R_._tsTries || 0) < 60) {   // added shortly after the run completes
+  if (R_ && R_.complete && r.startsWith("ifs9/") && (!R_.tsnow || !R_.ttemp) && !document.hidden && (R_._tsTries || 0) < 60) {   // added shortly after the run completes
     R_._tsTries = (R_._tsTries || 0) + 1;
     try { const N = await readJSON(`${DATA}runs/${r}/${runFile(r)}`, { cache: "no-cache" });
-      if (N && N.tsnow && S.runs[r] === R_) { R_.tsnow = N.tsnow; tsnowPrep(R_); if (S.run === r && !S.dragging) setLists(); } } catch (e) { /* next minute */ }
+      if (N && ((N.tsnow && !R_.tsnow) || (N.ttemp && !R_.ttemp)) && S.runs[r] === R_) { if (N.tsnow) R_.tsnow = N.tsnow; if (N.ttemp) R_.ttemp = N.ttemp; tsnowPrep(R_); if (S.run === r && !S.dragging) setLists(); } } catch (e) { /* next minute */ }
     return;
   }
   if (!R_ || R_.complete !== false || document.hidden) return;
@@ -1178,6 +1182,10 @@ const allProds = md => md._allP || (md._allP = (() => {
   if (A.snow && md && S.man && S.man.models && md === S.man.models.ifs9)
     A.tsnow = Object.assign({}, A.snow, { title: "Terrain-Adjusted Snow (Experimental)", fields: ["tsnow"], fill: "tsnow", sub: true,
       extra: "estimate from ECMWF data, temperature adjusted for elevation  \u00b7  10:1  \u00b7  max {hi} in" });
+  // 12-29: experimental terrain-adjusted temperature = a copy of the 2 m temperature product (same colors, levels, legend and 32 F line)
+  if (A.t2m && md && S.man && S.man.models && md === S.man.models.ifs9)
+    A.ttemp = Object.assign({}, A.t2m, { title: "Terrain-Adjusted Temperature (Experimental)", fields: ["ttemp"], fill: "ttemp", sub: true,
+      extra: "estimate from ECMWF data, adjusted for elevation  \u00b7  {lo} to {hi}\u00b0F in view" });
   return A; })());
 const climOK = (md, varn) => { const C = (md.clim || {})[varn]; return !!(C && Array.isArray(C.files) && C.files.length && Array.isArray(C.ranges) && C.ranges.length === C.files.length); };
 const PRODS = () => allProds(MD()), VIEWS = () => MD().views;
@@ -1436,7 +1444,7 @@ function sampleGfsGap(smpR, stR, FR, WR, smpG, stG, FG, k, categorical) {
 // The Product menu lists only the open tab's products, in the order below (Pivotal: winds by level, 250 -> 850 mb);
 // product ids / URLs are unchanged (?prod= picks its tab). Products not listed here land in an "Other" tab.
 const TABS = [
-  ["sfc", "Surface", ["t2m", "feels", "d2m", "t2ma", "nmaxt", "nmint", "ehigh", "elow", "et2sd", "ep32", "gust10", "gust6", "gust12", "gust24", "gustmax", "egust90",
+  ["sfc", "Surface", ["t2m", "ttemp", "feels", "d2m", "t2ma", "nmaxt", "nmint", "ehigh", "elow", "et2sd", "ep32", "gust10", "gust6", "gust12", "gust24", "gustmax", "egust90",
                       "aifswind", "slp", "elows", "tcc", "vis", "fog", "ir"]],
   ["pcp", "Precip", ["qpf", "qpf1", "nqpf1", "qpf3", "qpf6", "nqpf6", "qpf12", "qpf24", "qpf48", "nqpf12", "nqpf24", "nqpf48", "nqpftot", "eqpf90", "mslpqpf", "ptype", "refc", "pw", "pwa", "ivt",
                      "qpfa", "qpfpct"]],
@@ -1473,7 +1481,7 @@ const VIEW_ALTS = {
   passes: ["wa", "pnw"], newa: ["ewa", "wa", "pnw"]
 };
 const VIEW_SAFE = ["wa", "wawide", "pnwt", "pnwhr", "pnw", "wwa", "puget", "nepac"];
-function viewAllowed(V, id, wavy) { const v = V && V[id]; return !!(v && (!v.waveOnly || wavy) && (S.prod !== "tsnow" || /^(wa|wawide|puget|wwa|ewa|passes|newa|lm|bc)$/.test(id))); }
+function viewAllowed(V, id, wavy) { const v = V && V[id]; return !!(v && (!v.waveOnly || wavy) && (!/^(tsnow|ttemp)$/.test(S.prod) || /^(wa|wawide|puget|wwa|ewa|passes|newa|lm|bc)$/.test(id))); }
 function pickPersistentView(want, V, wavy, cur) {
   const tryId = id => viewAllowed(V, id, wavy) ? id : null;
   if (tryId(want)) return want;
@@ -1531,7 +1539,7 @@ function setLists() {   // products this run carries (all their fields present),
   S.view = pickPersistentView(S.wantView || S.view, V, wavy, S.view);
   const curTab = tabs.find(t => t[0] === cur); if (!curTab) return;
   fill($("prod"), curTab[2].map(([k, p]) => [k, prodTitle(k, p.title)]), S.prod);
-  { const views = Object.entries(V).filter(([k, v]) => (!v.waveOnly || wavy) && (S.prod !== "tsnow" || /^(wa|wawide|puget|wwa|ewa|passes|newa|lm|bc)$/.test(k))).map(([k, v]) => [k, v.label]);
+  { const views = Object.entries(V).filter(([k, v]) => (!v.waveOnly || wavy) && (!/^(tsnow|ttemp)$/.test(S.prod) || /^(wa|wawide|puget|wwa|ewa|passes|newa|lm|bc)$/.test(k))).map(([k, v]) => [k, v.label]);
     if (!views.some(([k]) => k === "zoomable")) {
       let at = views.findIndex(([k]) => k === "pnwtw");
       if (at < 0) at = views.findIndex(([k]) => k === "pnwt");
@@ -2167,7 +2175,7 @@ async function productFields(run, pid, f) {
     P.fields.forEach((n, idx) => { F[n] = reqF[idx]; });
     (P.opt || []).forEach((n, idx) => { if (optF[idx]) F[n] = optF[idx]; });   // optional (e.g. 300 mb heights: newer runs only)
     const g = F[P.fields[0]]; const out = { w: g.w, h: g.h, raw: F };
-    if (P.sub) { const T = S.runs[run].tsnow; if (!T || T.nx !== g.w || T.ny !== g.h) throw new Error("nodata:tsnow"); out.sub = T; }
+    if (P.sub) { const T = S.runs[run][P.fields[0]]; if (!T || T.nx !== g.w || T.ny !== g.h) throw new Error("nodata:" + P.fields[0]); out.sub = T; }
     let wxDerived = null;
     const wxIso = P.isobars && F[P.isobars.field || "mslp"] ? F[P.isobars.field || "mslp"].v : null;
     const wxPrt = P.fill === "prt" && F.prt && !Q.get("ptraw") ? F.prt.v : null;
@@ -2972,6 +2980,7 @@ function creditLines(pid, P, towns) {
   const m = S.run.split("/")[0], name = (MD() && MD().name) || "", ec = /^ECMWF/.test(name) || /^(ifs|ifs9|aifs|eps|aens|aensm|epsm)$/.test(m);
   const L = [];
   if (pid === "tsnow") L.push(TSNOW_NOTE);
+  if (pid === "ttemp") L.push(TTEMP_NOTE);
   if (P.clim === "pr" || /^qpf(a|pct)$/.test(pid)) L.push("Normals: PRISM Group, Oregon State University, https://prism.oregonstate.edu (accessed 30 Oct 2026); NOAA CPC & GPCP via NOAA PSL.");
   if (m === "sla") { L.push("Data courtesy of NOAA; Sentinel data courtesy of Copernicus Program; Generated using AVISO+ products. Altimetry data are provided by the NOAA Laboratory for Satellite Altimetry."); }   // 11-26 (t3413u): required credit + NOAA LSA acknowledgment
   const noaa = S.gapfill ? "Data: NOAA/NCEP RRFS 3 km CONUS and 13 km North American (public domain)."
@@ -3301,7 +3310,7 @@ function drawCoast(ctx, st, D, P, V, LW, LH, WT) {
 }
 const MAXH_PIDS = /^wavemax(24)?$/;   // 11-01: products with the 'Max height: NN ft' line (viewer + Studio)
 const UNITS = { ssta: "\u00b0F", ssha: " in", eswp: " s", eswh: " ft", ivt: " kg/m/s", fog: "", waves: " ft", wavemax: " ft", wavemax24: " ft", swellhs: " ft", swper: " s", ehigh: "\u00b0F", elow: "\u00b0F", d2m: "\u00b0F", feels: "\u00b0F", gustmax: " mph", t925w: "\u00b0C", t850w: "\u00b0C", t700w: "\u00b0C", t500w: "\u00b0C", t300w: "\u00b0C", w850: " kt", thick: " dam", slp: " mb", pw: " in", pwa: " in", ptype: "", qpfa: " in", qpfpct: "%", eqpf90: " in", esnow: " in", esnow90: " in", egust90: " mph", epcape: "%", elows: "%", spag: " m", nqpf1: " in", nqpf6: " in", nsnow6: " in", ntstm: "%", nmaxt: "\u00b0F", nmint: "\u00b0F", dsnod: " in", qpf3: " in", qpf12: " in", qpf48: " in", snow1: " in", snow6: " in", gust6: " mph", ltng6: " /km\u00b2/5 min", qpf1: " in", qpf6: " in", qpf24: " in", mslpqpf: " in", t2ma: "\u00b0F", t850a: "\u00b0C", et2sd: "\u00b0F", ep32: "%", ez500: " m", w500: " kt", w300: " kt", w250: " kt", z500anom: " m", mucape: " J/kg", sbcape: " J/kg", ltng: " /km\u00b2/5 min", ltgp: " in", t2m: "\u00b0F", gust10: " mph", aifswind: " mph", t850: "\u00b0C", t700: "\u00b0C", tcc: "%", vis: " mi", ir: "\u00b0C",
-                refc: " dBZ", qpf: " in", snow: " in", tsnow: " in", frz: " ft", snowlvl: " ft" };
+                refc: " dBZ", qpf: " in", snow: " in", tsnow: " in", ttemp: "\u00b0F", frz: " ft", snowlvl: " ft" };
 // value under the cursor / tap (item 1) and swipe to step (item 6)
 function readout(ev) {
   window.__lastRO = ev; const C = S.cur, tip = $("tip"); if (!C || !tip) return;
@@ -3310,7 +3319,7 @@ function readout(ev) {
   if (x < 0 || y < 0 || x >= C.st.W || y >= C.st.H) { tip.hidden = true; return; }
   const k = y * C.st.W + x; let v = C.vals[k]; if (!isFinite(v)) { tip.hidden = true; return; }
   let s = (isGustProd(C.P, C.pid) ? String(gustInt(v)) : C.P.fmt ? fmtVal(C.P, v) : C.P.dec ? v.toFixed(C.P.dec) : String(Math.round(v))) + (UNITS[C.pid] || "");
-  if (C.pid === "tsnow") s += " (terrain-adjusted estimate)";
+  if (C.pid === "tsnow" || C.pid === "ttemp") s += " (terrain-adjusted estimate)";
   if (C.pid === "eswh" && v < 0.5) s = "no 10 s+ swell";
   if (C.pid === "eswp" && v < 2.5) s = "no distinct swell";   // 12-01 (t3514u): experimental ECMWF swell period, 0 = none found
   if (C.pid === "ssha") s += ` (${v * 2.54 >= 0 ? "+" : ""}${(v * 2.54).toFixed(1)} cm)`;   // 11-26 (t3413u): sea height anomaly in inches, cm beside it
@@ -4838,7 +4847,7 @@ function zoomSync() {   // returns a promise that resolves when every frame has 
 window.__zoomAPI = {
   state: zoomState,
   model(run, pid) { const m = run.split("/")[0], M = S.man.models[m], R_ = S.runs[run];
-    const T = pid === "tsnow" && R_ && R_.tsnow, c = M.crop;   // finer sub-grid: embed gridOf() scales by (crop width / field width)
+    const T = (pid === "tsnow" || pid === "ttemp") && R_ && R_[pid], c = M.crop;   // finer sub-grid: embed gridOf() scales by (crop width / field width)
     if (T && c) return { m, name: M.name, site: M.site, res: M.res, grid: M.grid, crop: [c[0] + T.r0, c[0] + T.r0 + T.ny / T.k, c[2] + T.c0, c[2] + T.c0 + T.nx / T.k], gnx: T.nx, gny: T.ny };
     return { m, name: M.name, site: M.site, res: M.res, grid: M.grid, crop: M.crop, gnx: R_ && R_.grid && R_.grid.nx, gny: R_ && R_.grid && R_.grid.ny }; },
   prod(run, pid) { return allProds(S.man.models[run.split("/")[0]])[pid]; },
