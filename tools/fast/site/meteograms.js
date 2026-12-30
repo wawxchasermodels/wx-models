@@ -146,12 +146,13 @@ const runFile = (r) => XR.has(r) ? "run_x.json" : "run.json";
 const loadRun = (m, c) => memo(`run/${m}/${c}`, () => getJSON(`${DATA}runs/${m}/${c}/${runFile(`${m}/${c}`)}`, true));
 async function perStep(m, c, name, maxF) {   // [{f, valid, d}] for steps whose file exists
   const R = await loadRun(m, c), st = (R.steps || []).filter((s) => maxF == null || s.f <= maxF), out = new Array(st.length); let k = 0;
+  const vq = name === "pts" && R.pts_v ? "?v=" + R.pts_v : "";   // 12-29: point files repaired in place skip the browser immutable cache
   if ((R.agg || []).includes(name)) try {   // complete runs: one aggregated file ({name}_all.json) instead of ~50
-    const A = await getJSON(`${DATA}runs/${m}/${c}/single/${name}_all.json`), by = new Map(A.f.map((f, i) => [f, A.d[i]]));
+    const A = await getJSON(`${DATA}runs/${m}/${c}/single/${name}_all.json${vq}`), by = new Map(A.f.map((f, i) => [f, A.d[i]]));
     st.forEach((s, i) => { out[i] = by.get(s.f) || null; });
   } catch (e) { out.fill(null); }
   const one = async () => { while (k < st.length) { const i = k++; if (out[i]) continue; const f = String(st[i].f).padStart(3, "0");
-    try { out[i] = await getJSON(`${DATA}runs/${m}/${c}/single/${name}_f${f}.json`); } catch (e) { out[i] = null; } } };
+    try { out[i] = await getJSON(`${DATA}runs/${m}/${c}/single/${name}_f${f}.json${vq}`); } catch (e) { out[i] = null; } } };
   await Promise.all(Array.from({ length: 8 }, one));
   return st.map((s, i) => ({ f: s.f, valid: s.valid, d: out[i] })).filter((x) => x.d);
 }
@@ -286,23 +287,57 @@ function axes(F, box, o) {
   if (o.xmode === "cats") xt = o.ticks.filter((t) => t.x >= x0 && t.x <= x1);
   else { for (let t = Math.ceil(x0 / 36e5) * 36e5; t <= x1; t += 36e5) { const h = ptHour(t);
       if (o.xmode === "hours" ? h === 5 || h === 17 : h === 0) xt.push({ x: t, s: o.xmode === "hours" ? `${fmt({ weekday: "short" }).format(t)} ${hourLab(t)}` : dayLab(t) }); } }
-  // 12-05: long-range desktop charts get a second row of 12am/12pm (or noon-only) like the pass popup; phone/narrow stays day labels at midnight.
-  let xtHours = null, dayCenters = null;
-  if (o.xmode === "days" && !o.narrow) {
-    const spanH = (x1 - x0) / 36e5, minGap = 40, pxH = (box.r - box.l) / Math.max(1, spanH);
-    let everyT = 0; if (pxH * 12 >= minGap) everyT = 12; else if (pxH * 24 >= minGap) everyT = 24;
-    if (everyT) {
-      const mids = []; xtHours = []; let lastX = -1e9;
-      const hrLab = (t) => fmt({ hour: "numeric" }).format(t).replace(" ", "").toLowerCase();
-      for (let t = Math.ceil(x0 / 36e5) * 36e5; t <= x1; t += 36e5) {
-        const h = ptHour(t), xx = px(t);
-        if (h === 0) mids.push(t);
-        const want = everyT === 24 ? h === 12 : (h % everyT === 0);
-        if (want && xx - lastX > minGap) { xtHours.push({ x: t, s: hrLab(t) }); lastX = xx; }
+  // 12-15 (Benjamin pt4112u "Dates are messed up on pass forecaster again"): every PT day gets its own date label ("Thu 12/17")
+  // centred on that day's 12am (midnight) tick. Before, desktop long-range charts (AIFS, GFS: noon-only hour row) put each date at the
+  // middle of its day (= noon, right under the 12pm) and kept it only if that day's width beat its own label width + 4, so only the
+  // short Fri/Sat labels survived and looked bunched; phones drew every midnight date with no fit check, so they ran together.
+  // Now: full dates on one row when they all fit side by side; else full dates staggered over 2 rows; else short dates ("12/17") on one
+  // row, then staggered over 2 or 3 rows. A label that would poke past an axis end slides inward instead of being dropped. Hour labels
+  // (12am/12pm, or noon only) stay on the top row on desktop when they fit, and rows are a full text line apart.
+  // The earlier 12-09 attempt at this (pass-axis-dates-20261209) was never committed or shipped.
+  let xtHours = null, dayRows = null, dayRowN = 1, hourRow = false, clockDays = [], clockMids = [];
+  if (o.xmode === "days") {
+    const clock = []; for (let t = Math.ceil(x0 / 36e5) * 36e5; t <= x1; t += 36e5) clock.push(t);
+    clockMids = clock.filter((t) => ptHour(t) === 0).map((t) => px(t));
+    c.save(); c.font = o.tickFont || FONT(500, tpx);
+    if (!o.narrow) {   // hour row: 12am/12pm when 12 h is wide enough, else noon only when a day is wide enough, else none
+      const spanH = (x1 - x0) / 36e5, minGap = 40, pxH = (box.r - box.l) / Math.max(1, spanH);
+      let everyT = 0; if (pxH * 12 >= minGap) everyT = 12; else if (pxH * 24 >= minGap) everyT = 24;
+      if (everyT) {
+        const hrLab = (t) => fmt({ hour: "numeric" }).format(t).replace(" ", "").toLowerCase();
+        xtHours = []; let lastX = -1e9;
+        for (const t of clock) { const h = ptHour(t), xx = px(t); const want = everyT === 24 ? h === 12 : (h % everyT === 0);
+          if (want && xx - lastX > minGap) { xtHours.push({ x: t, s: hrLab(t) }); lastX = xx; } }
+        if (!xtHours.length) xtHours = null;
       }
-      const edges = [x0, ...mids, x1]; dayCenters = [];
-      for (let i = 0; i + 1 < edges.length; i++) dayCenters.push({ x: (edges[i] + edges[i + 1]) / 2, s: dayLab(edges[i] + 1), w: px(edges[i + 1]) - px(edges[i]) });
     }
+    hourRow = !!xtHours;
+    // one candidate per PT day: its midnight tick. A first day whose midnight is before the axis start is labelled at the axis start.
+    const mdLab = (ms) => fmt({ month: "numeric", day: "numeric" }).format(ms);
+    // days that only fall in the 5% axis margin before the first / after the last data hour are not labelled
+    // data hours = line / scatter points and bar centres (a 6 h snow bar is centred 3 h before its step and is 6 h wide, so bar edges reach back before the data)
+    let dA = Infinity, dB = -Infinity; const D_ = (v) => { if (fin(v)) { dA = Math.min(dA, v); dB = Math.max(dB, v); } };
+    for (const it of o.items) { if (it.t === "line" || it.t === "scatter" || it.t === "bars") (it.x || []).forEach(D_); else if (it.t === "fill" || it.t === "vlines") (it.x || []).forEach(D_); }
+    if (!isFinite(dA)) { dA = xa; dB = xb; }
+    const inData = clock.filter((t) => t >= dA - 36e5 + 1 && t <= dB + 36e5 - 1);
+    const seen = new Set(), cand = [];
+    for (const t of (inData.length ? inData : clock)) { const d = ptDate(t); if (seen.has(d)) continue; seen.add(d);
+      const mid = clock.find((u) => ptDate(u) === d && ptHour(u) === 0);
+      cand.push({ x: mid != null ? mid : t, s: dayLab(t), sh: mdLab(t) }); }
+    clockDays = [...new Set((inData.length ? inData : clock).map((t) => dayLab(t)))];
+    const gapPx = 6 * k;
+    const place = (items, rows, short) => {   // -> placed labels [{x, s, w, row, dx}] (dx = inward slide, px) or null when labels would overlap
+      const out = items.map((d, i) => { const s = short ? d.sh : d.s, w = c.measureText(s).width, xx = px(d.x); let dx = 0;
+        if (xx - w / 2 < box.l) dx = box.l - (xx - w / 2); else if (xx + w / 2 > box.r) dx = box.r - (xx + w / 2);
+        return { x: d.x, s, w, row: i % rows, dx, l: xx + dx - w / 2, r: xx + dx + w / 2 }; });
+      for (let j = rows; j < out.length; j++) { const a = out[j - rows], b = out[j]; if (b.l - a.r < gapPx) return null; }
+      return out;
+    };
+    let placed = null;
+    for (const [rows, short] of [[1, false], [2, false], [1, true], [2, true], [3, true], [3, false]]) { placed = place(cand, rows, short); if (placed) { dayRowN = rows; break; } }
+    if (!placed) { placed = place(cand, 3, true) || cand.map((d, i) => ({ x: d.x, s: d.sh, w: 0, row: i % 3, dx: 0 })); dayRowN = 3; }
+    dayRows = placed;
+    c.restore();
   }
   // panel, patches (below grid), grid, lines
   c.fillStyle = K.PANEL; c.fillRect(box.l, box.t, W, H);
@@ -330,11 +365,17 @@ function axes(F, box, o) {
     if (rlab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = tcolR; c.translate(box.r + tl + pad + rw + 4 * k, (box.t + box.b) / 2); c.rotate(Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(rlab, 0, 0); c.restore(); }
     c.strokeStyle = tcol; c.fillStyle = tcol; c.font = o.tickFont || FONT(500, tpx); }
   c.textAlign = o.xAlign || "center"; c.textBaseline = "top";
-  if (xtHours) {
-    const yH = box.b + tl + pad, yD = yH + Math.max(11, tpx * 0.85), hourAt = new Set(xtHours.map((t) => t.x));
-    for (const t of xtHours) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, yH); }
+  if (dayRows) {
+    const y0L = box.b + tl + pad, lineH = Math.ceil(tpx * 1.3) + 2 * k, hourAt = new Set((xtHours || []).map((t) => t.x));
+    if (hourRow) for (const t of xtHours) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, y0L); }
     for (const t of xt) { if (hourAt.has(t.x)) continue; const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } }
-    for (const d of dayCenters) { const xx = px(d.x); if (d.w > c.measureText(d.s).width + 4) c.fillText(d.s, xx, yD); }
+    const yD = y0L + (hourRow ? lineH : 0);
+    for (const d of dayRows) c.fillText(d.s, px(d.x) + d.dx, yD + d.row * lineH);
+    // read-only hook for the pass date guard: what this axis drew
+    (window.__mgDateAxis = window.__mgDateAxis || []).push({ hourRow, rows: dayRowN, hours: (xtHours || []).map((t) => t.s), days: dayRows.map((d) => ({ s: d.s, row: d.row, shifted: !!d.dx })), W: F.W, narrow: !!o.narrow, cvw: F.cv.width,
+      drawn: dayRows.map((d) => ({ s: d.s, row: d.row, shifted: !!d.dx, l: px(d.x) + d.dx - d.w / 2, r: px(d.x) + d.dx + d.w / 2, cx: px(d.x) + d.dx, tick: px(d.x), y: yD + d.row * lineH, h: tpx })),
+      hoursDrawn: (xtHours || []).map((t) => ({ s: t.s, x: px(t.x), y: y0L })),
+      mids: clockMids, dataDays: clockDays, H: F.H, box: { l: box.l, t: box.t, r: box.r, b: box.b } });
   } else {
     for (const t of xt) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, box.b + tl + pad); }
   }
@@ -394,9 +435,10 @@ function figFrame(spec) {
 // 12-04: phones (chart area < 600 CSS px) get a narrow layout, as in the approved freezing-level phone sample: 640 px wide,
 // 470 px wide, ~250 px per panel; the desktop layout is unchanged.
 function figPanels(spec) {
+  window.__mgDateAxis = [];   // 12-15: per-render record for the pass date guard
   const nr = !!spec.narrow, n = spec.panels.length, hIn = spec.hIn || 13.5;
   // 12-07 (Benjamin t3673u): pass summaries draw widescreen (16:9) on desktop / Studio; phones keep the narrow portrait layout
-  const F = nr ? newFig(470, Math.round(130 + n * 255), 110) : spec.wide ? newFig(1760, 990, 110) : newFig(1320, Math.round(hIn * 110), 110), W = F.W, H = F.H;
+  const F = nr ? newFig(470, Math.round(152 + n * 255), 110) :   /* 12-15: +22 px for the extra phone date row */ spec.wide ? newFig(1760, 990, 110) : newFig(1320, Math.round(hIn * 110), 110), W = F.W, H = F.H;
   if (nr) {
     ftext(F, spec.title, 0.03 * W, 10, 800, 10.5, K.INK);
     ftext(F, spec.sub, 0.03 * W, 32, 600, 7.5, K.ACCENT);
@@ -408,7 +450,7 @@ function figPanels(spec) {
   }
   // 12-05: desktop long-range (non-hourly) summaries get a slightly larger gap and bottom margin for the time + day rows; phone/narrow and HRRR hourly are unchanged.
   const timed = !nr && !spec.hourly, gapFrac = nr ? 0.2 : spec.wide ? (timed ? 0.4 : 0.3) : (timed ? 0.20 : 0.12), botFrac = timed ? 0.055 : 0.04;   // 12-07: the 16:9 pass summary keeps the same pixel gap for the two time rows
-  const top = nr ? 60 : (1 - 0.94) * H, bot = nr ? H - 44 : (1 - botFrac) * H, ah = (bot - top) / (n + gapFrac * (n - 1)), gap = gapFrac * ah;
+  const top = nr ? 60 : (1 - 0.94) * H, bot = nr ? H - 66 : (1 - botFrac) * H,   /* 12-15 pt4112u: phones can need a second staggered date row above the credit line */ ah = (bot - top) / (n + gapFrac * (n - 1)), gap = gapFrac * ah;
   const xs = spec.panels.map(() => null); let lo = Infinity, hi = -Infinity;
   for (const P of spec.panels) for (const it of P.items) if (it.x) for (const x of it.x) { lo = Math.min(lo, x - (it.w || 0) / 2); hi = Math.max(hi, x + (it.w || 0) / 2); }
   const xlim = [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)];   // sharex
@@ -687,12 +729,14 @@ function frzPanel(x, frz, pname, ens, pv, snwlvl) {
   if (ens && ens.p10) items.push({ t: "fill", x, lo: ens.p10, hi: ens.p90, color: K.COLD, alpha: 0.16, label: "Freezing 10\u201390%" });
   if (ens && ens.p25) items.push({ t: "fill", x, lo: ens.p25, hi: ens.p75, color: K.COLD, alpha: 0.3, label: "Freezing 25\u201375%" });
   if (pv && !pv.pr) items.push({ t: "line", x, y: x.map(() => null), color: K.COLD, lw: 2, dash: "--", alpha: 0.75, label: `Freezing level, ${pv.tag}: none in that run` });   // older IFS / AIFS runs were encoded before the frzp field
-  if (pv && pv.pr) items.push({ t: "line", x: pv.pr.x, y: pv.pr.y.map((v) => Math.max(0, v - FRZ_SNOW_OFFSET)), color: K.SNOW, lw: 1.5, dash: "--", alpha: 0.6, label: `Snow level, ${pv.tag}` },
+  const pvSnwY = pv && pv.snw ? pv.snw.y : (pv && pv.pr ? pv.pr.y.map((v) => Math.max(0, v - FRZ_SNOW_OFFSET)) : null);
+  const pvSnwX = pv && pv.snw ? pv.snw.x : (pv && pv.pr ? pv.pr.x : null);
+  if (pv && pv.pr) items.push({ t: "line", x: pvSnwX, y: pvSnwY, color: K.SNOW, lw: 1.5, dash: "--", alpha: 0.6, label: `Snow level, ${pv.tag}` },
     { t: "line", x: pv.pr.x, y: pv.pr.y, color: K.COLD, lw: 2, dash: "--", alpha: 0.6, label: `Freezing level, ${pv.tag}` });
   items.push({ t: "line", x, y: snow, color: K.SNOW, lw: 1.7, label: hasTrueSnw ? "Snow level (wet-bulb)" : "Snow level (approx.)" },
     { t: "line", x, y: frz, color: K.COLD, lw: 2.5, label: ens ? "Freezing level (ens. mean)" : "Freezing level" },
     { t: "hline", y: elev, color: K.INK, lw: 2.8, dash: [7, 4], label: passLab });
-  const rng = frzRange([frz, snow, ens && ens.p10, ens && ens.p90, pv && pv.pr && pv.pr.y, pv && pv.pr && pv.pr.y.map((v) => Math.max(0, v - FRZ_SNOW_OFFSET))], elev);
+  const rng = frzRange([frz, snow, ens && ens.p10, ens && ens.p90, pv && pv.pr && pv.pr.y, pvSnwY], elev);
   const steps = (y0, y1, d) => { const out = []; for (let v = Math.ceil(y0 / d - 1e-9) * d; v <= y1 + 1e-9; v += d) out.push(v); return out; };
   // key in the top corner the lines use least; if both corners are used, the axis grows so the key sits above the lines
   const xs = (t) => (t - x[0]) / Math.max(1, x[x.length - 1] - x[0]);
@@ -731,7 +775,7 @@ function stackedChart(sec, prod, town, T, name, base, c, maxF, M, R, PV) {
   const pvTag = PV ? `${PV.c.slice(8)}Z ${fmt({ month: "numeric", day: "numeric" }).format(runTime(PV.c)).replace("/", "-")}` : "";
   const pvItem = (pr, color, lw, label, extra) => (pr ? [Object.assign({ t: "line", x: pr.x, y: pr.y, color, lw, dash: "--", alpha: 0.75, label }, extra || {})] : []);
   const pvLast = (pr) => (pr ? pr.y[pr.y.length - 1] : 0), pvMax = (pr) => (pr ? Math.max(...pr.y) : 0);
-  const pvFrzAll = PV ? pvPair(PV.T.frz || PV.T.frzp) : null, pvFrzArg = PV ? { pr: pvFrzAll, tag: pvTag } : null;
+  const pvFrzAll = PV ? pvPair(PV.T.frz || PV.T.frzp) : null, pvSnwAll = PV ? pvPair(MeteoMath.snowLevelSeries(PV.T.frz || PV.T.frzp, PV.T.snwlvl)) : null, pvFrzArg = PV ? { pr: pvFrzAll, snw: pvSnwAll, tag: pvTag } : null;
   const runL = runLine(sec, c, every);   // the dashed lines say which run they are in the panel legends (e.g. "Temp, 00Z 12-4")
   const t2M = M ? memTown(M, pn, "2t", (v) => v + corr, maxF) : null;
   const gstM = M ? memTown(M, pn, "10fg", (v) => v, maxF) : null;
