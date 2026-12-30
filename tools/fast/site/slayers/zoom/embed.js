@@ -317,9 +317,21 @@ function bTrim() { let tot = 0; const seen = new Set();
 window.__zoomBundlesReady = () => { try { const z = API.state(); if (!z) return 0; const pre = `${z.rk}/${z.pid}/`; let n = 0; for (const k of BSZ.keys()) if (k.startsWith(pre)) n++; return n; } catch (e) { return 0; } };
 const bkey = z => `${z.rk}/${z.pid}/${z.f}` + (z.smooth ? "/sm" : "") + (z.barbs ? "/b" : "");
 const idle = () => new Promise(r => { if (self.requestIdleCallback) requestIdleCallback(() => r(), { timeout: 80 }); else setTimeout(r, 0); });
+// 12-29 (Benjamin: pressure lines load really slow): lines worked out in the page's worker pool (HRRR, RRFS NA) or by the other Studio frame
+// are objects of another window. MapLibre's serializer only accepts this window's own objects ("can't serialize object of unregistered
+// class Object"), so those lines were silently dropped. Copy them into this window once (same coordinates and labels).
+function localIso(o) {
+  if (!o || !o.fc || o.fc.constructor === Object) return o;
+  const feats = o.feats.map(f => ({ type: "Feature", properties: { v: f.properties.v, lab: f.properties.lab }, geometry: { type: "LineString", coordinates: f.geometry.coordinates } }));
+  return Object.assign({}, o, { fc: { type: "FeatureCollection", features: feats }, feats });
+}
+// 12-29 sync candidate: applies to MSLP + 10 m Wind only; every other product keeps the previous timing.
+const SYNC_PIDS = new Set(["aifswind"]);
+const syncOn = pid => SYNC_PIDS.has(pid);
+const BWAKE = new Map();   // background bundles still waiting for idle time: woken when that hour is asked for on screen
 function bundleFor(z, urgent) {
-  const k = bkey(z); let p = BUN.get(k); if (p) { BUN.delete(k); BUN.set(k, p); return p; }
-  p = buildBundle(z, k, urgent); BUN.set(k, p); p.catch(() => { if (BUN.get(k) === p) BUN.delete(k); });   // a failed hour is never kept: the next ask tries again
+  const k = bkey(z); let p = BUN.get(k); if (p) { BUN.delete(k); BUN.set(k, p); if (urgent) { const wk = BWAKE.get(k); if (wk) wk(); } return p; }
+  p = buildBundle(z, k, urgent); BUN.set(k, p); if (BWAKE.has(k)) { const done = () => BWAKE.delete(k); p.then(done, done); } p.catch(() => { if (BUN.get(k) === p) BUN.delete(k); });   // a failed hour is never kept: the next ask tries again
   p.then(b => { if (BUN.get(k) !== p) return; BVAL.set(k, b); BSZ.set(k, 2e5); bTrim(); }, () => {});
   bTrim(); return p;
 }
@@ -369,7 +381,9 @@ function wxZoomBundle(d) {
 }
 async function wxPrepareZoom(b, sk, urgent) {
   const W = API.work;
-  if (!W || !W.enabled() || b.G.w * b.G.h <= 400000) return false;
+  if (!W || !W.enabled()) return false;
+  // 12-29: hours prepared ahead for MSLP + 10 m Wind are contoured off the main thread on every model (RRFS, GFS, ECMWF ...)
+  if (b.G.w * b.G.h <= 400000 && (urgent || !syncOn(b.pid) || !b.D.iso)) return false;
   if (!wxZoomRegistered) {
     W.constant("D2R", D2R); W.constant("LCC", LCC); W.constant("NODATA", NODATA); W.constant("isoMask", {});
     // isoMask must be a Map in the worker; wxZoomInit replaces this placeholder once.
@@ -395,8 +409,12 @@ async function wxPrepareZoom(b, sk, urgent) {
       mslp: needHL && D1.raw && D1.raw.mslp ? D1.raw.mslp.v : null };
   }
   let out;
+  const fly = syncOn(b.pid) && frame ? (SHR.fly || (SHR.fly = new Map())) : null, fk = isoK + "|" + hlK;
   try {
-    out = await W.run("zoom", d, () => null, { run: b.z.run, f: b.z.f, urgent: !!urgent }, 3);
+    if (fly && fly.has(fk)) { await fly.get(fk).catch(() => null); if ((!needIso || SHR.m.has(isoK)) && (!needHL || SHR.m.has(hlK))) return true; }
+    let job = W.run("zoom", d, () => null, { run: b.z.run, f: b.z.f, urgent: !!urgent }, 3);
+    if (fly) { const j0 = job; job = j0.then(o => { if (o) { if (needIso) shared(isoK, () => o.iso ? Object.assign(o.iso, { D, G: b.G, G1: b.G1, D1: b.D1 }) : null); if (needHL) shared(hlK, () => o.hl); } return o; }).finally(() => { if (fly.get(fk) === job) fly.delete(fk); }); fly.set(fk, job); }
+    out = await job;
   } catch (err) { return false; }
   if (!out) return false;
   if (out.tex0 && !texCache.has(D.fill)) texCache.set(D.fill, out.tex0);
@@ -409,16 +427,19 @@ async function wxPrepareZoom(b, sk, urgent) {
 
 async function buildBundle(z, key, urgent) {
   const md = API.model(z.run, z.pid), P = API.prod(z.run, z.pid); if (!P) throw new Error("noprod");
+  // 12-29: the hour on screen fetches its RRFS NA surroundings alongside its own fields instead of after them
+  const mateP = urgent && P.isobars && hasMate(z.run) ? Promise.resolve().then(() => API.mate(z.run, z.pid, z.f)).catch(() => null) : null;
   const D = await API.field(z.run, z.pid, z.f);
   const G = gridOf(md, D.w, D.h); if (!G) throw new Error("nogrid");
-  let mate = null; try { mate = await API.mate(z.run, z.pid, z.f); } catch (e) { mate = null; }
+  let mate = null; try { mate = await (mateP || API.mate(z.run, z.pid, z.f)); } catch (e) { mate = null; }
   const G1 = mate ? gridOf(API.model(mate.run), mate.D.w, mate.D.h) : null;
   const b = { key, z: Object.assign({}, z), md, P, D, G, mate, G1, D1: mate && mate.D, pid: z.pid };
   let y = urgent ? () => 0 : idle;
+  if (!urgent && syncOn(z.pid)) { let wake = null, woken = false; const w = new Promise(r => { wake = () => { woken = true; r(); }; }); BWAKE.set(key, wake); y = () => woken ? 0 : Promise.race([idle(), w]); }
   const sk = key + "|" + (mate ? mate.run + "@" + mate.f : "");   // Studio frames share this work (same page, same fields): each hour is contoured once
   if (await wxPrepareZoom(b, sk, urgent)) y = () => 0;
   await y(); b.tex0 = texOf(D.fill); b.tex1 = mate ? texOf(mate.D.fill) : null;
-  await y(); b.iso = shared("iso|" + sk, () => isoFC(b));
+  await y(); b.iso = localIso(shared("iso|" + sk, () => isoFC(b)));
   b.frz = null;   // 12-19 (Benjamin pt4224u): no 32 F dashed freezing contour in Zoomable
   b.ovl = await ovlFor(b);
   b.hlSets = new Map(); if (b.ovl.hl) { await y(); const par = hlSet(map.getZoom()); b.hlSets.set(par.join(","), shared("hl|" + par.join(",") + "|" + sk, () => hlCompute(b, par))); }
@@ -427,7 +448,70 @@ async function buildBundle(z, key, urgent) {
   return b;
 }
 const SRCKEY = { iso: "", frz: "" }, LINE_WAIT = 40;
-async function setLines(id, o, key) { const k = o ? key : ""; if (SRCKEY[id] === k) return; SRCKEY[id] = k; await setSrc(id, o ? o.fc : EMPTY_FC); }
+let linesBusy = null;   // 12-29: resolves (at most LINE_HOLD ms later) once the lines just sent are on screen; background work lets them go first
+const LINE_HOLD = 700;
+let linesNow = null;   // { key, p } for the lines most recently sent (sync candidate)
+async function setLines(id, o, key, sync) { const k = o ? key : ""; if (SRCKEY[id] === k) return; SRCKEY[id] = k;
+  const p = setSrc(id, o ? o.fc : EMPTY_FC, sync);
+  linesNow = sync && o ? { key: k, p } : null;
+  if (o) { const h = linesBusy = Promise.race([p, sleep(sync ? SYNC_OPEN : LINE_HOLD)]).then(() => { if (linesBusy === h) linesBusy = null; }); }
+  await p; }
+// 12-29 sync candidate: on first load, a model / product switch and a single hour step, the fill waits (capped) for its lines so both
+// appear in the same frame. Dragging, held arrow keys, quick repeated steps, playback and recording keep the old 40 ms, and any new
+// input during the wait ends it at once.
+const SYNC_OPEN = 1500, SYNC_STEP = 600, SYNC_BURST = 700;
+const SY = { key: "", t: 0, burstT: -1e9, until: 0, release: null, scrub0: 0, wired: false };
+const pageS = () => { try { return parent.__S || null; } catch (e) { return null; } };
+function syncBurst() { SY.burstT = performance.now(); if (SY.release) SY.release(); }
+function syncWire() {
+  if (SY.wired) return; SY.wired = true;
+  const kd = e => { if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && (e.repeat || SY.release)) syncBurst(); else if (e.key === " " && SY.release) syncBurst(); };
+  const pd = e => { const t = e.target; if (t && t.closest && t.closest("#step")) { if (SY.release) syncBurst(); } else if (SY.release && t && t.closest && t.closest("#prev,#next,#play")) syncBurst(); };
+  const evs = [["keydown", kd], ["pointerdown", pd], ["touchstart", pd]];
+  for (const w of [window, parent]) { try { for (const [n, f] of evs) w.addEventListener(n, f, { capture: true, passive: true }); } catch (e) {} }
+  addEventListener("pagehide", () => { try { for (const [n, f] of evs) parent.removeEventListener(n, f, true); } catch (e) {} });
+}
+function syncMoving(z) {
+  try {
+    if (z.dragging || z.playing || parent.__vjNoJump || document.hidden) return true;
+    if (frame && (new URLSearchParams(parent.location.search).get("play") === "1" || (window.frameElement && window.frameElement.style.display === "none"))) return true;
+    const s = pageS(); if (s && (s.dragging || s.timer)) return true;
+  } catch (e) { return true; }
+  return false;
+}
+function syncNote(z, key) {   // called once per apply, before anything is awaited
+  if (!syncOn(z.pid)) { SY.key = ""; SY.until = 0; if (SY.release) SY.release(); return; }
+  syncWire();
+  if (SY.release) SY.release();
+  if (key === SY.key) return;   // the page asks twice for the same hour on a full redraw
+  const now = performance.now(), c = CUR.z, same = !!(c && GL.ready && c.rk === z.rk && c.pid === z.pid);
+  const quick = same && (now - SY.t < SYNC_BURST || now - SY.burstT < SYNC_BURST);
+  SY.key = key; SY.t = now; SY.until = 0; SY.cap = 0;
+  const s = pageS(); SY.scrub0 = s ? s.scrubAt || 0 : 0;
+  if (syncMoving(z)) { SY.burstT = now; return; }
+  if (quick) { SY.burstT = now; return; }
+  SY.cap = same ? SYNC_STEP : SYNC_OPEN;
+}
+function syncGate(ms) { const s = pageS(); if (s) { try { s.isoHoldUntil = ms ? parent.performance.now() + ms : 0; } catch (e) {} } }
+function syncWait(z, key, my) {
+  const L = linesNow;
+  if (!L || L.key !== key || SY.key !== key || !SY.cap || my !== applySeq || syncMoving(z)) return null;
+  const now = performance.now(); if (!SY.until) SY.until = now + SY.cap;
+  const left = SY.until - now; if (left <= LINE_WAIT) return null;
+  return new Promise(res => {
+    let t = 0, iv = 0, over = false;
+    const fin = why => { if (over) return; over = true; clearTimeout(t); clearInterval(iv); if (SY.release === rel) SY.release = null;
+      window.__isoSync = { key, why, ms: Math.round(performance.now() - now), cap: SY.cap };
+      if (why !== "next") { SY.cap = 0; if (why !== "cap") syncGate(0); } res(); };
+    const rel = () => fin("next");
+    const check = () => { try { const n = API.state(), s = pageS();
+      if (!n || bkey(n) !== key || syncMoving(n) || (s && (s.scrubAt || 0) !== SY.scrub0)) { SY.burstT = performance.now(); fin("input"); } } catch (e) { fin("input"); } };
+    SY.release = rel; syncGate(left);
+    t = setTimeout(() => fin("cap"), left); iv = setInterval(check, 25);
+    L.p.then(() => fin("lines"), () => fin("lines"));
+    check();
+  });
+}
 let pfJob = 0, pfTimer = null, pfKey = "", lastApplyT = 0, lastDir = 1, lastF = null;
 // 12-12 (Benjamin: "All of the data needs to load quickly"): as soon as a run / product is on screen every hour is downloaded and decoded (6 at a time,
 // nearest first) and then prepared (lines, H / L) one hour at a time while the page is idle, hours ahead in the direction you are moving first.
@@ -443,7 +527,7 @@ function warm(z) {
   let fs = []; try { fs = API.steps(z.run) || []; } catch (e) { return; } const i0 = Math.max(0, fs.indexOf(z.f)), q = [];
   for (let d = 0; d <= MATE_WIN; d++) for (const j of [i0 + d * lastDir, i0 - d * lastDir]) if (j >= 0 && j < fs.length && !wSeen.has(fs[j])) { wSeen.add(fs[j]); q.push(fs[j]); }
   wq = q.concat(wq.filter(f => Math.abs(fs.indexOf(f) - i0) <= MATE_WIN));
-  const one = async () => { wBusy++; try { while (wq.length && pfKey === k) { while (performance.now() - lastApplyT < 250 && pfKey === k) await sleep(80); const f = wq.shift(); try { await API.mate(z.run, z.pid, f); } catch (e) { /* no mate */ } await idle(); } } finally { wBusy--; } };
+  const one = async () => { wBusy++; try { while (wq.length && pfKey === k) { while (performance.now() - lastApplyT < 250 && pfKey === k) await sleep(80); if (linesBusy) await linesBusy; if (!wq.length || pfKey !== k) break; const f = wq.shift(); try { await API.mate(z.run, z.pid, f); } catch (e) { /* no mate */ } await idle(); } } finally { wBusy--; } };
   // 12-14 (Benjamin t4056u / t4057u, Chrome "Page Unresponsive"): with nothing left to fetch, one() finished at once (wBusy back to 0), so
   // "while (wBusy < 2) one()" spun forever and froze the tab (HRRR / RRFS / NBM, once every hour near you was already fetched). Start at most 2, only with work queued.
   for (let n = wBusy; n < 2 && wq.length; n++) one();
@@ -461,6 +545,7 @@ function prefetch(z) {
       const ahead = (j - i0) * lastDir;
       const workerAhead = bg && ahead > 0 && ahead <= 8;
       while (!workerAhead && performance.now() - lastApplyT < (Math.abs(j - i0) > 2 ? 250 : 120)) { await sleep(60); if (job !== pfJob) return; }
+      if (!bg && linesBusy) { await linesBusy; if (job !== pfJob) return; }
       const zz = Object.assign({}, z, { f: fs[j] }); if (BSZ.has(bkey(zz))) continue;
       if (bg && ahead > 0 && ahead <= 8) {
         // Two neighboring hours can be prepared together; the shared worker pool limits total concurrency.
@@ -494,6 +579,7 @@ function canCommitApply(z, my) {
 }
 async function apply(z) {
   if (!z) return; if (!syncAPI()) await apiReadyP; const key = bkey(z); if (key === CUR.key && GL.ready) {
+    if (SY.release) syncBurst();
     if (!frame && latestApply && bkey(latestApply) !== key && (z.dragging || latestApply.dragging)) {
       ++applySeq; latestApply = z;
       if (SRCKEY.iso !== key && CUR.G) setLines("iso", CUR.iso || null, key);
@@ -501,7 +587,8 @@ async function apply(z) {
     }
     header(z); return;
   }
-  const my = ++applySeq; latestApply = z; pfJob++;   // newest request wins; a prefetch in flight stops (it restarts from the new hour once this one is on screen)
+  const my = ++applySeq; latestApply = z; pfJob++;
+  syncNote(z, key);   // newest request wins; a prefetch in flight stops (it restarts from the new hour once this one is on screen)
   lastApplyT = performance.now(); if (lastF !== null && z.f !== lastF && CUR.z && CUR.z.pid === z.pid && CUR.z.run === z.run) lastDir = z.f > lastF ? 1 : -1; lastF = z.f;
   const md = API.model(z.run, z.pid), P = API.prod(z.run, z.pid);
   if (!P) { showMsg("This product is not available for this model."); return; }
@@ -520,7 +607,13 @@ async function apply(z) {
   // 12-12: the lines' new tiles are waited for only briefly (they used to hold every hour step 65 - 125 ms, so the weather crawled while scrubbing);
   // the lines are set right now and land a frame or two later at most. Newest hour still wins: a stale hour is never committed.
   lineApplySeq = my;
-  await Promise.race([setLines("iso", b.iso, b.key), sleep(LINE_WAIT)]);
+  // 12-29: label size / spacing go in before the lines, so their tiles are built once (they were changed after, which rebuilt every tile).
+  // Only when no other product's lines are on screen, so nothing visible changes early.
+  if (b.iso && CUR.P !== P && !SRCKEY.iso) { try { isoStyle(P); } catch (e) { /* layers not there yet */ } }
+  const sync = !!(b.iso && syncOn(z.pid));
+  const sent = setLines("iso", b.iso, b.key, sync);
+  const held = sync ? syncWait(z, key, my) : null;
+  if (held) await held; else await Promise.race([sent, sleep(LINE_WAIT)]);
   if (!canCommitApply(z, my)) return;
   const { G, G1, mate, D } = b;
   showMsg("");
@@ -548,7 +641,7 @@ async function apply(z) {
   header(z); setTownNumbers(); map.triggerRepaint();
   window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, grid: md.grid, w: G.w, h: G.h, mate: mate ? mate.run + " F+" + mate.f : null, ready: true };
   window.__zoomCommit = { f: z.f, key, t: performance.now() };   // test hook: what the screen shows and when it was switched
-  try { requestAnimationFrame(() => { try { parent.__zoomFirstPaint && parent.__zoomFirstPaint(); } catch (e) {} if (startRoadsOnce) { const fn = startRoadsOnce; startRoadsOnce = null; const waitIdle = () => { if (performance.now() - lastApplyT < 350) setTimeout(waitIdle, 200); else fn(); }; setTimeout(waitIdle, 350); } }); } catch (e) {}   // 12-27 perf: start background preload & roads right after first weather frame paints
+  try { requestAnimationFrame(() => { const fp = () => { try { parent.__zoomFirstPaint && parent.__zoomFirstPaint(); } catch (e) {} }; if (linesBusy) linesBusy.then(fp); else fp(); if (startRoadsOnce) { const fn = startRoadsOnce; startRoadsOnce = null; const waitIdle = () => { if (performance.now() - lastApplyT < 350 || linesBusy) setTimeout(waitIdle, 200); else fn(); }; setTimeout(waitIdle, 350); } }); } catch (e) {}   // 12-27 perf: start background preload & roads right after first weather frame paints
   if (my === applySeq) prefetch(z);
 }
 
@@ -606,8 +699,8 @@ const PXPT_F = { "169": 1.2606 * 100 / 72, "916": 1.6523 * 100 / 72 };
 let PXPT = 1.27;
 function setPxpt() { PXPT = PXPT_F[frame] || Math.max(0.6, (($("stage").clientHeight || innerHeight) / 1050) * 100 / 72); }
 setPxpt(); addEventListener("resize", () => { setPxpt(); try { isoStyle(); } catch (e) { /* map not loaded */ } });
-function isoStyle() {
-  const I = CUR.P && CUR.P.isobars; if (!I || !map.getLayer("iso-line")) return;
+function isoStyle(P = CUR.P) {
+  const I = P && P.isobars; if (!I || !map.getLayer("iso-line")) return;
   const col = I.color || "#15171c";   // paintIsobars: white halo pt(I.halo), line pt(I.lw) in I.color, numbers 700 10 pt with a 3.2 pt white halo
   map.setPaintProperty("iso-line", "line-color", col); map.setPaintProperty("iso-line", "line-width", (I.lw || 1) * PXPT);
   map.setPaintProperty("iso-halo", "line-width", (I.halo || 2) * PXPT); map.setPaintProperty("iso-lab", "text-color", col);
@@ -659,8 +752,15 @@ function isoFC(c) {
   if (c.G1 && c.D1 && c.D1.iso) one(c.G1, c.D1.iso, mateSkip(c.G1, c.G));
   return { fc: { type: "FeatureCollection", features: feats }, feats, I, ms: Math.round(performance.now() - t0), D, G: c.G, G1: c.G1, D1: c.D1 };
 }
-function setSrc(id, fc) {   // setData, resolved once the worker has the new lines and their tiles are ready (or 3 s on a very busy page)
+function setSrc(id, fc, strict) {   // setData, resolved once the worker has the new lines and their tiles are ready (or 3 s on a very busy page)
   const src = map.getSource(id); if (!src) return Promise.resolve();
+  if (strict) return new Promise(res => {   // only after the worker has THIS data, so a late tile of the previous hour cannot end the wait
+    let t = 0, iv = 0, over = false, got = false;
+    const fin = () => { if (over) return; over = true; map.off("sourcedata", on); clearTimeout(t); clearInterval(iv); res(); };
+    const chk = () => { if (got && !over && map.isSourceLoaded(id)) fin(); };
+    const on = e => { if (e.sourceId === id) chk(); };
+    map.on("sourcedata", on); t = setTimeout(fin, 3000);
+    Promise.resolve(src.setData(fc)).then(() => { got = true; if (over) return; iv = setInterval(chk, 50); chk(); }, fin); });
   return new Promise(res => { let t = null; const fin = () => { map.off("sourcedata", on); clearTimeout(t); res(); };
     const on = e => { if (e.sourceId === id && (e.sourceDataType === "content" || e.tile) && map.isSourceLoaded(id)) fin(); };
     map.on("sourcedata", on); t = setTimeout(fin, 3000); src.setData(fc); });
@@ -1109,8 +1209,8 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
   map.addSource("iso", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });
   map.addLayer({ id: "iso-halo", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#ffffff", "line-width": 3 } });
   map.addLayer({ id: "iso-line", type: "line", source: "iso", layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#15171c", "line-width": 1 } });
-  map.addLayer({ id: "iso-lab", type: "symbol", source: "iso", layout: { "symbol-placement": "line", "symbol-spacing": 420 * TXT, "text-field": ["get", "lab"], "text-font": ["Noto Sans Bold"],
-    "text-size": 11.5 * TXT, "text-keep-upright": true, "text-max-angle": 30, "text-padding": 6 }, paint: { "text-color": "#15171c", "text-halo-color": "#ffffff", "text-halo-width": 1.6 * TXT } });
+  map.addLayer({ id: "iso-lab", type: "symbol", source: "iso", layout: { "symbol-placement": "line", "symbol-spacing": 600 * 0.72 * PXPT, "text-field": ["get", "lab"], "text-font": ["Noto Sans Bold"],
+    "text-size": 10 * PXPT, "text-keep-upright": true, "text-max-angle": 30, "text-padding": 6 }, paint: { "text-color": "#15171c", "text-halo-color": "#ffffff", "text-halo-width": 1.6 * TXT } });
   mapLoaded = true;
   const go = () => { const a = syncAPI(), z = pend || (a && a.state()); if (z) { pend = null; CUR.key = ""; apply(z); } else apiReadyP.then(() => { const z2 = pend || API.state(); pend = null; CUR.key = ""; apply(z2); }); };
   if (layer.gl) go(); else layer._pending = go;
@@ -1120,6 +1220,8 @@ const onMapLoad = async () => { if (onMapLoad.done) return; onMapLoad.done = tru
 if (mapIsLoaded || map.isStyleLoaded()) onMapLoad();
 else { map.once("style.load", onMapLoad); map.once("load", onMapLoad); const kick = setInterval(() => { if (onMapLoad.done) clearInterval(kick); else if (mapIsLoaded || map.isStyleLoaded()) onMapLoad(); }, 400); }
 
+// 12-29: on every model and on phones, start preparing the opening hour's lines now instead of waiting for the map to load.
+apiReadyP.then(a => { try { const z0 = a.state(), P0 = z0 && a.prod(z0.run, z0.pid); if (P0 && P0.isobars && z0.pid !== "eswp" && !mapLoaded) bundleFor(z0, true).catch(() => {}); } catch (e) { /* normal load prepares it */ } });
 // Prepare the next hours in workers as soon as the opening hour is ready, while the basemap and labels finish.
 if (!frame && !matchMedia("(pointer: coarse)").matches) {
   apiReadyP.then(async a => {
@@ -2267,7 +2369,9 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
 };
 window.__startRoads = launchRoads;
 if (window.__zoomCommit) setTimeout(launchRoads, 30);
-else { startRoadsOnce = launchRoads; setTimeout(launchRoads, 1500); }
+else { startRoadsOnce = launchRoads; setTimeout(function later(n = 0) {
+  let wait = false; try { const z0 = API && API.state(); wait = !!(z0 && syncOn(z0.pid) && n < 12 && (!window.__zoomCommit || linesBusy)); } catch (e) {}
+  if (wait) setTimeout(() => later(n + 1), 250); else launchRoads(); }, 1500); }
 // Save image (the page's button): basemap + weather canvas, town labels, title and key, as one picture
 window.__zoomSnapshot = async () => {
   await new Promise(r => { map.once("render", r); map.triggerRepaint(); });

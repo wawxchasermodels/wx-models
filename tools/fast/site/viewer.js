@@ -3041,6 +3041,7 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
     if (job.cancel || k >= order.length) return;
     if ((S.activeFetches || 0) > 0) { setTimeout(next, 50); return; }   // 12-27 perf: never compete with an active frame fetch or timeline jump
     const aheadInWorker = huge && WX_WORK.enabled() && !phoneZoomLite() && k < 6;
+    if (S.isoHoldUntil && S.zoomable && !S.dragging && performance.now() < S.isoHoldUntil && S.isoHoldUntil - performance.now() <= 2000 && !pendingZoomKey) { setTimeout(next, 60); return; }   // 12-29: lines of the hour being shown land first
     if (!aheadInWorker && performance.now() - (S.scrubAt || 0) < 220) { setTimeout(next, 90); return; }   // 12-26 perf: yield bandwidth + main thread during active scrubbing
     const f = steps[order[k++]].f;
     productFields(run, pid, f)
@@ -4805,7 +4806,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261229tsnow1";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261229isolines2";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
