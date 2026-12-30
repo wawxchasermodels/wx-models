@@ -123,7 +123,7 @@ def main():
     ap.add_argument("--steps", default="", help="LO-HI: encode only these forecast hours of each cycle (a later half publishes part_LO-HI.json; the half with the first step owns run.json and absorbs the parts)")
     a = ap.parse_args(); global RNG
     if a.steps: RNG = tuple(int(x) for x in a.steps.split("-"))
-    t_end = time.time() + a.minutes * 60; D = a.out; os.makedirs(D, exist_ok=True)
+    t_start = time.time(); t_end = t_start + a.minutes * 60; D = a.out; os.makedirs(D, exist_ok=True)
     s3 = client(); s3.download_file(BUCKET, "manifest.json", f"{D}/manifest.json")
     models = a.models.split(",")
     # ECMWF 9 km (ifs9) rides the ECMWF job (no workflow change): after "ifs", once its static layers are in the manifest
@@ -263,6 +263,23 @@ def main():
     if not a.dry_run and not a.steps and "tsnow" not in paused and "ifs9" not in paused and ("ifs9" in models or ("hrrr" in models and not a.cycle)):
         try: terrain_snow_after(t_end, "ifs9" in models)
         except Exception as e: print("[tsnow] skipped:", repr(e)[:200], flush=True)
+    # 12-29-26 (Benjamin 6:16 PM PT): experimental terrain-adjusted temperature, same isolation as the snow step above.
+    if not a.dry_run and not a.steps and "ttemp" not in paused and "ifs9" not in paused and ("ifs9" in models or ("hrrr" in models and not a.cycle)):
+        try: terrain_temp_after(t_end, "ifs9" in models, t_start)
+        except Exception as e: print("[ttemp] skipped:", repr(e)[:200], flush=True)
+
+def terrain_temp_after(t_end, own, t_start):
+    left = t_end - time.time()
+    if not own:   # stay clear of the ECMWF job's own windows, as terrain_snow_after does
+        now = dt.datetime.now(dt.timezone.utc)
+        for back in range(0, 12):
+            c = (now - dt.timedelta(hours=back)).replace(minute=0, second=0, microsecond=0)
+            age = (now - c).total_seconds() / 60
+            if (c.hour in (0, 12) and 430 <= age <= 625) or (c.hour in (6, 18) and (360 <= age <= 455 or 480 <= age <= 560)): return
+    limit = min(240, max(left, 120 if own else 0), t_start + 50 * 60 - time.time())   # well inside the 55 min job limit
+    if limit < 90: print("[ttemp] no time left, a later job will add it", flush=True); return
+    try: subprocess.run([sys.executable, "-u", os.path.join(HERE, "terrain_temp.py")], timeout=limit, check=False)
+    except subprocess.TimeoutExpired: print("[ttemp] time limit reached, a later job will retry", flush=True)
 
 def terrain_snow_after(t_end, own):
     left = t_end - time.time()
