@@ -81,7 +81,33 @@ S.mem = Math.min(50, Math.max(1, parseInt(Q.get("mem") || "1", 10) || 1));
 const isMemRun = r => !!(S.runs[r] && S.runs[r].file && S.runs[r].file.includes("{mem}"));
 const rk = r => isMemRun(r) ? `${r}#m${S.mem}` : r;   // run key incl. member (field / product / line caches)
 const memPad = () => String(S.mem).padStart(2, "0");
+// 12-29 (Benjamin 5:19 PM PT): Terrain-Adjusted Snow (Experimental) on ECMWF 9 km. tools/fast/terrain_snow.py adds run.json "tsnow"
+// and single/tsnow_fFFF.png (a finer sub-grid over Washington: fine (i, j) = ((fi - r0) * k, (fj - c0) * k)) after a run completes.
+const TSNOW_NOTE = "Estimate derived from ECMWF data with temperature adjusted for elevation.";
+function tsnowPrep(R_) {
+  const T = R_ && R_.tsnow;
+  if (!T || R_.model !== "ifs9" || !T.ranges || !(T.k > 0) || !Array.isArray(R_.steps) || !Array.isArray(R_.fields)) return;
+  if (!R_.steps.every(x => x.ranges && Array.isArray(T.ranges[x.f]))) return;
+  for (const x of R_.steps) x.ranges.tsnow = T.ranges[x.f];
+  if (!R_.fields.includes("tsnow")) R_.fields = R_.fields.concat("tsnow");
+}
+function tsnowStatic(st, T) {   // same per-pixel lookup as viewStatic, moved onto the finer sub-grid (built once per view)
+  const key = [T.r0, T.c0, T.k, T.ny, T.nx].join(",");
+  if (st._ts && st._ts.key === key) return st._ts.st;
+  const n = st.W * st.H, idx = new Int32Array(n), wx = new Float32Array(n), wy = new Float32Array(n), g = st.gnx;
+  for (let q = 0; q < n; q++) {
+    const i = st.idx[q]; if (i < 0) { idx[q] = -1; continue; }
+    const r = (i / g) | 0, fi = (r + st.wy[q] - T.r0) * T.k, fj = (i - r * g + st.wx[q] - T.c0) * T.k;
+    if (!(fi >= 0 && fj >= 0 && fi <= T.ny - 1 && fj <= T.nx - 1)) { idx[q] = -1; continue; }
+    const a = Math.min(T.ny - 2, fi | 0), b = Math.min(T.nx - 2, fj | 0);
+    idx[q] = a * T.nx + b; wy[q] = fi - a; wx[q] = fj - b;
+  }
+  const o = Object.create(st); Object.assign(o, { idx, wx, wy, gnx: T.nx });
+  st._ts = { key, st: o }; return o;
+}
+const subFij = (D, p) => D.sub ? [(p[0] - D.sub.r0) * D.sub.k, (p[1] - D.sub.c0) * D.sub.k] : p;
 function prepRun(R_) {   // runline "... member {mem} ..." follows the picked member
+  try { tsnowPrep(R_); } catch (e) { /* optional product: never blocks a run */ }
   if (R_ && typeof R_.runline === "string" && R_.runline.includes("{mem}")) { const t = R_.runline; Object.defineProperty(R_, "runline", { get: () => t.replace("{mem}", S.mem), configurable: true }); }
   return R_;
 }
@@ -861,7 +887,14 @@ function loadNote() {
   } else if (on) { const o = [...$("run").options].find(x => x.value === S.run); if (o) { const text = o.textContent.replace(/ \(loading[^)]*\)$/, "") + ` (loading, to F+${last})`; if (o.textContent !== text) o.textContent = text; } }
 }
 async function refreshPartial() {
-  const r = S.run, R_ = S.runs[r]; if (!R_ || R_.complete !== false || document.hidden) return;
+  const r = S.run, R_ = S.runs[r];
+  if (R_ && R_.complete && r.startsWith("ifs9/") && !R_.tsnow && !document.hidden && (R_._tsTries || 0) < 60) {   // added shortly after the run completes
+    R_._tsTries = (R_._tsTries || 0) + 1;
+    try { const N = await readJSON(`${DATA}runs/${r}/${runFile(r)}`, { cache: "no-cache" });
+      if (N && N.tsnow && S.runs[r] === R_) { R_.tsnow = N.tsnow; tsnowPrep(R_); if (S.run === r && !S.dragging) setLists(); } } catch (e) { /* next minute */ }
+    return;
+  }
+  if (!R_ || R_.complete !== false || document.hidden) return;
   let N; try { N = await readJSON(`${DATA}runs/${r}/${runFile(r)}`, { cache: "no-cache" }); } catch (e) { return; }
   if (S.run !== r || !N || !N.steps || N.steps.length < R_.steps.length) return;
   const newF = (N.fields || []).join() !== (R_.fields || []).join(), wasEmpty = !runUsable(r, R_);
@@ -1141,6 +1174,10 @@ const allProds = md => md._allP || (md._allP = (() => {
   // 11-15 (Benjamin site sweep, item 1): an anomaly product whose climatology is missing from this model's manifest entry is hidden
   // (menus, Studio, Compare all read allProds) instead of throwing "Cannot read properties of undefined (reading 'hours')".
   for (const [k, P] of Object.entries(A)) if (P && P.clim && !climOK(md, P.clim)) delete A[k];
+  // 12-29: experimental terrain-adjusted snow = a copy of the finished snow total product (same colors, levels, legend and styling)
+  if (A.snow && md && S.man && S.man.models && md === S.man.models.ifs9)
+    A.tsnow = Object.assign({}, A.snow, { title: "Terrain-Adjusted Snow (Experimental)", fields: ["tsnow"], fill: "tsnow", sub: true,
+      extra: "estimate from ECMWF data, temperature adjusted for elevation  \u00b7  10:1  \u00b7  max {hi} in" });
   return A; })());
 const climOK = (md, varn) => { const C = (md.clim || {})[varn]; return !!(C && Array.isArray(C.files) && C.files.length && Array.isArray(C.ranges) && C.ranges.length === C.files.length); };
 const PRODS = () => allProds(MD()), VIEWS = () => MD().views;
@@ -1403,7 +1440,7 @@ const TABS = [
                       "aifswind", "slp", "elows", "tcc", "vis", "fog", "ir"]],
   ["pcp", "Precip", ["qpf", "qpf1", "nqpf1", "qpf3", "qpf6", "nqpf6", "qpf12", "qpf24", "qpf48", "nqpf12", "nqpf24", "nqpf48", "nqpftot", "eqpf90", "mslpqpf", "ptype", "refc", "pw", "pwa", "ivt",
                      "qpfa", "qpfpct"]],
-  ["snow", "Snow", ["snow", "kuchera", "esnow", "esnow90", "snow1", "snow6", "snow12", "snow24", "snow48", "nsnow6", "nsnow12", "nsnow24", "nsnow48", "nsnowtot", "esnow6", "esnow12", "esnow24", "esnow48", "kuch6", "kuch12", "kuch24", "kuch48", "dsnod", "fzra", "fzra6", "fzra12", "fzra24", "fzra48", "snowlvl", "frz", "thick"]],
+  ["snow", "Snow", ["snow", "kuchera", "tsnow", "esnow", "esnow90", "snow1", "snow6", "snow12", "snow24", "snow48", "nsnow6", "nsnow12", "nsnow24", "nsnow48", "nsnowtot", "esnow6", "esnow12", "esnow24", "esnow48", "kuch6", "kuch12", "kuch24", "kuch48", "dsnod", "fzra", "fzra6", "fzra12", "fzra24", "fzra48", "snowlvl", "frz", "thick"]],
   ["ua", "Upper Air", ["w250", "w300", "w500", "w850", "t300w", "t500w", "t700w", "t850w", "t925w", "t850", "t700", "t850a", "z500anom", "ez500", "spag"]],
   // 10-31 (Benjamin 9:15 AM): simulated radar (also listed under Precip), radar + UH, UH, UH streaks, CAPEs, SRH, lapse rates
   ["svr", "Severe", ["refc", "refuh", "uh", "uhs", "sbcape", "mucape", "cape3", "srh03", "lr03", "lr75", "epcape", "ltng", "ltng6", "ltgp", "ntstm"]],
@@ -1436,7 +1473,7 @@ const VIEW_ALTS = {
   passes: ["wa", "pnw"], newa: ["ewa", "wa", "pnw"]
 };
 const VIEW_SAFE = ["wa", "wawide", "pnwt", "pnwhr", "pnw", "wwa", "puget", "nepac"];
-function viewAllowed(V, id, wavy) { const v = V && V[id]; return !!(v && (!v.waveOnly || wavy)); }
+function viewAllowed(V, id, wavy) { const v = V && V[id]; return !!(v && (!v.waveOnly || wavy) && (S.prod !== "tsnow" || /^(wa|wawide|puget|wwa|ewa|passes|newa|lm|bc)$/.test(id))); }
 function pickPersistentView(want, V, wavy, cur) {
   const tryId = id => viewAllowed(V, id, wavy) ? id : null;
   if (tryId(want)) return want;
@@ -1494,7 +1531,7 @@ function setLists() {   // products this run carries (all their fields present),
   S.view = pickPersistentView(S.wantView || S.view, V, wavy, S.view);
   const curTab = tabs.find(t => t[0] === cur); if (!curTab) return;
   fill($("prod"), curTab[2].map(([k, p]) => [k, prodTitle(k, p.title)]), S.prod);
-  { const views = Object.entries(V).filter(([k, v]) => !v.waveOnly || wavy).map(([k, v]) => [k, v.label]);
+  { const views = Object.entries(V).filter(([k, v]) => (!v.waveOnly || wavy) && (S.prod !== "tsnow" || /^(wa|wawide|puget|wwa|ewa|passes|newa|lm|bc)$/.test(k))).map(([k, v]) => [k, v.label]);
     if (!views.some(([k]) => k === "zoomable")) {
       let at = views.findIndex(([k]) => k === "pnwtw");
       if (at < 0) at = views.findIndex(([k]) => k === "pnwt");
@@ -2130,6 +2167,7 @@ async function productFields(run, pid, f) {
     P.fields.forEach((n, idx) => { F[n] = reqF[idx]; });
     (P.opt || []).forEach((n, idx) => { if (optF[idx]) F[n] = optF[idx]; });   // optional (e.g. 300 mb heights: newer runs only)
     const g = F[P.fields[0]]; const out = { w: g.w, h: g.h, raw: F };
+    if (P.sub) { const T = S.runs[run].tsnow; if (!T || T.nx !== g.w || T.ny !== g.h) throw new Error("nodata:tsnow"); out.sub = T; }
     let wxDerived = null;
     const wxIso = P.isobars && F[P.isobars.field || "mslp"] ? F[P.isobars.field || "mslp"].v : null;
     const wxPrt = P.fill === "prt" && F.prt && !Q.get("ptraw") ? F.prt.v : null;
@@ -2424,7 +2462,8 @@ function drawAirportPoints(ctx, st, D, P, V, LW, LH, TF, TOWNS, NSKIP, pid, stud
     const dn = downtownFij(t, st, V, TF, pid, S.view);
     const pins = TOWN_AIRPORTS[t.name]; if (!pins || !pins.length) continue;
     const [afi, afj] = townFij(t);
-    if (!(afi >= 0 && afj >= 0 && afi < D.h - 1 && afj < D.w - 1)) continue;
+    const [sfi, sfj] = subFij(D, [afi, afj]);
+    if (!(sfi >= 0 && sfj >= 0 && sfi < D.h - 1 && sfj < D.w - 1)) continue;
     if (Math.hypot(afi - dn[0], afj - dn[1]) < (MD().grid === "ll" ? 0.06 : 0.8)) continue;
     if (seen.some(q => Math.hypot(q[0] - afi, q[1] - afj) < (MD().grid === "ll" ? 0.05 : 0.7))) continue;
     seen.push([afi, afj]);
@@ -2436,7 +2475,7 @@ function drawAirportPoints(ctx, st, D, P, V, LW, LH, TF, TOWNS, NSKIP, pid, stud
     const xy = gridInv(V, st, c.afi, c.afj); if (!xy) continue;
     const x = st.x0 + xy[0], y = st.y0 + xy[1];
     if (x < st.x0 || y < st.y0 || x > st.x0 + st.W || y > st.y0 + st.H) continue;
-    let v = sampleRC(D.fill, D.w, c.afi, c.afj); if (!isFinite(v)) continue;
+    let v = sampleRC(D.fill, D.w, ...subFij(D, [c.afi, c.afj])); if (!isFinite(v)) continue;
     const txt = fmtVal(P, v), name = airportLabel(c.pin || { icao: "" });
     const fs = pt((c.t.size || 10.5) * townFs(S.view) * 0.86);
     ctx.font = `700 ${fs}px Montserrat`; const nw = ctx.measureText(name).width;
@@ -2720,6 +2759,7 @@ async function render(lite) {
   const t1 = performance.now();
   const V = VIEWS()[vid] || rrfsMenuViews()[vid], P = PRODS()[pid], cv = $("map");
   if (!V) return;
+  const st0 = st; if (D.sub) st = tsnowStatic(st, D.sub);
   const ctx = sizeMap(cv, V, lite), [LW, LH] = V.fig, rs = cv._rs; ctx.fillStyle = S.man.style.BG; ctx.fillRect(0, 0, LW, LH);
   // 1. color fill: value -> bin color, exactly the site's bins (contourf + BoundaryNorm)
   const smp0 = P.fill === "prt" ? (/^(ifs|ifs9|aifs)$/.test(run.split("/")[0]) || (S.smooth && SMOOTH_PIDS.test(pid) && /^(hrrr|rrfs|gfs)/.test(run.split("/")[0]) && !Q.get("ptraw")) ? sampleType : /^(hrrr|rrfs)/.test(run.split("/")[0]) && !Q.get("ptraw") ? sampleTypeNN : sampleNN) : (P.mask_edge || pid === "ssta" || pid === "ssha") && P.min_show !== undefined ? (st_, F_, k_) => sampleMask(st_, F_, k_, P.min_show) : sample;
@@ -2769,7 +2809,7 @@ async function render(lite) {
   // metadata is loaded (labels JSON / product levels); the raster PNG stays the fallback.
   const kU = keyURL(pid, vid), keyBox = viewerKeyBox(V, P), keyLive = !!(keyBox && P.levels && P.colors && P.levels.length > 1);
   // 11-21-26 (t3298u): names / dots from the label file that fits this model's number slots (townFit); numbers whose name did not line up are not drawn
-  const TF = townFit(st, V, vid, D), NSKIP = TF ? TF.skip : null, TOWNS = TF ? TF.towns : V.towns;
+  const TF = D.sub ? townFit(st0, V, vid, null) : townFit(st, V, vid, D), NSKIP = TF ? TF.skip : null, TOWNS = TF ? TF.towns : V.towns;
   const LAB = TF ? ((P.towns || "numbers") === "names" ? townNamesOnly(TF, LW, vid) : TF.items) : st.labels;   // 11-28 t3440u: names-only maps pull left-of-dot names onto their dot
   window.__townFit = TF ? { vid, model: run.split("/")[0], url: TF.url, tried: TF.tried, bad: TF.bad, nums: (V.towns || []).length } : null;
   const townLive = !!(LAB && LAB.length);
@@ -2821,7 +2861,7 @@ async function render(lite) {
     if (tmode === "numbers") for (const t of TOWNS || []) {
       if (WT && WT.re.has(t.name)) continue;
       if (NSKIP && NSKIP.has(t.name)) continue;
-      const [fi, fj] = downtownFij(t, st, V, TF, pid, S.view);
+      const [fi, fj] = subFij(D, downtownFij(t, st, V, TF, pid, S.view));
       if (!(fi >= 0 && fj >= 0 && fi < D.h - 1 && fj < D.w - 1)) continue;
       let v = sampleRC(D.fill, D.w, fi, fj); if (!isFinite(v)) continue;
       if (pid === "t2m" && t.t2m_corr !== undefined) v += t.t2m_corr;
@@ -2836,7 +2876,7 @@ async function render(lite) {
   if (!studioHold && haveTowns && tmode === "numbers" && !(WT && WT.own)) for (const t of TOWNS || []) {
     if (WT && WT.re.has(t.name)) continue;   // re-placed with the coast towns
     if (townLive && NSKIP && NSKIP.has(t.name)) continue;   // t3298u: no stray number without its own name
-    const [fi, fj] = downtownFij(t, st, V, TF, pid, S.view);
+    const [fi, fj] = subFij(D, downtownFij(t, st, V, TF, pid, S.view));
     if (!(fi >= 0 && fj >= 0 && fi < D.h - 1 && fj < D.w - 1)) continue;
     let v = sampleRC(D.fill, D.w, fi, fj); if (!isFinite(v)) continue;   // HRRR: integer = nearest 3 km point; global: bilinear at the pin; airport pin when the town has one
     if (pid === "t2m" && t.t2m_corr !== undefined) v += t.t2m_corr;          // pass summit height correction (temp_maps)
@@ -2865,7 +2905,7 @@ async function render(lite) {
   // 5. key + header text (canvas text at the display backing scale; raster key only if the product has no level metadata)
   if (!V.studioOnly) { if (!(keyLive && drawViewerKey(ctx, P, keyBox))) { if (L2.key) ctx.drawImage(L2.key, 0, 0, LW, LH); } }
   if (!V.studioOnly) drawCredit(ctx, st, pid, P, LW, LH, haveTowns && tmode !== "none"); else window.__viewerCredits = [];   // 11-01-26 legal audit: credit line redrawn over the key's baked one
-  const [r0, r1, c0, c1] = V.cut;                                            // same rows/cols temp_maps.cut() keeps
+  const [r0, r1, c0, c1] = D.sub ? [Math.max(0, (V.cut[0] - D.sub.r0) * D.sub.k), Math.min(D.h, (V.cut[1] - D.sub.r0) * D.sub.k), Math.max(0, (V.cut[2] - D.sub.c0) * D.sub.k), Math.min(D.w, (V.cut[3] - D.sub.c0) * D.sub.k)] : V.cut;                                            // same rows/cols temp_maps.cut() keeps
   if (!D.pct) D.pct = {};
   if (!D.pct[vid]) { const a = new Float32Array(Math.ceil((r1 - r0) / 2) * Math.ceil((c1 - c0) / 2)); let n = 0;   // every 2nd cell
     for (let r = r0; r < Math.min(r1, D.h); r += 2) for (let c = c0; c < Math.min(c1, D.w); c += 2) { const v = D.fill[r * D.w + c]; if (Number.isFinite(v) && !(pid === "ssha" && v < P.min_show)) a[n++] = v; } D.pct[vid] = a.subarray(0, n).sort(); }   // 11-15: no-data cells (NaN) and rows past an older, shorter run are not part of the "in view" range
@@ -2931,6 +2971,7 @@ const CREDIT_YEAR = new Date().getFullYear();
 function creditLines(pid, P, towns) {
   const m = S.run.split("/")[0], name = (MD() && MD().name) || "", ec = /^ECMWF/.test(name) || /^(ifs|ifs9|aifs|eps|aens|aensm|epsm)$/.test(m);
   const L = [];
+  if (pid === "tsnow") L.push(TSNOW_NOTE);
   if (P.clim === "pr" || /^qpf(a|pct)$/.test(pid)) L.push("Normals: PRISM Group, Oregon State University, https://prism.oregonstate.edu (accessed 30 Oct 2026); NOAA CPC & GPCP via NOAA PSL.");
   if (m === "sla") { L.push("Data courtesy of NOAA; Sentinel data courtesy of Copernicus Program; Generated using AVISO+ products. Altimetry data are provided by the NOAA Laboratory for Satellite Altimetry."); }   // 11-26 (t3413u): required credit + NOAA LSA acknowledgment
   const noaa = S.gapfill ? "Data: NOAA/NCEP RRFS 3 km CONUS and 13 km North American (public domain)."
@@ -3260,7 +3301,7 @@ function drawCoast(ctx, st, D, P, V, LW, LH, WT) {
 }
 const MAXH_PIDS = /^wavemax(24)?$/;   // 11-01: products with the 'Max height: NN ft' line (viewer + Studio)
 const UNITS = { ssta: "\u00b0F", ssha: " in", eswp: " s", eswh: " ft", ivt: " kg/m/s", fog: "", waves: " ft", wavemax: " ft", wavemax24: " ft", swellhs: " ft", swper: " s", ehigh: "\u00b0F", elow: "\u00b0F", d2m: "\u00b0F", feels: "\u00b0F", gustmax: " mph", t925w: "\u00b0C", t850w: "\u00b0C", t700w: "\u00b0C", t500w: "\u00b0C", t300w: "\u00b0C", w850: " kt", thick: " dam", slp: " mb", pw: " in", pwa: " in", ptype: "", qpfa: " in", qpfpct: "%", eqpf90: " in", esnow: " in", esnow90: " in", egust90: " mph", epcape: "%", elows: "%", spag: " m", nqpf1: " in", nqpf6: " in", nsnow6: " in", ntstm: "%", nmaxt: "\u00b0F", nmint: "\u00b0F", dsnod: " in", qpf3: " in", qpf12: " in", qpf48: " in", snow1: " in", snow6: " in", gust6: " mph", ltng6: " /km\u00b2/5 min", qpf1: " in", qpf6: " in", qpf24: " in", mslpqpf: " in", t2ma: "\u00b0F", t850a: "\u00b0C", et2sd: "\u00b0F", ep32: "%", ez500: " m", w500: " kt", w300: " kt", w250: " kt", z500anom: " m", mucape: " J/kg", sbcape: " J/kg", ltng: " /km\u00b2/5 min", ltgp: " in", t2m: "\u00b0F", gust10: " mph", aifswind: " mph", t850: "\u00b0C", t700: "\u00b0C", tcc: "%", vis: " mi", ir: "\u00b0C",
-                refc: " dBZ", qpf: " in", snow: " in", frz: " ft", snowlvl: " ft" };
+                refc: " dBZ", qpf: " in", snow: " in", tsnow: " in", frz: " ft", snowlvl: " ft" };
 // value under the cursor / tap (item 1) and swipe to step (item 6)
 function readout(ev) {
   window.__lastRO = ev; const C = S.cur, tip = $("tip"); if (!C || !tip) return;
@@ -3269,6 +3310,7 @@ function readout(ev) {
   if (x < 0 || y < 0 || x >= C.st.W || y >= C.st.H) { tip.hidden = true; return; }
   const k = y * C.st.W + x; let v = C.vals[k]; if (!isFinite(v)) { tip.hidden = true; return; }
   let s = (isGustProd(C.P, C.pid) ? String(gustInt(v)) : C.P.fmt ? fmtVal(C.P, v) : C.P.dec ? v.toFixed(C.P.dec) : String(Math.round(v))) + (UNITS[C.pid] || "");
+  if (C.pid === "tsnow") s += " (terrain-adjusted estimate)";
   if (C.pid === "eswh" && v < 0.5) s = "no 10 s+ swell";
   if (C.pid === "eswp" && v < 2.5) s = "no distinct swell";   // 12-01 (t3514u): experimental ECMWF swell period, 0 = none found
   if (C.pid === "ssha") s += ` (${v * 2.54 >= 0 ? "+" : ""}${(v * 2.54).toFixed(1)} cm)`;   // 11-26 (t3413u): sea height anomaly in inches, cm beside it
@@ -4754,7 +4796,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261228alllows1";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261229tsnow1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
@@ -4795,7 +4837,10 @@ function zoomSync() {   // returns a promise that resolves when every frame has 
 }
 window.__zoomAPI = {
   state: zoomState,
-  model(run) { const m = run.split("/")[0], M = S.man.models[m], R_ = S.runs[run]; return { m, name: M.name, site: M.site, res: M.res, grid: M.grid, crop: M.crop, gnx: R_ && R_.grid && R_.grid.nx, gny: R_ && R_.grid && R_.grid.ny }; },
+  model(run, pid) { const m = run.split("/")[0], M = S.man.models[m], R_ = S.runs[run];
+    const T = pid === "tsnow" && R_ && R_.tsnow, c = M.crop;   // finer sub-grid: embed gridOf() scales by (crop width / field width)
+    if (T && c) return { m, name: M.name, site: M.site, res: M.res, grid: M.grid, crop: [c[0] + T.r0, c[0] + T.r0 + T.ny / T.k, c[2] + T.c0, c[2] + T.c0 + T.nx / T.k], gnx: T.nx, gny: T.ny };
+    return { m, name: M.name, site: M.site, res: M.res, grid: M.grid, crop: M.crop, gnx: R_ && R_.grid && R_.grid.nx, gny: R_ && R_.grid && R_.grid.ny }; },
   prod(run, pid) { return allProds(S.man.models[run.split("/")[0]])[pid]; },
   field: (run, pid, f) => productFields(run, pid, f),
   fmt: (P, v) => fmtVal(P, v), units: pid => (typeof UNITS !== "undefined" && UNITS[pid]) || "", credit: (pid, P) => creditLines(pid, P, true),

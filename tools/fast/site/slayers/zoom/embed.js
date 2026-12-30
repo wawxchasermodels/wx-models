@@ -408,7 +408,7 @@ async function wxPrepareZoom(b, sk, urgent) {
 }
 
 async function buildBundle(z, key, urgent) {
-  const md = API.model(z.run), P = API.prod(z.run, z.pid); if (!P) throw new Error("noprod");
+  const md = API.model(z.run, z.pid), P = API.prod(z.run, z.pid); if (!P) throw new Error("noprod");
   const D = await API.field(z.run, z.pid, z.f);
   const G = gridOf(md, D.w, D.h); if (!G) throw new Error("nogrid");
   let mate = null; try { mate = await API.mate(z.run, z.pid, z.f); } catch (e) { mate = null; }
@@ -503,7 +503,7 @@ async function apply(z) {
   }
   const my = ++applySeq; latestApply = z; pfJob++;   // newest request wins; a prefetch in flight stops (it restarts from the new hour once this one is on screen)
   lastApplyT = performance.now(); if (lastF !== null && z.f !== lastF && CUR.z && CUR.z.pid === z.pid && CUR.z.run === z.run) lastDir = z.f > lastF ? 1 : -1; lastF = z.f;
-  const md = API.model(z.run), P = API.prod(z.run, z.pid);
+  const md = API.model(z.run, z.pid), P = API.prod(z.run, z.pid);
   if (!P) { showMsg("This product is not available for this model."); return; }
   let b = null, err = null;
   for (let attempt = 0; attempt < 5 && !b; attempt++) {   // a failed load is tried again (backoff), unless a newer hour / product was asked for meanwhile
