@@ -28,7 +28,11 @@ def check(man, model, run):
     if not M: return probs   # model not in the manifest yet (static not published): nothing to compare
     crop, G = M.get("crop"), (run or {}).get("grid") or {}
     if crop and G and (G.get("nx"), G.get("ny")) != (crop[3] - crop[2], crop[1] - crop[0]):
-        probs.append(f"{model} {run.get('cycle')}: run grid {G.get('nx')}x{G.get('ny')} is not the manifest crop {crop[3]-crop[2]}x{crop[1]-crop[0]}")
+        # 12-31-26 Asia west extension: an ifs / aifs run that started on the old crop [8, 369, 557, 1421] finishes on it (fast_encode.run_crop);
+        # the site places it by its own grid. Only that known old frame is accepted.
+        old_ok = model in ("ifs", "aifs") and (G.get("nx"), G.get("ny")) == (864, 361) and list(crop[:2]) == [8, 369] and crop[3] == 1421
+        if not old_ok:
+            probs.append(f"{model} {run.get('cycle')}: run grid {G.get('nx')}x{G.get('ny')} is not the manifest crop {crop[3]-crop[2]}x{crop[1]-crop[0]}")
     res = _res(M)
     if res and crop:
         for vid, V in (M.get("views") or {}).items():

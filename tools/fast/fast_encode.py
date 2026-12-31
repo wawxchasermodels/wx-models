@@ -18,6 +18,9 @@ for p in (os.environ.get("WX_FORECAST_TOOLS"), os.path.join(HERE, "..", "forecas
 DPI = 100; STRIDE = 8; X2 = 2   # X2: hi-res copies of the fixed layers (static/x2/)
 HRRR_LCC = dict(central_longitude=-97.5, central_latitude=38.5, standard_parallels=(38.5, 38.5))
 GLOBAL_VIEWS = ("puget", "wa", "wwa", "ewa", "passes", "newa", "lm", "bc", "pnwt", "pnw", "wc", "na")
+ASIA_WEST_MODELS = ("ifs", "aifs")   # 12-31-26: these two publish west to 94E (see static()); eps / aens / ifsw keep the old crop
+ASIA_WEST_J0 = 376                  # column of 94.0E on the 0.25 deg grid rolled to 0..360
+OLD_ECMWF_CROP = [8, 369, 557, 1421]  # the crop ifs / aifs runs published before 12-31-26 were encoded on
 MODELS = {   # grid "lcc" = HRRR 3 km, "ll" = 0.25 deg global (lat 90 -> -90, lon rolled to 0..360)
     # 10-31 12:02 PM (Benjamin pt1876u): runs on the site = 4 for HRRR / RRFS / NBM / ECMWF / EPS / AIFS ENS, 3 for GFS / AIFS,
     # 2 for ECMWF 9 km (keep=). R2 ~3.6 -> ~6 GB; older runs still keep town files for the meteograms page (MG_KEEP).
@@ -1477,6 +1480,14 @@ def static(m, out, views_only=None, x2_only=False):
             else:
                 i0, i1, j0, j1 = expanded
                 print("crop kept/extended from", oc, "->", [i0, i1, j0, j1], flush=True)
+    if m in ASIA_WEST_MODELS and MD["grid"] == "ll":
+        # Benjamin 2026-12-31 1:55 PM PT ("it would be nice if it filled in at least as far west as this screenshot"):
+        # ECMWF 0.25 and AIFS keep their north, south and east crop edges and extend west to 94E (column 376 of the 0.25 deg
+        # 0..360 grid), so Zoomable shows data over China, Korea and Vietnam. Runs already in R2 stay on the old crop
+        # [8, 369, 557, 1421]; the site places those by their own run.json grid (old runs age out in about a day).
+        if j0 > ASIA_WEST_J0:
+            print(m, "crop west edge extended for Asia", j0, "->", ASIA_WEST_J0, flush=True)
+            j0 = ASIA_WEST_J0
     if m == "hrrr":
         # Benjamin 2026-12-25: publish the full HRRR CONUS grid (all 48 states and HRRR's true western offshore edge),
         # not the Pacific NW view crop. Step PNGs, LUTs, town slots and climatology all follow this crop.
@@ -2183,8 +2194,10 @@ def static(m, out, views_only=None, x2_only=False):
                     src[pid].setdefault("keys", {}).update(P["keys"])
         print(f"{m} merged views {list(views)} into existing manifest, crop {old.get('crop')}", flush=True)
     else:
+        _prev = (man.get("models") or {}).get(m) or {}
+        _extra = {k: v for k, v in _prev.items() if k.startswith("products_") and k != "products_x"}   # e.g. ECMWF wave products_v/n/p/t
         man.setdefault("models", {})[m] = dict(name=MI["name"], site=MI["site"], res=MI["res"], grid=MD["grid"],
-                                              crop=[i0, i1, j0, j1], views=views, products=prods, clim=clim, **({"products_x": prods_x} if prods_x else {}))
+                                              crop=[i0, i1, j0, j1], views=views, products=prods, clim=clim, **({"products_x": prods_x} if prods_x else {}), **_extra)
         man.setdefault("runs", {}).setdefault(m, [])
     json.dump(man, open(mp, "w"), indent=1, allow_nan=False)
     if MD["grid"] == "ll" and not only:   # skip when WX_VIEWS is a targeted add (do not rebuild wawide/coast)
@@ -2370,18 +2383,47 @@ def _accumulate_run_fields(m, rd, ordered, meta, P, fetch=None):
     if changed and state:
         np.savez_compressed(state_p, **state)
 
+def run_crop(m, crop, run, rd):
+    """12-31-26 Asia west extension: a run that already has encoded hours (run.json steps or saved hours past a gap) keeps the
+    crop it was encoded on, so a crop change never mixes two frames inside one run. New runs use the manifest crop."""
+    if m not in ASIA_WEST_MODELS or not crop:
+        return list(crop)
+    g = (run or {}).get("grid") or {}
+    if not g:
+        try:
+            parts = [f for f in os.listdir(rd) if f.startswith("part_") and f.endswith(".json")]
+        except Exception:
+            parts = []
+        if parts and list(crop) != OLD_ECMWF_CROP and OLD_ECMWF_CROP[3] - OLD_ECMWF_CROP[2] == 864:
+            print(m, "split run started before the Asia crop change: keeping old crop", OLD_ECMWF_CROP, flush=True)
+            return list(OLD_ECMWF_CROP)
+        return list(crop)
+    nx, ny = g.get("nx"), g.get("ny")
+    if (nx, ny) == (crop[3] - crop[2], crop[1] - crop[0]):
+        return list(crop)
+    if [ny, nx] == [OLD_ECMWF_CROP[1] - OLD_ECMWF_CROP[0], OLD_ECMWF_CROP[3] - OLD_ECMWF_CROP[2]] and crop[3] == OLD_ECMWF_CROP[3] and crop[0] == OLD_ECMWF_CROP[0]:
+        print(m, "run already has hours on the old crop", OLD_ECMWF_CROP, "(manifest crop", list(crop), "); keeping the old crop", flush=True)
+        return list(OLD_ECMWF_CROP)
+    return list(crop)
+
 def steps(m, cycle, want, out, workers, only_missing=True, deadline=None, fetch=None):
     TM = RD
     man = json.load(open(f"{out}/manifest.json")); crop = man["models"][m]["crop"]; i0, i1, j0, j1 = crop
     c = dt.datetime.strptime(cycle, "%Y%m%d%H").replace(tzinfo=dt.timezone.utc)
     rd = f"{out}/runs/{m}/{cycle}"; os.makedirs(rd + "/single", exist_ok=True)
     rj = f"{rd}/run.json"; run = json.load(open(rj)) if os.path.exists(rj) else None
+    man_crop = list(crop)
+    crop = run_crop(m, crop, run, rd)
+    i0, i1, j0, j1 = crop
     have = {s_["f"] for s_ in (run or {}).get("steps", [])}
     todo = [s for s in want if not (only_missing and s in have)]
     from concurrent.futures import ProcessPoolExecutor
     PT = TM.PT; done = {}; new = []
     with ProcessPoolExecutor(workers) as ex:
         P = town_points(man, m)
+        if list(crop) != list(man_crop):   # 12-31-26: run kept on its old crop -> its town / pass slots are relative to that crop
+            di, dj = man_crop[0] - crop[0], man_crop[2] - crop[2]
+            P = [dict(p_, fi=p_["fi"] + di, fj=p_["fj"] + dj) for p_ in P]
         # 12-04-26: a run that already has encoded steps keeps the point list it started with (pts_fFFF.json values are in run.json "points"
         # order). Adding a point (Harts, Mt. Baker) must only apply to runs that start after the encoder change, never mid-run.
         _pn = [x["n"] for x in ((run or {}).get("points") or [])] if have else []
