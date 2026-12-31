@@ -2401,6 +2401,12 @@ def steps(m, cycle, want, out, workers, only_missing=True, deadline=None, fetch=
                points=[{k: v for k, v in p_.items() if k in ("n", "k", "c")} for p_ in P], pts_file="single/pts_f{f:03d}.json")
     if m in ("gfsw", "ifsw"): run.pop("points"); run.pop("pts_file")   # wave-only model: no town meteogram points
     json.dump(run, open(rj, "w"), indent=1)
+    # 12-31-26: keep metadata for hours that encoded successfully but sit past a gap, so fast_cycle can reuse them
+    # instead of encoding them again. run.json itself still lists only the unbroken steps.
+    try:
+        json.dump({str(k): meta[k] for k in meta}, open(f"{rd}/step_meta_all.json", "w"))
+    except Exception as e:
+        print(f"{m} {cycle} step metadata snapshot failed:", repr(e)[:160], flush=True)
     return run, new
 
 def main():

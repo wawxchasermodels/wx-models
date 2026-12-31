@@ -114,6 +114,107 @@ def update_manifest(s3, fn, tries=8):
             time.sleep(0.5 + random.random() * 2)
     raise SystemExit("manifest.json kept changing; gave up")
 
+
+CUM_FIELDS = {"kuch", "fzra"}   # run totals added after a step is in the unbroken sequence; ahead hours do not have them yet
+
+def ahead_key(m, cyc, is_part):
+    """R2 sidecar of hours built past a gap. Split halves keep separate sidecars so they cannot overwrite each other."""
+    if is_part: return f"runs/{m}/{cyc}/built_ahead_{RNG[0]}-{RNG[1]}.json"
+    return f"runs/{m}/{cyc}/built_ahead.json"
+
+def _step_files(s_meta):
+    """Files that belong to one encoded step, from its ranges and packs, plus the town-point JSON."""
+    f = s_meta["f"]; packs = s_meta.get("packs") or {}; names = set()
+    for name in s_meta.get("ranges") or {}:
+        if name.startswith("_"): continue
+        pk = packs.get(name)
+        names.add(pk[0] if pk else name)
+    out = [f"single/{n}_f{f:03d}.png" for n in sorted(names)]
+    out.append(f"single/pts_f{f:03d}.json")
+    return out
+
+def _base_fields(s_meta):
+    return {k for k in (s_meta.get("ranges") or {}) if k not in CUM_FIELDS and not k.startswith("_")}
+
+def load_ahead(s3, m, cyc, rd, is_part):
+    key = ahead_key(m, cyc, is_part)
+    local = f"{rd}/" + key.rsplit("/", 1)[1]
+    try:
+        s3.download_file(BUCKET, key, local)
+        data = json.load(open(local))
+    except Exception:
+        data = {}
+    if data.get("cycle") not in (None, cyc) or data.get("model") not in (None, m):
+        return {}
+    steps = data.get("steps") or {}
+    return {int(k): v for k, v in steps.items()}
+
+def save_ahead(s3, m, cyc, rd, is_part, ahead, dry):
+    key = ahead_key(m, cyc, is_part)
+    local = f"{rd}/" + key.rsplit("/", 1)[1]
+    payload = {"model": m, "cycle": cyc, "steps": {str(k): v for k, v in sorted(ahead.items())}}
+    json.dump(payload, open(local, "w"))
+    if dry: return
+    if ahead:
+        s3.upload_file(local, BUCKET, key, ExtraArgs={"ContentType": "application/json"})
+    else:
+        try: s3.delete_object(Bucket=BUCKET, Key=key)
+        except Exception: pass
+
+def ahead_valid(s3, m, cyc, rd, entry, neighbor_fields, need_pts, cum=None):
+    """True only when the saved hour's full output is in R2 and matches the recorded sizes."""
+    meta = entry.get("meta") or {}
+    files = entry.get("files") or {}
+    if not meta or not files: return False
+    if FE.key_field(m) not in (meta.get("ranges") or {}) and FE.key_field(m) not in (meta.get("packs") or {}):
+        # packed key field is stored under the pack name in files, but ranges still has the field
+        if FE.key_field(m) not in (meta.get("ranges") or {}): return False
+    if neighbor_fields:
+        skip = set(cum or CUM_FIELDS)
+        missing = set(neighbor_fields) - {k for k in (meta.get("ranges") or {}) if k not in skip and not str(k).startswith("_")}
+        if missing: return False
+    if need_pts and f"single/pts_f{meta['f']:03d}.json" not in files: return False
+    for rel, size in files.items():
+        if not size: return False
+        try:
+            h = s3.head_object(Bucket=BUCKET, Key=f"runs/{m}/{cyc}/{rel}")
+        except Exception:
+            return False
+        got = h.get("ContentLength")
+        if got is None or int(got) != int(size) or int(got) <= 0: return False
+    return True
+
+def local_step_files(rd, f):
+    d = f"{rd}/single"
+    if not os.path.isdir(d): return {}
+    out = {}
+    for name in os.listdir(d):
+        if name.endswith(f"_f{f:03d}.png") or name.endswith(f"_f{f:03d}.json"):
+            p = f"{d}/{name}"
+            if os.path.isfile(p) and os.path.getsize(p) > 0:
+                out[f"single/{name}"] = os.path.getsize(p)
+    return out
+
+def points_for_run(D, m, lp):
+    man = json.load(open(f"{D}/manifest.json"))
+    P = FE.town_points(man, m)
+    try: saved = [x["n"] for x in (json.load(open(lp)).get("points") or [])]
+    except Exception: saved = []
+    if saved:
+        pm = {x["n"]: x for x in P}
+        if all(n in pm for n in saved): P = [pm[n] for n in saved]
+    return P
+
+def fetch_published(s3, m, cyc, rd):
+    def fetch(rel, _rd=rd, _pre=f"runs/{m}/{cyc}/"):
+        for k_try in range(3):
+            try: s3.download_file(BUCKET, _pre + rel, f"{_rd}/{rel}"); return True
+            except Exception as e:
+                if "404" in str(e) or "NoSuchKey" in str(e) or "Not Found" in str(e): return False
+                time.sleep(1 + 2 * k_try)
+        return False
+    return fetch
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--models", default="hrrr,gfs,ifs,aifs"); ap.add_argument("--minutes", type=float, default=40)
     ap.add_argument("--workers", type=int, default=4); ap.add_argument("--out", default=os.path.join(HERE, "data")); ap.add_argument("--dry-run", action="store_true")
@@ -159,6 +260,8 @@ def main():
             if r0.get("complete"): print(m, cyc, "complete in R2", flush=True); return
         except Exception: r0 = None
         print(m, cyc, "has", len((r0 or {}).get("steps", [])), "steps in R2" + (f" (part {RNG[0]}-{RNG[1]})" if is_part else ""), flush=True)
+        ahead = load_ahead(s3, m, cyc, rd, is_part)   # hours encoded past a gap on an earlier pass
+        promoted = []
         # 10-31 frame at a time (Benjamin 11:48 AM "roll hour data one frame at a time the moment the data is available"): a chunk is
         # only as many hours as there are workers, all encoded in parallel, so each chunk takes about one hour's encode time; when
         # the job is caught up with the source only the hours that are out are in the chunk (usually one), and each goes live
@@ -185,14 +288,147 @@ def main():
             full.update(steps=ordered, fields=sorted({k for x in ordered for k in x["ranges"]}), complete=len(ordered) == len(want), expected=len(want))
             json.dump(full, open(lp, "w"), indent=1); r0 = full
             print(m, cyc, f"took in the other half: {len(ordered)}/{len(want)} steps", flush=True); return True
+
+        def cum_names():
+            names = {"kuch", "fzra"}
+            if m == "gfs": names.add("asnow")
+            return names
+
+        def neighbor_base():
+            steps = (json.load(open(lp)).get("steps") if os.path.exists(lp) else []) or []
+            if not steps: return set()
+            cum = cum_names()
+            return {k for k in (steps[-1].get("ranges") or {}) if k not in cum and not str(k).startswith("_")}
+
+        def need_pts():
+            return m not in ("gfsw", "ifsw")
+
+        def valid_ahead(f):
+            entry = ahead.get(f)
+            if not entry: return False
+            return ahead_valid(s3, m, cyc, rd, entry, neighbor_base(), need_pts(), cum_names())
+
+        def promote_ahead():
+            """Publish saved hours that are now next in the unbroken sequence, without encoding them again."""
+            nonlocal r0, ahead
+            if not ahead or not os.path.exists(lp): return []
+            full = json.load(open(lp))
+            published = [x["f"] for x in full.get("steps", [])]
+            pubset = set(published)
+            # next expected hour in this job's order
+            nxt_f = None
+            for s_ in order:
+                if s_ not in pubset:
+                    nxt_f = s_; break
+            if nxt_f is None or nxt_f not in ahead: return []
+            take = []
+            for s_ in order:
+                if s_ in pubset: continue
+                if s_ == nxt_f or take:
+                    if s_ in ahead and valid_ahead(s_):
+                        take.append(s_); nxt_f = s_
+                        continue
+                break
+            if not take: return []
+            fetch = fetch_published(s3, m, cyc, rd)
+            kept = []
+            for s_ in take:
+                entry = ahead[s_]
+                ok = True
+                for rel in (entry.get("files") or {}):
+                    if not os.path.exists(f"{rd}/{rel}") and not fetch(rel):
+                        ok = False; break
+                if not ok:
+                    print(m, cyc, f"saved f{s_:03d} files missing, will rebuild", flush=True)
+                    ahead.pop(s_, None)
+                    break
+                kept.append(s_)
+            if not kept: return []
+            old = {x["f"]: x for x in full.get("steps", [])}
+            for s_ in kept:
+                meta = dict(ahead[s_]["meta"])
+                meta["ranges"] = dict(meta.get("ranges") or {})
+                old[s_] = meta
+            ordered = []
+            for s_ in order:
+                if s_ in old: ordered.append(old[s_])
+                else: break
+            meta_map = {x["f"]: x for x in ordered}
+            P = points_for_run(D, m, lp)
+            FE._accumulate_run_fields(m, rd, [meta_map[s_] for s_ in kept if s_ in meta_map], meta_map, P, fetch)
+            # if a run total that the previous published hour has is still missing, rebuild that hour instead
+            prev = full.get("steps") or []
+            cum = cum_names()
+            want_cum = set()
+            if prev:
+                want_cum = {k for k in (prev[-1].get("ranges") or {}) if k in cum}
+            bad = [s_ for s_ in kept if s_ in meta_map and (want_cum - set(meta_map[s_].get("ranges") or {}))]
+            if bad:
+                print(m, cyc, "saved hours missing run totals, will rebuild:", ",".join(f"f{s_:03d}" for s_ in bad), flush=True)
+                for s_ in bad: ahead.pop(s_, None)
+                try: save_ahead(s3, m, cyc, rd, is_part, ahead, a.dry_run)
+                except Exception as e: print(m, cyc, "could not update saved hours:", repr(e)[:160], flush=True)
+                return []
+            full.update(steps=ordered, fields=sorted({k for x in ordered for k in x["ranges"]}), complete=len(ordered) == len(order), expected=len(order))
+            json.dump(full, open(lp, "w"), indent=1); r0 = full
+            for s_ in kept: ahead.pop(s_, None)
+            print(m, cyc, "reused saved hours", ",".join(f"f{s_:03d}" for s_ in kept), f"{len(ordered)}/{len(order)}", flush=True)
+            return kept
+
+        def remember_ahead(new, ordered):
+            """After upload, remember newly encoded hours that are still past a gap."""
+            nonlocal ahead
+            live = {x["f"] for x in ordered}
+            snap = {}
+            sp = f"{rd}/step_meta_all.json"
+            if os.path.exists(sp):
+                try: snap = {int(k): v for k, v in json.load(open(sp)).items()}
+                except Exception: snap = {}
+            changed = False
+            neigh = neighbor_base()
+            for s_ in new:
+                if s_ in live or s_ in ahead: continue
+                meta = snap.get(s_)
+                if not meta: continue
+                files = local_step_files(rd, s_)
+                if not files: continue
+                entry = {"meta": meta, "files": files}
+                if neigh and (set(neigh) - {k for k in (meta.get("ranges") or {}) if k not in cum_names() and not str(k).startswith("_")}):
+                    print(m, cyc, f"f{s_:03d} past the gap is missing fields, not saved", flush=True)
+                    continue
+                if need_pts() and f"single/pts_f{s_:03d}.json" not in files:
+                    continue
+                ahead[s_] = entry; changed = True
+                print(m, cyc, f"saved f{s_:03d} past the gap for reuse", flush=True)
+            # drop saved hours that are now live
+            for s_ in list(ahead):
+                if s_ in live:
+                    ahead.pop(s_, None); changed = True
+            if changed or promoted:
+                try: save_ahead(s3, m, cyc, rd, is_part, ahead, a.dry_run)
+                except Exception as e: print(m, cyc, "could not save hours past the gap:", repr(e)[:160], flush=True)
+
         while True:
             if time.time() >= t_end - 60: MORE.add(m); break   # budget ran out with hours left -> ask for a re-dispatch
             absorbed = absorb()
             have = {x["f"] for x in (json.load(open(lp))["steps"] if os.path.exists(lp) else [])}
+            promoted = promote_ahead()
+            have = {x["f"] for x in (json.load(open(lp))["steps"] if os.path.exists(lp) else [])}
+            dropped = False
+            for s_ in list(ahead):
+                if s_ in have:
+                    ahead.pop(s_, None); dropped = True; continue
+                if not valid_ahead(s_):
+                    print(m, cyc, f"saved f{s_:03d} is incomplete, will rebuild", flush=True)
+                    ahead.pop(s_, None); dropped = True
+            if dropped:
+                try: save_ahead(s3, m, cyc, rd, is_part, ahead, a.dry_run)
+                except Exception as e: print(m, cyc, "could not update saved hours:", repr(e)[:160], flush=True)
             nxt = [s for s in mine if s not in have][:chunk]
+            nxt_build = [s for s in nxt if s not in ahead]
             new = []; first = False
-            if nxt and avail(m, c, nxt[0]):
-                nxt = [s for s in nxt if avail(m, c, s)] if not avail(m, c, nxt[-1]) else nxt
+            if nxt and nxt_build and avail(m, c, nxt[0]):
+                nxt = [s for s in nxt_build if avail(m, c, s)] if not avail(m, c, nxt_build[-1]) else nxt_build
                 first = not (r0 or {}).get("steps")
                 def fetch_prev(rel, _rd=rd, _pre=f"runs/{m}/{cyc}/"):
                     """12-29-26: pull an already published file so run totals carry over to a fresh runner."""
@@ -214,12 +450,13 @@ def main():
                     if k_ in json.load(open(lp)): full[k_] = json.load(open(lp))[k_]
                 full.update(steps=ordered, fields=sorted({k for x in ordered for k in x["ranges"]}), complete=len(ordered) == len(order), expected=len(order))
                 json.dump(full, open(lp, "w"), indent=1); r0 = full
-                if not new and not absorbed: break
-            elif absorbed: full = json.load(open(lp)); ordered = full["steps"]
+                if not new and not absorbed and not promoted: break
+            elif absorbed or promoted: full = json.load(open(lp)); ordered = full["steps"]
             elif RNG and not is_part and a.cycle and not nxt and not (r0 or {}).get("complete"):   # once-only catch-up of the first half: wait for the other half
                 time.sleep(20); continue
             else: break
-            files = [f"runs/{m}/{cyc}/single/{f}" for f in os.listdir(f"{rd}/single") if any(f.endswith(f"_f{s:03d}.png") or f.endswith(f"_f{s:03d}.json") for s in new)]
+            keep_steps = list(new) + list(promoted)
+            files = [f"runs/{m}/{cyc}/single/{f}" for f in os.listdir(f"{rd}/single") if any(f.endswith(f"_f{s:03d}.png") or f.endswith(f"_f{s:03d}.json") for s in keep_steps)]
             if not a.dry_run:
                 from concurrent.futures import ThreadPoolExecutor
                 with ThreadPoolExecutor(16) as ex: list(ex.map(lambda k: s3.upload_file(f"{D}/{k}", BUCKET, k, ExtraArgs={"ContentType": "application/json" if k.endswith(".json") else "image/png"}), files))
@@ -227,6 +464,7 @@ def main():
                 if not is_part and (first or full["complete"] or time.time() - LASTMAN.get(m, 0) >= MAN_EVERY):
                     publish_manifest(s3, D, m, prog=(cyc, ordered[-1]["f"] if ordered else None, want[-1], full["complete"])); LASTMAN[m] = time.time()
             print(f"{m} {cyc}: uploaded {len(files)} files, {len(ordered)}/{len(order)} steps live" + (f" (part {RNG[0]}-{RNG[1]}, the run is published by the other half)" if is_part else ""), flush=True); WORK[m] = WORK.get(m, 0) + len(new)
+            remember_ahead(new, ordered)
             for f in files: os.remove(f"{D}/{f}")   # keep the runner disk small
             if full["complete"]:
                 if not a.dry_run and not is_part:
