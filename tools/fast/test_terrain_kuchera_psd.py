@@ -17,8 +17,20 @@ class TestTerrainKucheraPsd(unittest.TestCase):
         sd = np.array([[[0.01]], [[0.03]], [[0.005]]])    # m WE
         rsn = np.array([[[200.0]], [[100.0]], [[200.0]]]) # kg/m3 -> D = 1.9685, 11.811, 0.984 in
         out = list(TK.compute_psnow(sd, rsn))
-        self.assertAlmostEqual(float(out[0][0, 0]), (0.03 * 1000 / 100 - 0.01 * 1000 / 200) * 39.3701, places=3)
-        self.assertEqual(float(out[1][0, 0]), 0.0)  # never negative
+        rise = (0.03 * 1000 / 100 - 0.01 * 1000 / 200) * 39.3701
+        self.assertAlmostEqual(float(out[0][0, 0]), rise, places=3)
+        self.assertAlmostEqual(float(out[1][0, 0]), rise, places=3)  # later settling/melt is not subtracted
+
+    def test_psnow_settling_before_snow_is_not_subtracted(self):
+        # Deep old pack settles (density rises, SWE unchanged), then new snow arrives but depth stays below the start.
+        sd = np.array([[[0.40]], [[0.40]], [[0.42]]])
+        rsn = np.array([[[260.0]], [[280.0]], [[275.0]]])
+        D = (sd[:, 0, 0] * 1000 / rsn[:, 0, 0]) * 39.3701
+        out = list(TK.compute_psnow(sd, rsn))
+        self.assertEqual(float(out[0][0, 0]), 0.0)
+        self.assertAlmostEqual(float(out[1][0, 0]), D[2] - D[1], places=3)
+        self.assertGreater(float(out[1][0, 0]), 0.0)
+        self.assertLess(D[2], D[0])  # end-minus-start would have shown 0 here
 
     def test_tkuch_and_tpsnow_elevation(self):
         Z = np.full((15, 15), 500.0)

@@ -3,7 +3,7 @@
 Benjamin 12-29-26 7:56 PM PT.
 
 Produces three optional ifs9 products in one pass after fast_cycle.py publishes a complete ifs9 run:
-  psnow  - Positive Snow Depth (full ifs9 crop): pure ECMWF sd & rsn, max(0, D(f) - D(0)) in inches.
+  psnow  - Positive Snow Depth (full ifs9 crop): pure ECMWF sd & rsn, sum of positive 3 h depth increments in inches.
   tpsnow - Terrain-Adjusted Positive Snow Depth (Experimental, WA fine DEM sub-grid):
            3-hourly physical snowpack budget (psd_budget_hyb) using terrain_temp.py's hybrid lapse rate,
            Wang et al. (2019) wet-bulb snow fraction, Anderson (1976) fresh snow density, degree-day +
@@ -41,13 +41,20 @@ def kuchera_ratio(tmax_k):
 
 
 def compute_psnow(sd, rsn):
-    """Plain ECMWF Positive Snow Depth: max(0, D(f) - D(0)) in inches. sd (m WE), rsn (kg/m3)."""
+    """ECMWF Positive Snow Depth: sum of the positive 3 h snow-depth increments, in inches.
+    sd (m WE), rsn (kg/m3), D = sd * 1000 / rsn.
+    12-31-26 (Benjamin 9:25 PM PT: positive snow depth "seems too far off from accumulated snowfall and kuchera"):
+    was max(0, D(f) - D(0)). On a deep existing pack the old pack keeps settling before and between snowfalls, so
+    end-minus-start cancelled much of the new snow (Snoqualmie Pass, ifs9 18Z 12-31: 3.1 in at F+144 vs 16.8 in 10:1
+    snowfall and 18.7 in Kuchera; the pack settled 3.3 in before the snow began). Summing only the increases keeps
+    each snowfall's depth gain (8.6 in at that point) and never subtracts later settling or melt."""
     sd = np.asarray(sd, float)
     rsn = np.maximum(np.asarray(rsn, float), 50.0)
     D = (sd * 1000.0 / rsn) * 39.3701
-    D0 = D[0]
+    tot = np.zeros(D.shape[1:], float)
     for k in range(1, len(D)):
-        yield np.maximum(D[k] - D0, 0.0)
+        tot = tot + np.maximum(D[k] - D[k - 1], 0.0)
+        yield tot
 
 
 def compute_tkuch(tp, t2, d2, sp, Z, T_pl, gh850, dem, I, J):
