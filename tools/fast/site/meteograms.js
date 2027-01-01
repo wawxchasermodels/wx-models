@@ -361,8 +361,11 @@ function axes(F, box, o) {
     const yfR = useR ? (o.yfmtR || tickFmt(niceTicks(y0R, y1R, nb))) : yf, pyTick = useR ? pyR : py, tcolR = o.tickColorR || (useR ? K.INK : tcol);
     c.strokeStyle = tcolR; c.fillStyle = tcolR; c.font = o.tickFont || FONT(500, tpx);
     c.textAlign = "left"; let rw = 0; for (const v of ytR) { const yy = pyTick(v); if (tl) { c.beginPath(); c.moveTo(box.r, yy); c.lineTo(box.r + tl, yy); c.stroke(); } const s = yfR(v); rw = Math.max(rw, c.measureText(s).width); c.fillText(s, box.r + tl + pad, yy); }
+    F.rightAxisEnd = Math.max(F.rightAxisEnd || 0, box.r + tl + pad + rw);
     const rlab = o.ylabR || (useR ? null : o.ylab);
-    if (rlab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = tcolR; c.translate(box.r + tl + pad + rw + 4 * k, (box.t + box.b) / 2); c.rotate(Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(rlab, 0, 0); c.restore(); }
+    if (rlab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = tcolR; c.translate(box.r + tl + pad + rw + 4 * k, (box.t + box.b) / 2); c.rotate(Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(rlab, 0, 0);
+      F.rightAxisEnd = Math.max(F.rightAxisEnd || 0, box.r + tl + pad + rw + 4 * k + (o.ylabFont ? parseFontPx(o.ylabFont) : (o.ylabPt || 12) * k));
+      c.restore(); }
     c.strokeStyle = tcol; c.fillStyle = tcol; c.font = o.tickFont || FONT(500, tpx); }
   c.textAlign = o.xAlign || "center"; c.textBaseline = "top";
   if (dayRows) {
@@ -380,8 +383,8 @@ function axes(F, box, o) {
     for (const t of xt) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, box.b + tl + pad); }
   }
   if (o.ylab) { c.save(); c.font = o.ylabFont || FONT(500, (o.ylabPt || 12) * k); c.fillStyle = K.INK; c.translate(box.l - tl - pad - yw - 4 * k, (box.t + box.b) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.textBaseline = "bottom"; c.fillText(o.ylab, 0, 0); c.restore(); }
-  const lloc = o.narrow && o.legendN ? o.legendN : o.legend;
-  const leg = lloc ? legend(F, box, o.items.filter((it) => it.label), lloc, o.legPt || 9.5, o.legNcol || 1, o.legFace || K.PANEL) : null;
+  const leg = null;   // drawn outside the plot by drawPanelAxes / finishLegends
+  if (F.snowLegend) F.snowLegend.items = o.legend ? o.items.filter((it) => it.label) : [];
   c.textAlign = "left";
   const g = { px, py, x0, x1, y0, y1, box, leg };
   if (o.after) o.after(F, g);
@@ -401,34 +404,254 @@ function drawItem(F, it, px, py) {
   else if (it.t === "scatter") { c.fillStyle = rgba(it.color, it.alpha); const r = Math.sqrt(it.s || 36) / 2 * k; it.x.forEach((x, i) => { if (!fin(it.y[i])) return; c.beginPath(); c.arc(px(x), py(it.y[i]), r, 0, 7); c.fill(); }); }
   else if (it.t === "text") { c.font = FONT(500, (it.pt || 10) * k); c.fillStyle = it.color; c.textAlign = "center"; c.textBaseline = "alphabetic"; it.x.forEach((x, i) => { if (fin(it.y[i])) c.fillText(it.s[i], px(x), py(it.y[i])); }); c.textAlign = "left"; }
 }
-function legend(F, box, items, loc, pt, ncol, face) {
-  if (!items.length) return null; const c = F.c, k = F.k, fs = pt * k;
-  c.font = FONT(500, fs); const bp = 0.4 * fs, hl = 2 * fs, hp = 0.8 * fs, ls = 0.5 * fs, cs = 2 * fs, rh = fs * 1.17, ap = 0.5 * fs;
-  const nrow = Math.ceil(items.length / ncol), cols = [];
-  for (let j = 0; j < ncol; j++) cols.push(items.slice(j * nrow, (j + 1) * nrow));
-  const cw = cols.map((cl) => hl + hp + Math.max(0, ...cl.map((it) => c.measureText(it.label).width)));
-  const w = 2 * bp + cw.reduce((a, b) => a + b, 0) + cs * (ncol - 1), h = 2 * bp + nrow * rh + (nrow - 1) * ls;
-  const x0 = loc === "upper left" ? box.l + ap : box.r - ap - w, y0 = box.t + ap;
-  c.save(); c.globalAlpha = 0.8; const r = 0.2 * fs; c.beginPath(); c.roundRect ? c.roundRect(x0, y0, w, h, r) : c.rect(x0, y0, w, h); c.fillStyle = face; c.fill(); c.strokeStyle = K.GRID; c.lineWidth = 1 * k; c.stroke(); c.restore();
-  let xx = x0 + bp;
-  cols.forEach((cl, j) => { cl.forEach((it, i) => { const yy = y0 + bp + i * (rh + ls) + rh / 2;
-      if (it.t === "fill" || it.t === "bars") { c.fillStyle = rgba(it.color, it.alpha); c.fillRect(xx, yy - 0.35 * fs, hl, 0.7 * fs); }
-      else { c.strokeStyle = it.color; c.globalAlpha = it.alpha == null ? 1 : it.alpha; c.lineWidth = (it.lw || 1.5) * k; c.setLineDash(dashPx(F, it)); c.lineCap = it.dash ? "butt" : "square"; c.beginPath(); c.moveTo(xx, yy); c.lineTo(xx + hl, yy); c.stroke(); c.setLineDash([]); c.globalAlpha = 1; }
-      c.fillStyle = K.INK; c.textAlign = "left"; c.textBaseline = "middle"; c.fillText(it.label, xx + hl + hp, yy); });
-    xx += cw[j] + cs; });
-  return { x: x0, y: y0, w, h };
+// 12-31: legends never cover chart data. Widescreen gets one grouped panel to the right;
+// narrower screens get a compact, wrapping legend above each panel. Exports use this same canvas.
+function legendScreenWide() {
+  let w = window.innerWidth;
+  try { if (window.self !== window.top) w = window.top.innerWidth; } catch (e) { /* cross-origin frame */ }
+  return w > 1100;
+}
+let legendMeasure = null;
+function wrapLegend(c, text, max) {
+  const words = String(text).replace(/\s+/g, " ").trim().split(" "), lines = [];
+  let line = "";
+  const width = (v) => c.measureText(v).width;
+  for (let word of words) {
+    const next = line ? line + " " + word : word;
+    if (width(next) <= max) { line = next; continue; }
+    if (line) { lines.push(line); line = ""; }
+    while (word.length > 1 && width(word) > max) {
+      let n = word.length - 1;
+      while (n > 1 && width(word.slice(0, n)) > max) n--;
+      lines.push(word.slice(0, n)); word = word.slice(n);
+    }
+    line = word;
+  }
+  if (line || !lines.length) lines.push(line);
+  return lines;
+}
+function legendSymbol(F, it, x, y, hl, fs) {
+  const c = F.c, k = F.k;
+  if (it.t === "fill" || it.t === "bars") { c.fillStyle = rgba(it.color, it.alpha); c.fillRect(x, y - 0.35 * fs, hl, 0.7 * fs); }
+  else {
+    c.strokeStyle = it.color; c.globalAlpha = it.alpha == null ? 1 : it.alpha;
+    c.lineWidth = (it.lw || 1.5) * k; c.setLineDash(dashPx(F, it)); c.lineCap = it.dash ? "butt" : "square";
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + hl, y); c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
+  }
+}
+function aboveLegendLayout(c, items, width, fs) {
+  c.font = FONT(500, fs);
+  const hl = 1.7 * fs, hp = 0.5 * fs, gap = 1.25 * fs, lh = fs * 1.3;
+  const out = []; let x = 0, y = 0, rowH = 0;
+  for (const it of items) {
+    const textW = c.measureText(String(it.label)).width;
+    const natural = Math.min(width, hl + hp + textW);
+    if (x > 0 && x + natural > width) { y += rowH + fs * 0.28; x = 0; rowH = 0; }
+    const lines = textW <= width - hl - hp + 0.5 ? [String(it.label)] : wrapLegend(c, it.label, Math.max(fs, width - hl - hp));
+    const h = lines.length * lh;
+    out.push({ it, x, y, lines, h });
+    x += natural + gap; rowH = Math.max(rowH, h);
+  }
+  return { out, fs, hl, hp, lh, pad: Math.ceil(fs * 0.4), h: items.length ? Math.ceil(y + rowH + fs * 1.25) : 0 };
+}
+function legendGroupTitle(P) {
+  if (P.frz || P.kind === "frz") return "Freezing and snow levels";
+  const names = { temp: "Temperature", snow: "Snow", snowtot: "Snow", pcp: "Precipitation", wind: "Wind" };
+  if (names[P.kind]) return names[P.kind];
+  const y = String(P.ylab || "");
+  if (y === "\u00b0F") return "Temperature";
+  if (y === "mph") return "Wind";
+  return y || "Legend";
+}
+function legendPlan(spec, W, dpi, l, r, legPt, allowSide = true) {
+  if (!legendMeasure) legendMeasure = document.createElement("canvas");
+  const c = legendMeasure.getContext("2d"), k = dpi / 72;
+  const entries = spec.panels.map((P) => {
+    const loc = spec.narrow && P.legendN ? P.legendN : P.legend;
+    return loc ? P.items.filter((it) => it.label) : [];
+  });
+  const any = entries.some((a) => a.length);
+  const side = any && allowSide && !spec.narrow && legendScreenWide();
+  const plan = { mode: side ? "side" : "above", entries, spec, above: [], extra: 0, l, r, r0: r, fs: legPt * k };
+  if (side) {
+    c.font = FONT(500, plan.fs);
+    const pad = Math.round(fsPad(plan.fs));
+    const labels = entries.flat().map((it) => c.measureText(String(it.label).replace(/\s+/g, " ").trim()).width);
+    const needed = Math.ceil(Math.max(0, ...labels) + plan.fs * 2.2 + 2 * pad + 3);
+    const sw = Math.round(Math.min(W * 0.31, Math.max(150 * k, needed)));
+    // Add the legend column to the canvas so the plots keep their original width and time labels.
+    const hasRight = spec.panels.some((P) => P.yright || P.items.some((it) => it.axis === "right"));
+    plan.axisSpace = hasRight ? Math.max(W - r, 0) : Math.max(28, W - r);
+    plan.sx = Math.ceil(r + plan.axisSpace);
+    plan.sw = sw;
+    plan.extraW = Math.max(0, Math.ceil(plan.sx + sw + 16 - W));
+    plan.r = r;
+  } else {
+    plan.above = spec.panels.map((P, i) => aboveLegendLayout(c, entries[i], r - l, (P.legPt || legPt) * k));
+    plan.extra = plan.above.reduce((a, b) => a + b.h, 0);
+  }
+  return plan;
+}
+function fsPad(fs) { return Math.max(10, fs * 0.95); }
+function attachLegends(F, plan) {
+  if (plan.extra || plan.extraW) {
+    F.H += plan.extra;
+    if (plan.extraW) {
+      F.W += plan.extraW;
+      F.cv.width = Math.round(F.W * MG_SC);
+    }
+    F.cv.height = Math.round(F.H * MG_SC);
+    F.c.setTransform(MG_SC, 0, 0, MG_SC, 0, 0);
+    F.c.fillStyle = K.BG; F.c.fillRect(0, 0, F.W, F.H);
+  }
+  F.lp = plan;
+  return plan;
+}
+function legendOffset(plan, i) {
+  let before = 0;
+  if (plan.mode !== "side") for (let j = 0; j <= i; j++) before += plan.above[j].h;
+  return before;
+}
+function drawPanelAxes(F, box, P, defaults, i) {
+  const plan = F.lp, c = F.c;
+  box.r = plan.r;
+  let above = null;
+  if (plan.mode === "above" && plan.above[i] && plan.above[i].h) {
+    const a = plan.above[i], top = box.t - a.h;
+    c.save();
+    for (const e of a.out) {
+      const x = box.l + e.x, y = top + a.pad + e.y;
+      legendSymbol(F, e.it, x, y + a.lh / 2, a.hl, a.fs);
+      c.font = FONT(500, a.fs); c.fillStyle = K.INK; c.textAlign = "left"; c.textBaseline = "middle";
+      e.lines.forEach((line, j) => c.fillText(line, x + a.hl + a.hp, y + (j + 0.5) * a.lh));
+    }
+    c.restore();
+    above = { x: box.l, y: top, w: box.r - box.l, h: a.h };
+  }
+  const g = axes(F, box, Object.assign({}, defaults, P, defaults.narrow != null ? { narrow: defaults.narrow } : {}, { externalLegend: true }));
+  (F.legendBoxes = F.legendBoxes || []).push({ kind: P.kind || (P.frz ? "frz" : ""), box: Object.assign({}, box), legend: above });
+  F.cv.__legends = { mode: plan.mode, panels: F.legendBoxes, side: null };
+  return g;
+}
+function parseFontPx(font) { const m = /([0-9.]+)px/.exec(font); return m ? +m[1] : 16; }
+function tightenLegendGap(F) {
+  const plan = F.lp;
+  if (!plan || !plan.extraW || !F.legendBoxes || !F.legendBoxes.length) return;
+  const c = F.c, plotR = Math.max(...F.legendBoxes.map((g) => g.box.r));
+  // The last time label can extend to the plot edge; keep a small clearance.
+  let end = Math.max(plotR + 12, F.rightAxisEnd || 0);
+  const newSx = Math.ceil(end + 16);
+  const save = Math.floor(plan.sx - newSx);
+  if (save <= 2) return;
+  const old = document.createElement("canvas");
+  old.width = F.cv.width; old.height = F.cv.height;
+  old.getContext("2d").drawImage(F.cv, 0, 0);
+  F.W -= save; plan.sx -= save;
+  if (F.frz) F.frz.W = F.W;
+  F.cv.width = Math.round(F.W * MG_SC);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = K.BG; c.fillRect(0, 0, F.cv.width, F.cv.height);
+  c.drawImage(old, 0, 0);
+  c.setTransform(MG_SC, 0, 0, MG_SC, 0, 0);
+  old.width = old.height = 0;
+}
+function finishLegends(F) {
+  tightenLegendGap(F);
+  const plan = F.lp, groups = F.legendBoxes || [];
+  if (!plan || plan.mode !== "side" || !groups.length) return;
+  const c = F.c, sx = plan.sx, sw = plan.sw;
+  const top = groups[0].box.t, bottom = groups[groups.length - 1].box.b;
+  const available = bottom - top;
+  let fs = plan.fs, content, pad;
+  const layout = (size) => {
+    const pd = fsPad(size), hl = size * 1.7, hp = size * 0.5, lh = size * 1.28;
+    const out = groups.map((g, i) => {
+      const items = plan.entries[i] || [];
+      if (!items.length) return null;
+      c.font = FONT(500, size);
+      const rows = items.map((it) => ({ it, lines: wrapLegend(c, it.label, sw - 2 * pd - hl - hp) }));
+      const head = size * 1.75;
+      const h = head + rows.reduce((a, r) => a + r.lines.length * lh + size * 0.38, 0);
+      return { title: legendGroupTitle(plan.spec.panels[i]), rows, head, h };
+    });
+    return { out, pd, hl, hp, lh };
+  };
+  // Prefer aligning each group with its chart. Dense comparison charts use a tighter fit.
+  let ys = [], aligned = false;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    content = layout(fs); pad = content.pd;
+    ys = []; aligned = true;
+    let cursor = top + pad;
+    for (let i = 0; i < content.out.length; i++) {
+      const g = content.out[i]; if (!g) { ys.push(null); continue; }
+      const y = Math.max(groups[i].box.t + pad, cursor);
+      ys.push(y); cursor = y + g.h + pad;
+      const limit = i + 1 < groups.length ? groups[i + 1].box.t : bottom;
+      if (y + g.h > limit - 4) aligned = false;
+    }
+    if (aligned) break;
+    if (fs <= plan.fs * 0.72) break;
+    fs *= 0.94;
+  }
+  if (!aligned) {
+    // Fall back to consecutive groups if comparison entries cannot all align with their panels.
+    fs = plan.fs;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      content = layout(fs); pad = content.pd;
+      const total = content.out.reduce((a, g) => a + (g ? g.h : 0), 0);
+      const count = content.out.filter(Boolean).length;
+      if (total + pad * (count + 1) <= available || fs < 6) break;
+      fs *= 0.94;
+    }
+    let cursor = top + pad;
+    content.out.forEach((g, i) => {
+      if (!g) { ys[i] = null; return; }
+      const remaining = content.out.slice(i).reduce((a, q) => a + (q ? q.h + pad : 0), 0);
+      ys[i] = Math.max(cursor, Math.min(groups[i].box.t + pad, bottom - remaining));
+      cursor = ys[i] + g.h + pad;
+    });
+  }
+  c.save();
+  c.beginPath();
+  if (c.roundRect) c.roundRect(sx, top, sw, available, 8); else c.rect(sx, top, sw, available);
+  c.fillStyle = K.PANEL; c.fill(); c.strokeStyle = K.GRID; c.lineWidth = 1.2; c.stroke();
+  let prev = -1;
+  content.out.forEach((g, i) => {
+    if (!g) return;
+    let y = ys[i];
+    if (prev >= 0) {
+      const previousEnd = ys[prev] + content.out[prev].h;
+      const sep = Math.max(previousEnd + 2, y - pad * 0.75);
+      c.strokeStyle = K.GRID; c.lineWidth = 1; c.beginPath(); c.moveTo(sx + pad, sep); c.lineTo(sx + sw - pad, sep); c.stroke();
+    }
+    c.font = FONT(700, fs * 1.05); c.fillStyle = K.ACCENT; c.textAlign = "left"; c.textBaseline = "middle";
+    c.fillText(g.title, sx + pad, y + fs * 0.6, sw - 2 * pad);
+    y += g.head;
+    for (const row of g.rows) {
+      legendSymbol(F, row.it, sx + pad, y + content.lh / 2, content.hl, fs);
+      c.font = FONT(500, fs); c.fillStyle = K.INK; c.textAlign = "left"; c.textBaseline = "middle";
+      row.lines.forEach((line, j) => c.fillText(line, sx + pad + content.hl + content.hp, y + (j + 0.5) * content.lh));
+      y += row.lines.length * content.lh + fs * 0.38;
+    }
+    groups[i].legend = { x: sx, y: ys[i], w: sw, h: g.h };
+    prev = i;
+  });
+  c.restore();
+  F.cv.__legends.side = { x: sx, y: top, w: sw, h: available };
 }
 
 /* ---------------- figure layouts (meteograms.frame, meteo_suite panels / z500, member_grid, snow_ens) ---------------- */
 // single chart, 12 x 6.75 in at 120 dpi = 1440 x 810 (meteograms.frame)
 function figFrame(spec) {
   const F = newFig(1440, 810, 120), W = F.W, H = F.H, c = F.c;
+  const lp = attachLegends(F, legendPlan(Object.assign({}, spec, { panels: [Object.assign({}, spec.panels[0], { legPt: spec.panels[0].legPt || 9.5 })] }), W, 120, 0.07 * W, 0.98 * W, 9.5));
   c.fillStyle = K.ACCENT; c.fillRect(0.012 * W, (1 - 0.97) * H, 0.0045 * W, 0.105 * H);
   ftext(F, spec.title, 0.024 * W, (1 - 0.965) * H, 800, 20, K.INK);
   ftext(F, spec.sub, 0.024 * W, (1 - 0.905) * H, 600, 12.5, K.ACCENT);
-  ftext(F, spec.credit, 0.024 * W, (1 - 0.012) * H, 500, 9.5, K.MUTED, "alphabetic");
-  const P = spec.panels[0];
-  axes(F, { l: 0.07 * W, r: 0.98 * W, t: (1 - 0.83) * H, b: (1 - 0.12) * H }, Object.assign({ tickPt: 11, ylabPt: 12, legPt: 9.5, xmode: spec.hourly ? "hours" : "days" }, P));
+  ftext(F, spec.credit, 0.024 * W, F.H - 0.012 * H, 500, 9.5, K.MUTED, "alphabetic");
+  const P = spec.panels[0], off = legendOffset(lp, 0);
+  drawPanelAxes(F, { l: 0.07 * W, r: 0.98 * W, t: (1 - 0.83) * H + off, b: (1 - 0.12) * H + off }, P, { tickPt: 11, ylabPt: 12, legPt: 9.5, xmode: spec.hourly ? "hours" : "days" }, 0);
+  finishLegends(F);
   return F.cv;
 }
 // stacked panels (HRRR / RRFS summaries): 12 x h in at 110 dpi; every panel keeps its own time axis (Benjamin 10-30)
@@ -439,14 +662,18 @@ function figPanels(spec) {
   const nr = !!spec.narrow, n = spec.panels.length, hIn = spec.hIn || 13.5;
   // 12-07 (Benjamin t3673u): pass summaries draw widescreen (16:9) on desktop / Studio; phones keep the narrow portrait layout
   const F = nr ? newFig(470, Math.round(152 + n * 255), 110) :   /* 12-15: +22 px for the extra phone date row */ spec.wide ? newFig(1760, 990, 110) : newFig(1320, Math.round(hIn * 110), 110), W = F.W, H = F.H;
+  const lp = attachLegends(F, (() => {
+    const rr = spec.panels.some((P) => P.yright);
+    return legendPlan(spec, W, 110, (nr ? 0.135 : 0.07) * W, (nr ? (rr ? 0.865 : 0.96) : rr ? 0.93 : 0.98) * W, nr ? 7 : 9.5);
+  })());
   if (nr) {
     ftext(F, spec.title, 0.03 * W, 10, 800, 10.5, K.INK);
     ftext(F, spec.sub, 0.03 * W, 32, 600, 7.5, K.ACCENT);
-    ftext(F, spec.credit, 0.03 * W, H - 6, 500, 6.5, K.MUTED, "alphabetic");
+    ftext(F, spec.credit, 0.03 * W, F.H - 6, 500, 6.5, K.MUTED, "alphabetic");
   } else {
   ftext(F, spec.title, 0.024 * W, (1 - 0.985) * H, 800, 20, K.INK);
   ftext(F, spec.sub, 0.024 * W, (1 - 0.958) * H, 600, 12, K.ACCENT);
-  ftext(F, spec.credit, 0.015 * W, (1 - 0.006) * H, 500, 9.5, K.MUTED, "alphabetic");
+  ftext(F, spec.credit, 0.015 * W, F.H - 0.006 * H, 500, 9.5, K.MUTED, "alphabetic");
   }
   // 12-05: desktop long-range (non-hourly) summaries get a slightly larger gap and bottom margin for the time + day rows; phone/narrow and HRRR hourly are unchanged.
   const timed = !nr && !spec.hourly, gapFrac = nr ? 0.2 : spec.wide ? (timed ? 0.4 : 0.3) : (timed ? 0.20 : 0.12), botFrac = timed ? 0.055 : 0.04;   // 12-07: the 16:9 pass summary keeps the same pixel gap for the two time rows
@@ -458,14 +685,16 @@ function figPanels(spec) {
   const lEdge = nr ? 0.135 : 0.07, sz = nr ? { tickPt: 7.5, ylabPt: 7.5, legPt: 7 } : { tickPt: 10, ylabPt: 10, legPt: 9.5 };
   const pans = [];
   spec.panels.forEach((P, i) => {
-    const g = axes(F, { l: lEdge * W, r: rEdge * W, t: top + i * (ah + gap), b: top + i * (ah + gap) + ah }, Object.assign({}, sz, { xmode: spec.hourly ? "hours" : "days", xlim }, P, { narrow: nr }));
+    const off = legendOffset(lp, i);
+    const g = drawPanelAxes(F, { l: lEdge * W, r: rEdge * W, t: top + i * (ah + gap) + off, b: top + i * (ah + gap) + ah + off }, P, Object.assign({}, sz, { xmode: spec.hourly ? "hours" : "days", xlim, narrow: nr }), i);
     pans.push({ kind: P.kind || "", box: g.box, x0: g.x0, x1: g.x1, y0: g.y0, y1: g.y1, hover: P.hover || null, frz: !!P.frz });
   });
+  finishLegends(F);
   F.cv.__frz = F.frz || null;
   if (pans.length) {
     const times = (spec.panels.find((P) => P.hover && P.hover.x) || {}).hover;
     const x = (times && times.x) || (F.frz && F.frz.x) || [];
-    F.cv.__hover = { W, H, L: pans[0].box.l, R: pans[0].box.r, t: x, f: (times && times.f) || (F.frz && F.frz.x && F.frz.x.map(() => null)), pans,
+    F.cv.__hover = { W, H: F.H, L: pans[0].box.l, R: pans[0].box.r, t: x, f: (times && times.f) || (F.frz && F.frz.x && F.frz.x.map(() => null)), pans,
       t2m: null, t2sd: null, frz: F.frz && F.frz.frz, snow: F.frz && F.frz.snow, elev: F.frz && F.frz.elev, pass: F.frz && F.frz.pass,
       ens: F.frz && F.frz.ens, s6: null, s6x: null, srun: null, pinc: null, prun: null, pstep: null, gust: null, wind: null };
     for (const P of pans) {
@@ -482,13 +711,18 @@ function figPanels(spec) {
 // 500 mb height / 850 mb temp: 12 x 9 in at 120 dpi, two panels sharing x
 function figZ500(spec) {
   const F = newFig(1440, 1080, 120), W = F.W, H = F.H;
+  const lp = attachLegends(F, legendPlan(spec, W, 120, 0.08 * W, 0.98 * W, 9.5));
   ftext(F, spec.title, 0.024 * W, (1 - 0.975) * H, 800, 20, K.INK);
   ftext(F, spec.sub, 0.024 * W, (1 - 0.94) * H, 600, 12, K.ACCENT);
-  ftext(F, spec.credit, 0.024 * W, (1 - 0.008) * H, 500, 9.5, K.MUTED, "alphabetic");
+  ftext(F, spec.credit, 0.024 * W, F.H - 0.008 * H, 500, 9.5, K.MUTED, "alphabetic");
   const top = (1 - 0.9) * H, bot = (1 - 0.08) * H, ah = (bot - top) / 2.2;
   let lo = Infinity, hi = -Infinity; for (const P of spec.panels) for (const it of P.items) if (it.x) for (const x of it.x) { lo = Math.min(lo, x); hi = Math.max(hi, x); }
   const xlim = [lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)];
-  spec.panels.forEach((P, i) => axes(F, { l: 0.08 * W, r: 0.98 * W, t: top + i * 1.1 * ah, b: top + i * 1.1 * ah + ah }, Object.assign({ tickPt: 10, ylabPt: 10, legPt: 9.5, xmode: "days", xlim }, P)));
+  spec.panels.forEach((P, i) => {
+    const off = legendOffset(lp, i);
+    drawPanelAxes(F, { l: 0.08 * W, r: 0.98 * W, t: top + i * 1.1 * ah + off, b: top + i * 1.1 * ah + ah + off }, P, { tickPt: 10, ylabPt: 10, legPt: 9.5, xmode: "days", xlim }, i);
+  });
+  finishLegends(F);
   return F.cv;
 }
 // member grid (member_grid.grid_png): one row per member, CTRL row, MEAN row
@@ -591,7 +825,7 @@ function figSnowEns(g) {   // g: {title, sub, credit, x: [ms], f: [h], A: [[memb
   const oy = gy1 + 24, xs = g.f.map((f) => (f - every) / every), keep = xs.map((x) => x >= -1);
   const q = [0.1, 0.25, 0.5, 0.75, 0.9].map((p) => g.f.map((_, i) => pct(g.A.map((a) => a[i]), p))), mu = g.f.map((_, i) => nanmean(g.A.map((a) => a[i])));
   const sel = (a) => a.map((v, i) => (keep[i] ? v : null)), last = (a) => a.filter(fin).pop() || 0;
-  const sub = { W, H: chartH, k: 100 / 72, c };
+  const sub = { W, H: chartH, k: 100 / 72, c, snowLegend: {} };
   c.save(); c.translate(0, oy);
   const box = { l: x0 - cw / 2, r: x0 - cw / 2 + (nc + 0.5) * cw, t: chartH * (1 - 0.93), b: chartH * (1 - 0.13) };
   const qmax = Math.max(...q[4].filter(fin), 0);
@@ -606,6 +840,45 @@ function figSnowEns(g) {   // g: {title, sub, credit, x: [ms], f: [h], A: [[memb
       { t: "line", x: xs, y: sel(q[4]), color: SN_BAND, lw: 0.8, alpha: 0.8 }] });
   c.restore();
   T(g.credit, 28, H - 30, 500, 13, K.MUTED);
+  const spread = { kind: "snow", ylab: "Member spread", legend: "upper left", items: sub.snowLegend.items || [] };
+  const wide = legendScreenWide();
+  const fs = 9 * sub.k;
+  const above = aboveLegendLayout(c, spread.items, Math.max(80, box.r - box.l), fs);
+  const sideW = Math.round(Math.max(190, ...spread.items.map((it) => { c.font = FONT(500, fs); return c.measureText(it.label).width + fs * 2.2 + 30; })));
+  const extraW = wide ? sideW + 16 : 0, extraH = wide ? 0 : above.h;
+  const old = document.createElement("canvas");
+  old.width = F.cv.width; old.height = F.cv.height;
+  old.getContext("2d").drawImage(F.cv, 0, 0);
+  F.W = W + extraW; F.H = H + extraH;
+  F.cv.width = Math.round(F.W * MG_SC); F.cv.height = Math.round(F.H * MG_SC);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = K.BG; c.fillRect(0, 0, F.cv.width, F.cv.height);
+  const cut = Math.round(oy * MG_SC);
+  if (wide) c.drawImage(old, 0, 0);
+  else {
+    c.drawImage(old, 0, 0, old.width, cut, 0, 0, old.width, cut);
+    c.drawImage(old, 0, cut, old.width, old.height - cut, 0, cut + extraH * MG_SC, old.width, old.height - cut);
+  }
+  c.setTransform(MG_SC, 0, 0, MG_SC, 0, 0);
+  old.width = old.height = 0;
+  const actual = { l: box.l, r: box.r, t: oy + box.t + extraH, b: oy + box.b + extraH };
+  F.lp = { mode: wide ? "side" : "above", entries: [spread.items], spec: { panels: [spread] }, fs, sx: W + 4, sw: sideW, above: [above] };
+  let legendBox = null;
+  if (!wide) {
+    c.save();
+    for (const e of above.out) {
+      const x = box.l + e.x, y = oy + e.y + above.pad;
+      legendSymbol(sub, e.it, x, y + above.lh / 2, above.hl, fs);
+      c.font = FONT(500, fs); c.fillStyle = K.INK; c.textAlign = "left"; c.textBaseline = "middle";
+      e.lines.forEach((line, j) => c.fillText(line, x + above.hl + above.hp, y + (j + 0.5) * above.lh));
+    }
+    c.restore();
+    legendBox = { x: box.l, y: oy, w: box.r - box.l, h: extraH };
+  }
+  F.legendBoxes = [{ kind: "snow", box: actual, legend: legendBox }];
+  F.cv.__legends = { mode: F.lp.mode, panels: F.legendBoxes, side: null };
+  // Symbols use the same scale as the lower chart.
+  const originalK = F.k; F.k = sub.k; finishLegends(F); F.k = originalK;
   return F.cv;
 }
 
@@ -1052,7 +1325,21 @@ let URLS = [];
 // Studio loads this page in a hidden iframe and copies the bitmap into its own frames: always the full (desktop) layout there, and no readout (Studio's pointer pans / zooms).
 const FRAMED = (() => { try { return window.top !== window; } catch (e) { return true; } })();
 const NARROW = () => { const st = $("mstage"); return !FRAMED && !!st && st.clientWidth > 0 && st.clientWidth < 600; };
-let NARROW_AT = null; addEventListener("resize", () => { const nw = NARROW(); if (NARROW_AT !== null && nw !== NARROW_AT && window.__meteoSpec && window.__meteoSpec.fig === "panels") { NARROW_AT = nw; render(); } else NARROW_AT = nw; });
+let NARROW_AT = null, LEGEND_WIDE_AT = null;
+const legendResize = () => {
+  const nw = NARROW(), lw = legendScreenWide();
+  const narrowChanged = NARROW_AT !== null && nw !== NARROW_AT && window.__meteoSpec && window.__meteoSpec.fig === "panels";
+  const wideChanged = LEGEND_WIDE_AT !== null && lw !== LEGEND_WIDE_AT && window.__meteoSpec && window.__meteoSpec.fig !== "grid";
+  NARROW_AT = nw; LEGEND_WIDE_AT = lw;
+  if (narrowChanged || wideChanged) render();
+};
+addEventListener("resize", legendResize);
+try {
+  if (FRAMED) {
+    window.top.addEventListener("resize", legendResize);
+    addEventListener("pagehide", () => window.top.removeEventListener("resize", legendResize));
+  }
+} catch (e) { /* cross-origin frame */ }
 async function render() {
   const tok = ++S.tok, sec = secObj(); window.MG_DONE = false;
   try { await render_(tok, sec); } finally { if (tok === S.tok) window.MG_DONE = true; }
@@ -1106,13 +1393,14 @@ async function render_(tok, sec) {
   if (spec.empty) { clearTimeout(lt); ld.hidden = true; img.hidden = true; img.removeAttribute("src"); emptyState(empty, spec.empty[0], spec.empty[1], spec.sug === "mem" ? memTowns(towns) : spec.sug === "none" ? [] : altProducts(sec)); return; }
   if (spec.fig === "panels") spec.narrow = NARROW();
   { const st = $("mstage"), mh = spec.narrow ? "none" : ""; st.style.maxHeight = mh; img.style.maxHeight = mh; }   // phone summaries: full width, page scrolls
+  LEGEND_WIDE_AT = legendScreenWide();
   let cv; try { cv = drawSpec(spec); window.__meteoSpec = meteoSpecInfo(spec, sec, prod, T); } catch (e) { console.error(e); clearTimeout(lt); ld.hidden = true; img.hidden = true; emptyState(empty, "Could not draw", "This chart could not be drawn. Reload the page to try again."); return; }
   const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
   clearTimeout(lt); ld.hidden = true; if (tok !== S.tok || !blob) return;
   URLS.forEach((u) => URL.revokeObjectURL(u)); const u = URL.createObjectURL(blob); URLS = [u];
   empty.hidden = true; img.alt = `${sec.label} ${prod.label}, ${T.label}`;
   await new Promise((r) => { img.onload = r; img.onerror = r; img.src = u; }); img.hidden = false;
-  img.__frz = cv.__frz || null; img.__hover = cv.__hover || null; window.__mgHover = cv.__hover || null;
+  img.__legends = cv.__legends || null; img.__frz = cv.__frz || null; img.__hover = cv.__hover || null; window.__mgHover = cv.__hover || null;
   window.__chartInfoAtFig = (x, y) => {
     const G = cv.__hover; if (!G || !G.pans || !G.pans.length || !G.t || !G.t.length) return null;
     const y0 = G.pans[0].box.t, y1 = G.pans[G.pans.length - 1].box.b;

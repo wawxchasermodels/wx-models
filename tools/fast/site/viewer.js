@@ -4477,6 +4477,118 @@ async function mgDraw() {
   const T = mgTown(D, MG.town); body.innerHTML = `<canvas id="mgc"></canvas>`; mgChart($("mgc"), T, body, PV);
 }
 const MG_FLOORS = window.MG_FLOORS = { passPrecipIn: 0.5, passSnow6In: 12 };   // 12-05: left precip auto-scales to period data; 0.5 in is the minimum (was a fixed 3 in). Snow/6 h floor stays 12 in.
+// 12-31: Pass Forecaster / map meteogram legends sit outside the data plots.
+function mgOutsideLegends(cv, c, o) {
+  const { W, H, L, dpr, small, side, groups } = o;
+  const fs = small ? 10 : 12, lh = fs + 4;
+  const font = "700 " + fs + "px Montserrat";
+  const wrap = (text, max) => {
+    const out = []; let line = "";
+    for (let word of String(text).split(/\s+/).filter(Boolean)) {
+      const next = line ? line + " " + word : word;
+      if (c.measureText(next).width <= max) { line = next; continue; }
+      if (line) { out.push(line); line = ""; }
+      while (word.length > 1 && c.measureText(word).width > max) {
+        let n = word.length - 1;
+        while (n > 1 && c.measureText(word.slice(0, n)).width > max) n--;
+        out.push(word.slice(0, n)); word = word.slice(n);
+      }
+      line = word;
+    }
+    if (line) out.push(line);
+    return out.length ? out : [""];
+  };
+  const names = { temp: "Temperature", frz: "Freezing and snow levels", snow: "Snow", pcp: "Precipitation", wind: "Wind" };
+  const drawEntry = (e, x, y, lines) => {
+    c.font = font; c.fillStyle = e.color; c.textAlign = "left"; c.textBaseline = "top";
+    if (e.dash) {
+      c.save(); c.strokeStyle = e.color; c.lineWidth = 1.5; c.setLineDash([6, 4]); c.beginPath();
+      c.moveTo(x, y + fs / 2); c.lineTo(x + 18, y + fs / 2); c.stroke(); c.restore();
+      c.fillStyle = e.color;
+    }
+    lines.forEach((line, j) => c.fillText(line, x + (e.dash ? 22 : 0), y + j * lh));
+  };
+  const result = { mode: side ? "side" : "above", panels: [], side: null, H };
+  if (!groups.length) return result;
+  c.save();
+  if (side) {
+    const sx = W - side, sw = side - 8, pad = 12;
+    const top = groups[0].y0, bottom = groups[groups.length - 1].y1;
+    c.beginPath();
+    if (c.roundRect) c.roundRect(sx + 0.5, top + 0.5, sw - 1, bottom - top - 1, 6); else c.rect(sx, top, sw, bottom - top);
+    c.fillStyle = "#1d2027"; c.fill(); c.strokeStyle = "#3a3e46"; c.lineWidth = 1; c.stroke();
+    result.side = { x: sx, y: top, w: sw, h: bottom - top };
+    let cursor = top + 10;
+    groups.forEach((g, i) => {
+      c.font = font;
+      const rows = g.items.map(e => {
+        const lines = wrap(e.s, sw - 2 * pad - (e.dash ? 22 : 0));
+        return { e, lines, h: lines.length * lh + 5 };
+      });
+      const y = Math.max(g.y0 + 10, cursor);
+      if (i > 0) {
+        c.strokeStyle = "#3a3e46"; c.lineWidth = 1; c.beginPath();
+        c.moveTo(sx + pad, y - 10); c.lineTo(sx + sw - pad, y - 10); c.stroke();
+      }
+      c.font = "700 13px Montserrat"; c.fillStyle = "#ffc970"; c.textAlign = "left"; c.textBaseline = "top";
+      c.fillText(names[g.kind] || "Legend", sx + pad, y);
+      let yy = y + 23;
+      rows.forEach(r => { drawEntry(r.e, sx + pad, yy, r.lines); yy += r.h; });
+      cursor = yy + 18;
+      result.panels.push({ kind: g.kind, box: { l: L, r: o.R, t: g.y0, b: g.y1 }, legend: { x: sx, y, w: sw, h: yy - y } });
+    });
+    c.restore();
+    return result;
+  }
+
+  // Insert a measured legend row above each panel, retaining the original plot heights and axis spacing.
+  c.font = font;
+  const width = Math.max(60, o.R - L);
+  groups.forEach(g => {
+    let x = 0, y = 0, rowH = 0;
+    g.rows = g.items.map(e => {
+      c.font = font;
+      const prefix = e.dash ? 22 : 0, natural = Math.min(width, c.measureText(e.s).width + prefix);
+      if (x > 0 && x + natural > width) { y += rowH + 3; x = 0; rowH = 0; }
+      const lines = natural >= width ? wrap(e.s, width - prefix) : [e.s];
+      const row = { e, x, y, lines };
+      x += natural + 14; rowH = Math.max(rowH, lines.length * lh);
+      return row;
+    });
+    g.extra = g.items.length ? Math.ceil(y + rowH + 6) : 0;
+    if (g === groups[0] && g.extra) g.extra += 6;
+  });
+  const extra = groups.reduce((a, g) => a + g.extra, 0);
+  const old = document.createElement("canvas"); old.width = cv.width; old.height = cv.height;
+  old.getContext("2d").drawImage(cv, 0, 0);
+  const newH = H + extra;
+  cv.height = Math.round(newH * dpr); cv.style.height = newH + "px";
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = "#15171c"; c.fillRect(0, 0, cv.width, cv.height);
+  let offset = 0;
+  const cuts = [0, ...groups.map(g => Math.max(0, Math.round((g.y0 - 8) * dpr))), old.height];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    if (i > 0) offset += groups[i - 1].extra;
+    const a = cuts[i], b = cuts[i + 1];
+    if (b > a) c.drawImage(old, 0, a, old.width, b - a, 0, Math.round(a + offset * dpr), old.width, Math.min(b - a, cv.height - Math.round(a + offset * dpr)));
+  }
+  old.width = old.height = 0;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  offset = 0;
+  groups.forEach(g => {
+    const legendTop = g.y0 - 8 + offset;
+    g.rows.forEach(r => drawEntry(r.e, L + 2 + r.x, legendTop + 2 + r.y + (g === groups[0] ? 6 : 0), r.lines));
+    const legend = { x: L, y: legendTop, w: width, h: g.extra };
+    offset += g.extra;
+    g.panel.y0 += offset; g.panel.y1 += offset;
+    if (g.kind === "frz" && cv.__frz) { cv.__frz.y0 += offset; cv.__frz.y1 += offset; cv.__frz.H = newH; }
+    result.panels.push({ kind: g.kind, box: { l: L, r: o.R, t: g.panel.y0, b: g.panel.y1 }, legend });
+  });
+  result.H = newH;
+  c.restore();
+  return result;
+}
+
 function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dashed (only the map Meteogram window passes it)
   const dpr = Math.min(2, devicePixelRatio || 1), W = box.clientWidth, sm0 = W < 600;
   // Benjamin 10-31 8:58 AM "A snowfall graph on the pass meteograms would be cool": passes with snow data get their own Snow panel
@@ -4487,11 +4599,15 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
   let axisPcp = null, axisPcpHi = null, axisPcpR = null, axisSnow = null, stepHours = T.f && T.f.length > 1 ? (T.f[1] - T.f[0] || 1) : 1;
   const npan = [T.t2m, frzOn, T.wind || T.gust, T.pcp || T.snow || T.snow6 || T.pcp6, snowPan].filter(Boolean).length;   // 12-05 t3631u: no cloud panel; each remaining panel has its own time axis
   const wide = !!(box.classList && box.classList.contains("mgwide"));   // 12-07 widescreen stage: the chart fills the 16:9 box exactly
-  const H = wide ? Math.max(400, box.clientHeight - 2) : Math.max(sm0 ? 520 : 560, 52 + 40 * npan + (sm0 ? 52 : 60) * (8 + (frzOn ? 3 : 0)), box.clientHeight - 4);
+  let H = wide ? Math.max(400, box.clientHeight - 2) : Math.max(sm0 ? 520 : 560, 52 + 40 * npan + (sm0 ? 52 : 60) * (8 + (frzOn ? 3 : 0)), box.clientHeight - 4);
   cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
   const c = cv.getContext("2d"); c.scale(dpr, dpr); c.fillStyle = "#15171c"; c.fillRect(0, 0, W, H);
   const [m] = MG.run.split("/"), site = S.man.models[m].site, small = W < 600;
-  const L = small ? 38 : 52, Rm = small ? 34 : 50, top = (small && cv.id !== "studio_h" ? 58 : small ? 46 : 52) + (PV ? (small ? 14 : 16) : 0), bot = 34, n = T.f.length;   // bot / gap = room for the time axis under each panel
+  let legendViewW = window.innerWidth;
+  try { if (window.self !== window.top) legendViewW = window.top.innerWidth; } catch (e) { /* cross-origin frame */ }
+  const legendSide = (legendViewW > 1100 || (cv.id === "studio_h" && W > 1100)) && W >= 850 ? Math.round(Math.min(300, Math.max(190, W * 0.19))) : 0;
+  const legendGroups = [];
+  const L = small ? 38 : 52, Rm = (small ? 34 : 50) + legendSide, top = (small && cv.id !== "studio_h" ? 58 : small ? 46 : 52) + (PV ? (small ? 14 : 16) : 0), bot = 34, n = T.f.length;   // bot / gap = room for the time axis under each panel
   const panels = [["temp", 3], ["frz", 3], ["snow", 2], ["pcp", 2], ["wind", 2]].filter(([k]) => k === "temp" ? T.t2m : k === "frz" ? frzOn : k === "wind" ? (T.wind || T.gust) :
     k === "pcp" ? (T.pcp || T.snow || T.snow6 || T.pcp6) : snowPan);   // 12-05 t3631u: cloud cover panel removed
   const wsum = panels.reduce((a, p) => a + p[1], 0), gap = 40, ph = (H - top - bot - gap * (panels.length - 1)) / wsum;
@@ -4539,7 +4655,8 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
   };
   const days = []; for (let k = 0; k < n; k++) { const d = fmtPT(T.t[k], { weekday: "short", month: "numeric", day: "numeric" }); if (!days.length || days[days.length - 1].d !== d) days.push({ d, k }); }
   for (const [kind, wt] of panels) {
-    const h = wt * ph, y0 = y, y1 = y + h; hoverPans.push({ kind, y0, y1 }); y += h + gap;
+    const h = wt * ph, y0 = y, y1 = y + h; const hoverPanel = { kind, y0, y1 }; hoverPans.push(hoverPanel); y += h + gap;
+    const legendGroup = { kind, y0, y1, panel: hoverPanel, items: [] }; legendGroups.push(legendGroup);
     c.save(); c.beginPath(); c.rect(0, y0 - 8, W, h + 10); c.clip();   // nothing from one panel draws into the next
     c.fillStyle = "#1d2027"; c.fillRect(L, y0, W - L - Rm, h);
     c.strokeStyle = "#2c3039"; c.lineWidth = 1; for (const dd of days) { const x = X(T.t[dd.k]); c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); }
@@ -4551,7 +4668,7 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
       a.forEach((v, k) => { if (v == null) { on = false; return; } const xx = X(T.t[k]), yy = sc(v); on ? c.lineTo(xx, yy) : c.moveTo(xx, yy); on = true; }); c.stroke(); c.setLineDash([]); };
     const pvLine = (pts, sc, color, lw) => { if (pts.length < 2) return; c.save(); c.beginPath(); c.rect(L, y0, W - L - Rm, h); c.clip(); c.globalAlpha = 0.75; c.strokeStyle = color; c.lineWidth = lw; c.setLineDash([6, 4]); c.lineJoin = "round"; c.beginPath();
       pts.forEach(([ms, v], i) => { const xx = Xms(ms), yy = sc(v); i ? c.lineTo(xx, yy) : c.moveTo(xx, yy); }); c.stroke(); c.restore(); };   // previous run: faint dashed, never past the plot box
-    const label = (s, color, dx, dy) => { c.font = `700 ${small ? 10 : 12}px Montserrat`; c.fillStyle = color; c.textBaseline = "top"; c.fillText(s, L + 6 + (dx || 0), y0 + 4 + (dy || 0)); return c.measureText(s).width + 14; };
+    const label = (s, color, dx, dy) => { c.font = `700 ${small ? 10 : 12}px Montserrat`; c.fillStyle = color; c.textBaseline = "top"; legendGroup.items.push({ s, color, dash: color === "#5aa9ff" && String(s).startsWith("= freezing") }); return c.measureText(s).width + 14; };
     const bars = (a, sc, color, wfrac) => { c.fillStyle = color; const bw = Math.max(1.5, (W - L - Rm) / n * (wfrac || 0.7)); a.forEach((v, k) => { if (v == null || v <= 0) return; const xx = X(T.t[k]); c.fillRect(xx - bw / 2, sc(v), bw, y1 - sc(v)); }); };
     if (kind === "temp") {
       const a = T.t2m.filter(v => v != null), sd = T.t2sd;
@@ -4566,8 +4683,6 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
       const rowH = small ? 14 : 16; c.font = `700 ${small ? 10 : 12}px Montserrat`;
       const fzT = "= freezing (32\u00b0F)", fzW = 22 + c.measureText(fzT).width + 14, fzOn1 = L + 6 + dx + fzW < W - Rm - 4, fzX = fzOn1 ? dx : 0, fzY = fzOn1 ? 0 : rowH;
       const fzNote = () => {   // drawn after the data lines so nothing crosses it
-        { const yy = y0 + 4 + fzY + (small ? 5 : 6); c.fillStyle = "rgba(24,26,31,0.85)"; c.fillRect(L + 3 + fzX, y0 + 2 + fzY, fzW - 8, rowH);   // backing so lines under it don't hide the note
-        c.strokeStyle = "#5aa9ff"; c.lineWidth = 1.5; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(L + 6 + fzX, yy); c.lineTo(L + 6 + fzX + 18, yy); c.stroke(); c.setLineDash([]); }
         label(fzT, "#5aa9ff", fzX + 22, fzY);
       };
       // Benjamin 10-31 8:55 AM: no "chance <= 32F" line / right % axis on PASS meteograms (towns keep it); the freezing note stays
@@ -4589,7 +4704,7 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
         const w = c.measureText(s).width, r = { x: align === "left" ? x : align === "right" ? x - w : x - w / 2, y: base === "bottom" ? yy - px : yy, w, h: px }; c.textAlign = "left"; return r; };
       const hit = r => taken.some(q => r.x < q.x + q.w + 4 && q.x < r.x + r.w + 4 && r.y < q.y + q.h + 2 && q.y < r.y + r.h + 2);
       const dx = label("Freezing level ft", "#5fa8ff"), dx2 = label(hasTrueSnw ? "Snow level (wet-bulb)" : "Snow level (approx.)", "#8fd3ff", dx);
-      taken.push({ x: L + 3, y: y0 + 2, w: dx + dx2, h: small ? 14 : 16 });
+      // The freezing-level legend is outside the plot; only the summit labels remain inside.
       // pass line labelled at both ends; phones: name left, height right so the two never meet
       const pAbove = (elev - lo) / (hi - lo) < 0.9, pyy = yp + (pAbove ? -4 : 4), pb = pAbove ? "bottom" : "top", ppx = small ? 10 : 12, pl = `${MG.town} ${elev.toLocaleString("en-US")} ft`;
       taken.push(halo(small ? MG.town : pl, L + 0.02 * (W - L - Rm), pyy, "#f4f2ee", ppx, "left", pb));
@@ -4654,6 +4769,8 @@ function mgChart(cv, T, box, PV) {   // PV = { run, T }: previous run drawn dash
     }
     c.restore(); tAxis(y1 + 4);
   }
+  cv.__legends = mgOutsideLegends(cv, c, { W, H, L, R: W - Rm, dpr, small, side: legendSide, groups: legendGroups });
+  H = cv.__legends.H;
   c.textAlign = "left";
   window.__mgAxisInfo = window.__mgAxisInfo || {};
   const fzA = T.frz || T.frzp, snA = MeteoMath.snowLevelSeries(fzA, T.snwlvl);
