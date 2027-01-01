@@ -92,7 +92,7 @@ const IFS9_OPT = ["tsnow", "ttemp", "psnow", "tpsnow", "tkuch"];
 function tsnowPrep(R_) {
   for (const n of IFS9_OPT) {
     const T = R_ && R_[n];
-    if (!T || R_.model !== "ifs9" || !T.ranges || !(T.k > 0) || !Array.isArray(R_.steps) || !Array.isArray(R_.fields)) continue;
+    if (!T || (R_.model !== "ifs9" && n !== "psnow") || !T.ranges || !(T.k > 0) || !Array.isArray(R_.steps) || !Array.isArray(R_.fields)) continue;
     if (!R_.steps.every(x => x.ranges && Array.isArray(T.ranges[x.f]))) continue;
     for (const x of R_.steps) x.ranges[n] = T.ranges[x.f];
     if (!R_.fields.includes(n)) R_.fields = R_.fields.concat(n);
@@ -942,10 +942,11 @@ function loadNote() {
 }
 async function refreshPartial() {
   const r = S.run, R_ = S.runs[r];
-  if (R_ && R_.complete && r.startsWith("ifs9/") && IFS9_OPT.some(n => !R_[n]) && !document.hidden && (R_._tsTries || 0) < 60) {   // added shortly after the run completes
+  if (R_ && R_.complete && (r.startsWith("ifs9/") ? IFS9_OPT : ["psnow"]).some(n => !R_[n]) && /^(ifs9|hrrr|rrfs|rrfsna|gfs|nbm|ifs|eps)\//.test(r) && !document.hidden && (R_._tsTries || 0) < 60) {   // added shortly after the run completes
     R_._tsTries = (R_._tsTries || 0) + 1;
     try { const N = await readJSON(`${DATA}runs/${r}/${runFile(r)}`, { cache: "no-cache" });
-      if (N && IFS9_OPT.some(n => N[n] && !R_[n]) && S.runs[r] === R_) { for (const n of IFS9_OPT) if (N[n]) R_[n] = N[n]; tsnowPrep(R_); if (S.run === r && !S.dragging) setLists(); } } catch (e) { /* next minute */ }
+      const OPT_ = r.startsWith("ifs9/") ? IFS9_OPT : ["psnow"];
+      if (N && OPT_.some(n => N[n] && !R_[n]) && S.runs[r] === R_) { for (const n of OPT_) if (N[n]) R_[n] = N[n]; tsnowPrep(R_); if (S.run === r && !S.dragging) setLists(); } } catch (e) { /* next minute */ }
     return;
   }
   if (!R_ || R_.complete !== false || document.hidden) return;
@@ -1237,9 +1238,13 @@ const allProds = md => md._allP || (md._allP = (() => {
     A.ttemp = Object.assign({}, A.t2m, { title: "Terrain-Adjusted Temperature (Experimental)", fields: ["ttemp"], fill: "ttemp", sub: true,
       extra: "estimate from ECMWF data, adjusted for elevation  \u00b7  {lo} to {hi}\u00b0F in view" });
   // 12-29 (Benjamin 7:56 PM PT): ECMWF 9 km Positive Snow Depth + Terrain-Adjusted Positive Snow Depth & Kuchera (Experimental)
-  if (A.snow && md && S.man && S.man.models && md === S.man.models.ifs9) {
+  // 01-01-27 (Benjamin 12:10 AM PT): Positive Snow Depth on every model whose data includes snow depth, same name, colors and caption style as ECMWF 9 km.
+  if (A.snow && md && S.man && S.man.models) {
+    const psSrc = (md === S.man.models.ifs9 || md === S.man.models.ifs || md === S.man.models.eps) ? "ECMWF" : (md.site || "Model");
     A.psnow = Object.assign({}, A.snow, { title: "Positive Snow Depth", fields: ["psnow"], fill: "psnow",
-      extra: "ECMWF accumulated positive snow depth increases  \u00b7  max {hi} in" });
+      extra: psSrc + " accumulated positive snow depth increases  \u00b7  max {hi} in" });
+  }
+  if (A.snow && md && S.man && S.man.models && md === S.man.models.ifs9) {
     A.tpsnow = Object.assign({}, A.snow, { title: "Terrain-Adjusted Positive Snow Depth (Experimental)", fields: ["tpsnow"], fill: "tpsnow", sub: true,
       extra: "estimate from ECMWF data, adjusted for elevation  \u00b7  snow depth gain  \u00b7  max {hi} in" });
     A.tkuch = Object.assign({}, A.snow, { title: "Terrain-Adjusted Kuchera (Experimental)", fields: ["tkuch"], fill: "tkuch", sub: true,
@@ -1507,7 +1512,7 @@ const TABS = [
                       "aifswind", "slp", "elows", "tcc", "vis", "fog", "ir"]],
   ["pcp", "Precip", ["qpf", "qpf1", "nqpf1", "qpf3", "qpf6", "nqpf6", "qpf12", "qpf24", "qpf48", "nqpf12", "nqpf24", "nqpf48", "nqpftot", "eqpf90", "mslpqpf", "ptype", "refc", "pw", "pwa", "ivt",
                      "qpfa", "qpfpct"]],
-  ["snow", "Snow", ["snow", "kuchera", "tsnow", "tkuch", "psnow", "tpsnow", "esnow", "esnow90", "snow1", "snow6", "snow12", "snow24", "snow48", "nsnow6", "nsnow12", "nsnow24", "nsnow48", "nsnowtot", "esnow6", "esnow12", "esnow24", "esnow48", "kuch6", "kuch12", "kuch24", "kuch48", "dsnod", "fzra", "fzra6", "fzra12", "fzra24", "fzra48", "snowlvl", "frz", "thick"]],
+  ["snow", "Snow", ["snow", "kuchera", "tsnow", "tkuch", "psnow", "tpsnow", "esnow", "esnow90", "snow1", "snow6", "snow12", "snow24", "snow48", "nsnow6", "nsnow12", "nsnow24", "nsnow48", "nsnowtot", "esnow6", "esnow12", "esnow24", "esnow48", "kuch6", "kuch12", "kuch24", "kuch48", "fzra", "fzra6", "fzra12", "fzra24", "fzra48", "snowlvl", "frz", "thick"]],
   ["ua", "Upper Air", ["w250", "w300", "w500", "w850", "t300w", "t500w", "t700w", "t850w", "t925w", "t850", "t700", "t850a", "z500anom", "ez500", "spag"]],
   // 10-31 (Benjamin 9:15 AM): simulated radar (also listed under Precip), radar + UH, UH, UH streaks, CAPEs, SRH, lapse rates
   ["svr", "Severe", ["refc", "refuh", "uh", "uhs", "sbcape", "mucape", "cape3", "srh03", "lr03", "lr75", "epcape", "ltng", "ltng6", "ltgp", "ntstm"]],
