@@ -2673,7 +2673,8 @@ function placeMem() {
   ml.style.left = (tabs.offsetLeft + tabs.offsetWidth - w) + "px"; ml.style.top = (tabs.offsetTop + (tabs.offsetHeight - h) / 2) + "px";
 }
 addEventListener("resize", () => requestAnimationFrame(placeMem));
-window.onStudioDraw = (cv, cur, step, lite) => { try { pinBar(); placeMem(); } catch (e) { /* bar not ready */ } const first_ = !last; last = { cv, cur, step, lite: !!lite }; if (first_ && !CLEAN) setTimeout(() => { try { fitFrames(); } catch (e) { /* layout not ready */ } }, 300); /* 11-04: remember the Map layout once the map is up */ renderAll(); try { scrubSync(); } catch (e) { /* scrubber not built */ } if (lite) return; if (PLAY.on) PLAY.next(); if (!REC.on && typeof mpSync === "function") try { mpSync(); } catch (e) { /* panel not ready */ } };
+window.onStudioScrubSync = () => { try { scrubSync(); } catch (e) { /* scrubber not built */ } };
+window.onStudioDraw = (cv, cur, step, lite) => { try { pinBar(); placeMem(); } catch (e) { /* bar not ready */ } const first_ = !last; last = { cv, cur, step, lite: !!lite }; if (first_ && !CLEAN) setTimeout(() => { try { fitFrames(); } catch (e) { /* layout not ready */ } }, 300); /* 11-04: remember the Map layout once the map is up */ const zCovers = !!(typeof S !== "undefined" && S.zoomable && !MG.on && !REC.on && !SATM() && !WEBM() && !CMPM() && !TIDEM() && !ALERTM()); if (!zCovers) renderAll(); try { scrubSync(); } catch (e) { /* scrubber not built */ } if (lite) return; if (PLAY.on) PLAY.next(); if (!REC.on && typeof mpSync === "function") try { mpSync(); } catch (e) { /* panel not ready */ } };
 // t3383u: town membership is a zoom-bucket set (paintStudioTowns). These flags still mark a live
 // pan / zoom so other paths (Active Alerts settle, which is now a no-op) can tell a move ended.
 const camSettleT = { v: 0, h: 0 };

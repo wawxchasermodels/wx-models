@@ -173,9 +173,10 @@ let cam = null, camTab = null; try { camTab = sessionStorage.getItem(CAMK); } ca
 try { cam = JSON.parse((camTab != null ? camTab : localStorage.getItem(CAMK)) || "null"); } catch (e) { cam = null; }
 // pin this tab's starting camera (null = the default full view) so a refresh keeps it, not another tab's later pan / zoom
 if (camTab == null) try { sessionStorage.setItem(CAMK, JSON.stringify(cam)); } catch (e) { /* private mode */ }
-const map = new maplibregl.Map({ container: "map", style, minZoom: NA_MINZ, maxZoom: 12.5, attributionControl: false, fadeDuration: 180, renderWorldCopies: true, dragRotate: false, pitchWithRotate: false,
+const frameDpr = () => frame ? 1 : (devicePixelRatio || 1);
+const map = new maplibregl.Map({ container: "map", style, minZoom: NA_MINZ, maxZoom: 12.5, attributionControl: false, fadeDuration: 180, renderWorldCopies: true, dragRotate: false, pitchWithRotate: false, maxTileCacheSize: frame ? 32 : 80,
   canvasContextAttributes: { preserveDrawingBuffer: true }, // Save image reads the map canvas
-  ...(!frame && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && (devicePixelRatio || 1) > 2 ? { pixelRatio: 2 } : {}), // 12-18 phone perf: 3x phones draw the GL map at 2x
+  ...(frame ? { pixelRatio: 1 } : (matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && (devicePixelRatio || 1) > 2 ? { pixelRatio: 2 } : {})), // Studio frames render at native 1080x1920/1920x1080 (1x); 3x phones cap at 2x
   ...(cam && isFinite(cam.z) ? { center: cam.c, zoom: cam.z } : { bounds: frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3], fitBoundsOptions: { padding: 10 } }) });
 const FULLB = frame === "916" ? [-124.9, 45.4, -120.6, 49.1] : [-125.4, 45.3, -116.8, 49.3];
 // the zoom at which the whole state fits this frame (the opening view): beyond it (zoomed out) only major cities, no shields / passes / peaks / road lines
@@ -293,7 +294,7 @@ const layer = { id: "wx", type: "custom", renderingMode: "2d",
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const toTex = F => { const o = new Float32Array(F.length); for (let k = 0; k < F.length; k++) { const v = F[k]; o[k] = v === v && isFinite(v) ? v : NODATA; } return o; };
 const SHR = (() => { try { const P_ = window.parent; if (P_ && P_ !== window && P_.__zoomAPI) return P_.__zoomShared || (P_.__zoomShared = { m: new Map(), tex: new WeakMap() }); } catch (e) { /* not same-origin */ } return { m: new Map(), tex: new WeakMap() }; })();
-function shared(k, fn) { const M = SHR.m; if (M.has(k)) { const v = M.get(k); M.delete(k); M.set(k, v); return v; } const v = fn(); M.set(k, v); while (M.size > 90) M.delete(M.keys().next().value); return v; }
+function shared(k, fn) { const M = SHR.m, lim = frame ? 40 : 72; if (M.has(k)) { const v = M.get(k); M.delete(k); M.set(k, v); return v; } const v = fn(); M.set(k, v); while (M.size > lim) M.delete(M.keys().next().value); return v; }
 const texCache = SHR.tex;   // decoded field -> its NaN-free copy (fields are cached by the page, so play / scrub reuse them; Studio frames share it)
 const texOf = F => texCache.get(F) || (texCache.set(F, toTex(F)), texCache.get(F));
 
@@ -304,7 +305,7 @@ function showMsg(t) { const m = $("msg"); m.textContent = t || ""; m.style.displ
 const BUN = new Map();   // hour bundles: key -> Promise. 12-12 (Benjamin: "should be butter smooth"): every hour of the run is kept ready (was the last 20), bounded by memory
 // 12-14 (Benjamin t4056u / t4057u, "Page Unresponsive" in Studio): a bundle's size now counts the decoded fields it holds (they used to count only
 // the GPU copies, so each frame could pin well over a gigabyte of old hours / products after the page's own caches let them go).
-const BSZ = new Map(), BUN_MAX = 260, BUN_BYTES = 420e6;
+const BSZ = new Map(), BUN_MAX = frame ? 70 : 160, BUN_BYTES = frame ? 280e6 : 240e6;   // 12-31: keep the Studio hours a scrub reaches
 function bBytes(o, seen, d) { if (!o || d > 4 || typeof o !== "object") return 0;
   if (ArrayBuffer.isView(o)) { if (seen.has(o.buffer)) return 0; seen.add(o.buffer); return o.buffer.byteLength; }
   if (Array.isArray(o)) { let t = 0; for (let k = 0; k < o.length && k < 64; k++) t += bBytes(o[k], seen, d + 1); return t; }
@@ -316,7 +317,31 @@ function bTrim() { let tot = 0; const seen = new Set();
   while (BUN.size > BUN_MAX || (tot > BUN_BYTES && BUN.size > 12)) { const k0 = BUN.keys().next().value; BUN.delete(k0); tot -= BSZ.get(k0) || 0; BSZ.delete(k0); BVAL.delete(k0); } }
 window.__zoomBundlesReady = () => { try { const z = API.state(); if (!z) return 0; const pre = `${z.rk}/${z.pid}/`; let n = 0; for (const k of BSZ.keys()) if (k.startsWith(pre)) n++; return n; } catch (e) { return 0; } };
 const bkey = z => `${z.rk}/${z.pid}/${z.f}` + (z.smooth ? "/sm" : "") + (z.barbs ? "/b" : "");
-const idle = () => new Promise(r => { if (self.requestIdleCallback) requestIdleCallback(() => r(), { timeout: 80 }); else setTimeout(r, 0); });
+let interactAt = 0;
+const markInteract = () => { interactAt = performance.now(); };
+function pageBusy() { return performance.now() - interactAt < 420; }
+function busyInteract() {
+  if (pageBusy()) return true;
+  try { const st = API && API.state && API.state(); if (st && (st.dragging || st.playing)) return true; } catch (err) {}
+  return false;
+}
+try {
+  const P = parent && parent !== window ? parent : window;
+  P.addEventListener("scroll", markInteract, { passive: true, capture: true });
+  P.addEventListener("wheel", markInteract, { passive: true, capture: true });
+  P.addEventListener("touchmove", markInteract, { passive: true, capture: true });
+} catch (err) {}
+addEventListener("wheel", markInteract, { passive: true });
+addEventListener("pointerdown", markInteract, { passive: true });
+addEventListener("touchmove", markInteract, { passive: true });
+const idle = () => new Promise(r => {
+  const go = () => {
+    if (pageBusy()) { setTimeout(go, 120); return; }
+    if (self.requestIdleCallback) requestIdleCallback(() => { if (pageBusy()) setTimeout(go, 120); else r(); }, { timeout: 160 });
+    else setTimeout(() => { if (pageBusy()) setTimeout(go, 120); else r(); }, 0);
+  };
+  go();
+});
 // 12-29 (Benjamin: pressure lines load really slow): lines worked out in the page's worker pool (HRRR, RRFS NA) or by the other Studio frame
 // are objects of another window. MapLibre's serializer only accepts this window's own objects ("can't serialize object of unregistered
 // class Object"), so those lines were silently dropped. Copy them into this window once (same coordinates and labels).
@@ -329,8 +354,11 @@ function localIso(o) {
 const SYNC_PIDS = new Set(["aifswind"]);
 const syncOn = pid => SYNC_PIDS.has(pid);
 const BWAKE = new Map();   // background bundles still waiting for idle time: woken when that hour is asked for on screen
+const DRAG_NOMATE = new Set();   // bundles built without RRFS NA mate during a live drag: rebuilt with mate once drag settles
 function bundleFor(z, urgent) {
-  const k = bkey(z); let p = BUN.get(k); if (p) { BUN.delete(k); BUN.set(k, p); if (urgent) { const wk = BWAKE.get(k); if (wk) wk(); } return p; }
+  const k = bkey(z);
+  if (!z.dragging && DRAG_NOMATE.has(k)) { DRAG_NOMATE.delete(k); BUN.delete(k); BVAL.delete(k); BSZ.delete(k); }
+  let p = BUN.get(k); if (p) { BUN.delete(k); BUN.set(k, p); if (urgent) { const wk = BWAKE.get(k); if (wk) wk(); } return p; }
   p = buildBundle(z, k, urgent); BUN.set(k, p); if (BWAKE.has(k)) { const done = () => BWAKE.delete(k); p.then(done, done); } p.catch(() => { if (BUN.get(k) === p) BUN.delete(k); });   // a failed hour is never kept: the next ask tries again
   p.then(b => { if (BUN.get(k) !== p) return; BVAL.set(k, b); BSZ.set(k, 2e5); bTrim(); }, () => {});
   bTrim(); return p;
@@ -427,11 +455,20 @@ async function wxPrepareZoom(b, sk, urgent) {
 
 async function buildBundle(z, key, urgent) {
   const md = API.model(z.run, z.pid), P = API.prod(z.run, z.pid); if (!P) throw new Error("noprod");
+  let dragNow = !!z.dragging; if (!dragNow) try { dragNow = !!(API.state && API.state().dragging); } catch (e) {}
+  const fastMate = !!(urgent && dragNow && hasMate(z.run) && API.mateReady);
   // 12-29: the hour on screen fetches its RRFS NA surroundings alongside its own fields instead of after them
-  const mateP = urgent && P.isobars && hasMate(z.run) ? Promise.resolve().then(() => API.mate(z.run, z.pid, z.f)).catch(() => null) : null;
+  const mateP = !fastMate && urgent && P.isobars && hasMate(z.run) ? Promise.resolve().then(() => API.mate(z.run, z.pid, z.f)).catch(() => null) : null;
   const D = await API.field(z.run, z.pid, z.f);
   const G = gridOf(md, D.w, D.h); if (!G) throw new Error("nogrid");
-  let mate = null; try { mate = await (mateP || API.mate(z.run, z.pid, z.f)); } catch (e) { mate = null; }
+  let mate = null;
+  if (fastMate) {
+    try { mate = API.mateReady(z.run, z.pid, z.f); } catch (e) { mate = null; }
+    if (!mate) DRAG_NOMATE.add(key); else DRAG_NOMATE.delete(key);
+  } else {
+    try { mate = await (mateP || API.mate(z.run, z.pid, z.f)); } catch (e) { mate = null; }
+    DRAG_NOMATE.delete(key);
+  }
   const G1 = mate ? gridOf(API.model(mate.run), mate.D.w, mate.D.h) : null;
   const b = { key, z: Object.assign({}, z), md, P, D, G, mate, G1, D1: mate && mate.D, pid: z.pid };
   let y = urgent ? () => 0 : idle;
@@ -439,11 +476,26 @@ async function buildBundle(z, key, urgent) {
   const sk = key + "|" + (mate ? mate.run + "@" + mate.f : "");   // Studio frames share this work (same page, same fields): each hour is contoured once
   if (await wxPrepareZoom(b, sk, urgent)) y = () => 0;
   await y(); b.tex0 = texOf(D.fill); b.tex1 = mate ? texOf(mate.D.fill) : null;
-  await y(); b.iso = localIso(shared("iso|" + sk, () => isoFC(b)));
+  const isoK = "iso|" + sk;
+  if (dragNow && P.isobars && D.iso && !SHR.m.has(isoK)) {
+    b.iso = null; DRAG_NOMATE.add(key);
+  } else {
+    await y(); b.iso = localIso(shared(isoK, () => isoFC(b)));
+  }
   b.frz = null;   // 12-19 (Benjamin pt4224u): no 32 F dashed freezing contour in Zoomable
   b.ovl = await ovlFor(b);
-  b.hlSets = new Map(); if (b.ovl.hl) { await y(); const par = hlSet(map.getZoom()); b.hlSets.set(par.join(","), shared("hl|" + par.join(",") + "|" + sk, () => hlCompute(b, par))); }
-  b.lowSets = new Map(); if (b.ovl.lows) { await y(); const par = lowPar(map.getZoom()); b.lowSets.set(par.join(","), shared("lm|" + par.join(",") + "|" + sk, () => hlCentres(b.G, b.D, b.md, par, true))); }
+  b.hlSets = new Map();
+  if (b.ovl.hl) {
+    const par = hlSet(map.getZoom()), hlK = "hl|" + par.join(",") + "|" + sk;
+    if (dragNow && !SHR.m.has(hlK)) { DRAG_NOMATE.add(key); }
+    else { await y(); b.hlSets.set(par.join(","), shared(hlK, () => hlCompute(b, par))); }
+  }
+  b.lowSets = new Map();
+  if (b.ovl.lows) {
+    const par = lowPar(map.getZoom()), lmK = "lm|" + par.join(",") + "|" + sk;
+    if (dragNow && !SHR.m.has(lmK)) { DRAG_NOMATE.add(key); }
+    else { await y(); b.lowSets.set(par.join(","), shared(lmK, () => hlCentres(b.G, b.D, b.md, par, true))); }
+  }
   b.sk = sk;   // H / L for the zoom you are at; other zoom steps are worked out when you cross them
   return b;
 }
@@ -524,6 +576,7 @@ let wq = [], wSeen = new Set(), wBusy = 0;
 function warm(z) {
   const k = [z.rk, z.pid, z.smooth, z.barbs].join("|"); if (k !== pfKey) { pfKey = k; wq = []; wSeen = new Set(); }
   if (!hasMate(z.run)) return;
+  if (frame && performance.now() < 12000) { setTimeout(() => { try { warm(z); } catch (e) {} }, 1200); return; }
   let fs = []; try { fs = API.steps(z.run) || []; } catch (e) { return; } const i0 = Math.max(0, fs.indexOf(z.f)), q = [];
   for (let d = 0; d <= MATE_WIN; d++) for (const j of [i0 + d * lastDir, i0 - d * lastDir]) if (j >= 0 && j < fs.length && !wSeen.has(fs[j])) { wSeen.add(fs[j]); q.push(fs[j]); }
   wq = q.concat(wq.filter(f => Math.abs(fs.indexOf(f) - i0) <= MATE_WIN));
@@ -538,16 +591,30 @@ function prefetch(z) {
     const order = [], seen = new Set([i0]), add = j => { if (j >= 0 && j < fs.length && !seen.has(j)) { seen.add(j); order.push(j); } };
     const bg = !!(API.work && API.work.enabled() && CUR.G && CUR.G.w * CUR.G.h > 400000);
     for (let d = 1; d <= (bg ? 8 : 4); d++) add(i0 + d * lastDir); for (let d = 1; d <= 3; d++) add(i0 - d * lastDir);
-    const far = hasMate(z.run) ? MATE_WIN : fs.length;   // with an RRFS NA mate: the hours near you only (memory), else the whole run
-    for (let d = 5; d <= far; d++) { add(i0 + d * lastDir); add(i0 - d * lastDir); }
+    let phoneStudio = false; try { phoneStudio = !!(frame && parent && parent.innerWidth <= 700); } catch (e) {}
+    const far = frame && !phoneStudio ? 62 : (hasMate(z.run) ? MATE_WIN : (frame ? 18 : fs.length));   // 12-31: desktop Studio frames prepare the hours a scrub reaches; phone Studio keeps the smaller window so page scrolling stays smooth
+    if (frame && !phoneStudio) { for (let d = 5; d <= far; d++) add(i0 + d); for (let d = 4; d <= 6; d++) add(i0 - d); }
+    else for (let d = 5; d <= far; d++) { add(i0 + d * lastDir); add(i0 - d * lastDir); }
     for (const j of order) { if (job !== pfJob) return;
       // while you are stepping, pause heavy bundle builds so the active frame stays 60fps
       const ahead = (j - i0) * lastDir;
       const workerAhead = bg && ahead > 0 && ahead <= 8;
-      while (!workerAhead && performance.now() - lastApplyT < (Math.abs(j - i0) > 2 ? 250 : 120)) { await sleep(60); if (job !== pfJob) return; }
+      while (pageBusy() || (!workerAhead && performance.now() - lastApplyT < (Math.abs(j - i0) > 2 ? 250 : 120))) { await sleep(60); if (job !== pfJob) return; }
       if (!bg && linesBusy) { await linesBusy; if (job !== pfJob) return; }
-      const zz = Object.assign({}, z, { f: fs[j] }); if (BSZ.has(bkey(zz))) continue;
-      if (bg && ahead > 0 && ahead <= 8) {
+      const zz = Object.assign({}, z, { f: fs[j] }); if (frame && !phoneStudio) zz.dragging = true; if (BSZ.has(bkey(zz))) continue;
+      if (frame && !phoneStudio && ahead > 0) {
+        const jobs = [bundleFor(zz, true).catch(() => {})];
+        for (let extra = 1; extra < 4; extra++) {
+          const jn = order[order.indexOf(j) + extra];
+          if (jn === undefined || jn <= i0) break;
+          const zn = Object.assign({}, z, { f: fs[jn], dragging: true });
+          if (!BSZ.has(bkey(zn))) jobs.push(bundleFor(zn, true).catch(() => {}));
+        }
+        await Promise.all(jobs);
+        const idx = order.indexOf(j);
+        order.splice(idx + 1, Math.max(0, jobs.length - 1));
+        await sleep(0);
+      } else if (bg && ahead > 0 && ahead <= 8) {
         // Two neighboring hours can be prepared together; the shared worker pool limits total concurrency.
         const next = order[order.indexOf(j) + 1];
         const jobs = [bundleFor(zz, false).catch(() => {})];
@@ -558,8 +625,8 @@ function prefetch(z) {
         await Promise.all(jobs);
         await sleep(0);
       } else {
-        try { await bundleFor(zz, false); } catch (e) { /* hour with no map */ }
-        if (bg) await sleep(0); else await idle();
+        try { await bundleFor(zz, !!(frame && !phoneStudio)); } catch (e) { /* hour with no map */ }
+        if (bg || (frame && !phoneStudio)) await sleep(0); else await idle();
       } }
   }, API.work && API.work.enabled() && CUR.G && CUR.G.w * CUR.G.h > 400000 ? 0 : 90);
 }
@@ -570,7 +637,7 @@ let latestApply = null, lineApplySeq = 0;
 function canCommitApply(z, my) {
   if (my === applySeq) return true;
   const n = latestApply, c = CUR.z;
-  if (frame || !n || !c || !GL.ready || !mapLoaded || lineApplySeq > my) return false;
+  if (!n || !c || !GL.ready || !mapLoaded || lineApplySeq > my) return false;
   let now = null; try { now = API && API.state(); } catch (e) { return false; }
   if (!now || !(n.dragging || now.dragging)) return false;
   const same = o => o && o.run === z.run && o.rk === z.rk && o.pid === z.pid && !!o.smooth === !!z.smooth && !!o.barbs === !!z.barbs && o.mem === z.mem;
@@ -578,9 +645,9 @@ function canCommitApply(z, my) {
   return (c.f < z.f && z.f <= n.f && z.f <= now.f) || (c.f > z.f && z.f >= n.f && z.f >= now.f);
 }
 async function apply(z) {
-  if (!z) return; if (!syncAPI()) await apiReadyP; const key = bkey(z); if (key === CUR.key && GL.ready) {
+  if (!z) return; if (!syncAPI()) await apiReadyP; const key = bkey(z); if (key === CUR.key && GL.ready && (z.dragging || !DRAG_NOMATE.has(key))) {
     if (SY.release) syncBurst();
-    if (!frame && latestApply && bkey(latestApply) !== key && (z.dragging || latestApply.dragging)) {
+    if (latestApply && bkey(latestApply) !== key && (z.dragging || latestApply.dragging)) {
       ++applySeq; latestApply = z;
       if (SRCKEY.iso !== key && CUR.G) setLines("iso", CUR.iso || null, key);
       prefetch(z);
@@ -591,16 +658,17 @@ async function apply(z) {
   syncNote(z, key);   // newest request wins; a prefetch in flight stops (it restarts from the new hour once this one is on screen)
   lastApplyT = performance.now(); if (lastF !== null && z.f !== lastF && CUR.z && CUR.z.pid === z.pid && CUR.z.run === z.run) lastDir = z.f > lastF ? 1 : -1; lastF = z.f;
   const md = API.model(z.run, z.pid), P = API.prod(z.run, z.pid);
-  if (!P) { showMsg("This product is not available for this model."); return; }
+  if (!P) { CUR.P = null; CUR.pid = z.pid; drawStudioKey(); showMsg("This product is not available for this model."); return; }
   let b = null, err = null;
   for (let attempt = 0; attempt < 5 && !b; attempt++) {   // a failed load is tried again (backoff), unless a newer hour / product was asked for meanwhile
-    try { b = await bundleFor(z, true); } catch (e) { err = e; if (my !== applySeq) return; if (String(e && e.message).startsWith("nodata:") || /^(noprod|nogrid)$/.test(String(e && e.message))) break; await sleep(300 * 2 ** attempt); if (my !== applySeq) return; }
+    try { b = await bundleFor(z, true); } catch (e) { err = e; if (my !== applySeq) return; const em = String(e && e.message); if (em.startsWith("nodata:") || /^(noprod|nogrid)$/.test(em) || /HTTP 404\b/.test(em)) break; await sleep(300 * 2 ** attempt); if (my !== applySeq) return; }
   }
   if (my !== applySeq && !(b && canCommitApply(z, my))) return;   // like the canvas map: no weather drawn for an hour / run that has none (the page shows its own note and jump button)
   if (!b) {
     if (err && err.message === "nogrid") { showMsg(md.name + ": this grid is not supported here yet"); return; }
-    showMsg(String(err && err.message).startsWith("nodata:") ? `No ${z.title} map at F+${z.f}` : "This map could not load");
-    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, D: null, D1: null, P, md, pid: z.pid, sk: "" }); header(z); setTownNumbers(); drawIso(); drawFreeze(); OVL.barbs = null; OVL.hl = null; OVL.lows = null; map.triggerRepaint();
+    const em = String(err && err.message);
+    showMsg(em.startsWith("nodata:") ? `No ${z.title} map at F+${z.f}` : "This map could not load");
+    GL.ready = false; Object.assign(CUR, { key: "", G: null, F: null, G1: null, F1: null, D: null, D1: null, P, md, pid: z.pid, sk: "" }); drawLegend(P, z.pid); drawStudioKey(); header(z); setTownNumbers(); drawIso(); drawFreeze(); OVL.barbs = null; OVL.hl = null; OVL.lows = null; map.triggerRepaint();
     window.__zoomState = { run: z.run, pid: z.pid, f: z.f, model: md.m, nodata: true, ready: true }; return; }
   if (!mapLoaded) { pend = z; return; }
   // lines first, then everything else in the same task
@@ -610,10 +678,12 @@ async function apply(z) {
   // 12-29: label size / spacing go in before the lines, so their tiles are built once (they were changed after, which rebuilt every tile).
   // Only when no other product's lines are on screen, so nothing visible changes early.
   if (b.iso && CUR.P !== P && !SRCKEY.iso) { try { isoStyle(P); } catch (e) { /* layers not there yet */ } }
-  const sync = !!(b.iso && syncOn(z.pid));
+  const sync = !!(b.iso && syncOn(z.pid) && !z.dragging);
   const sent = setLines("iso", b.iso, b.key, sync);
-  const held = sync ? syncWait(z, key, my) : null;
-  if (held) await held; else await Promise.race([sent, sleep(LINE_WAIT)]);
+  if (!z.dragging) {
+    const held = sync ? syncWait(z, key, my) : null;
+    if (held) await held; else await Promise.race([sent, sleep(LINE_WAIT)]);
+  }
   if (!canCommitApply(z, my)) return;
   const { G, G1, mate, D } = b;
   showMsg("");
@@ -1071,7 +1141,7 @@ function drawLowPanel(g, W, H, vis, means, mboxes) {   // list / key cards + the
   g.restore(); LOWUI = ui;
 }
 function drawOverlays() {
-  const c = map.getContainer(), W = c.clientWidth, H = c.clientHeight, dpr = devicePixelRatio || 1;
+  const c = map.getContainer(), W = c.clientWidth, H = c.clientHeight, dpr = frameDpr();
   if (ov.width !== Math.round(W * dpr) || ov.height !== Math.round(H * dpr)) { ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr); }
   const g = ov.getContext("2d"); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ov.width, ov.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (!GL.ready || !CUR.P) { LOWUI = []; window.__ovInfo = { barbs: 0, hl: 0 }; return; }
@@ -1112,11 +1182,12 @@ function drawOverlays() {
   if (lowVis) drawLowPanel(g, W, H, lowVis, meanDrawn, meanBoxes);
   window.__ovInfo = { barbs: nb, hl: nh, pxpt: +PXPT.toFixed(3), lows: lowVis ? lowVis.length : 0, core: OVL.lows ? OVL.lows.core.length : 0 };
 }
+map.on("movestart", markInteract); map.on("move", markInteract);
 map.on("render", drawOverlays);
 let dragSidePending = false;
 window.__zoomSet = z => apply(z);
 window.__zoomDrag = z => {
-  if (frame || !z || !mapLoaded || !GL.ready || !CUR.z || !syncAPI()) return;
+  if (!z || !mapLoaded || !GL.ready || !CUR.z || !syncAPI()) return;
   // Keep one intermediate hour moving forward; start another only if the current work is already on screen or ready.
   if (latestApply && bkey(latestApply) === bkey(z)) return;
   if (dragSidePending) return;
@@ -1129,10 +1200,15 @@ function header(z) {
   const md = CUR.md || API.model(z.run), c = z.run.split("/")[1] || "";
   $("mdl").textContent = md.site || md.m.toUpperCase();
   $("runl").textContent = `${c.slice(8, 10)}Z run` + (/member/i.test(md.name + (md.site || "")) || /^(aensm|epsm)$/.test(md.m) ? ` · member ${z.mem}` : "") + (CUR.G1 ? " · RRFS NA beyond" : "");
-  $("title").textContent = z.title; $("valid").textContent = `${z.vtitle}  ·  F+${z.f}`;
-  { const h = $("title"), room = innerWidth - (frame === "916" ? 60 : frame === "169" ? 120 : 60); h.style.fontSize = ""; h.style.whiteSpace = "nowrap";   // 12-09: one line, like the other Studio frames' titles
-    const w = h.scrollWidth, fs = parseFloat(getComputedStyle(h).fontSize); if (w > room && fs) h.style.fontSize = Math.max(fs * 0.55, Math.floor(fs * room / w)) + "px"; }
-  try { readUI(); } catch (e) {}
+  $("valid").textContent = `${z.vtitle}  ·  F+${z.f}`;
+  const tKey = z.title + "|" + innerWidth;
+  if (header._tKey !== tKey) {
+    header._tKey = tKey;
+    const h = $("title"), room = innerWidth - (frame === "916" ? 60 : frame === "169" ? 120 : 60);
+    h.textContent = z.title; h.style.fontSize = ""; h.style.whiteSpace = "nowrap";   // 12-09: one line, like the other Studio frames' titles
+    const w = h.scrollWidth, fs = parseFloat(getComputedStyle(h).fontSize); if (w > room && fs) h.style.fontSize = Math.max(fs * 0.55, Math.floor(fs * room / w)) + "px";
+    try { readUI(); } catch (e) {}
+  }
   const cr = API.credit(z.pid, CUR.P || {}); $("cred").textContent = [...cr, "Map: OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors"].join("  ");
 }
 function tickTxt(v) { return Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v)) : String(+v.toFixed(2)); }
@@ -1937,6 +2013,7 @@ function drawCompactKey(kc, W, H, dpr) {
   const hc = KEYHALO.getContext("2d"); hc.setTransform(1, 0, 0, 1, 0, 0); hc.globalCompositeOperation = "source-over"; hc.clearRect(0, 0, KEYHALO.width, KEYHALO.height);
   hc.shadowColor = "rgba(0,0,0,0.5)"; hc.shadowBlur = 2 * dpr; hc.shadowOffsetY = 0.3 * dpr; hc.drawImage(KEYOV, 0, 0); hc.shadowColor = "rgba(0,0,0,0)"; hc.shadowBlur = 0; hc.shadowOffsetY = 0;
   kc.drawImage(KEYHALO, 0, 0); kc.drawImage(KEYOV, 0, 0);
+  KEYOV.width = KEYOV.height = 0; KEYHALO.width = KEYHALO.height = 0;
   const top = cbY - cbS * 1.6;
   KEYBOX = [0, top, pad + Math.max(cbW + 12, widest) + 8, H];
   KEYTOWN = [[0, top, pad + Math.max(cbW + 12, widest) + 8, H]]; KEYEXC = []; setRoadMask();
@@ -1946,7 +2023,7 @@ function drawCompactKey(kc, W, H, dpr) {
 let keySig = "";   // 12-12: the key / credits are drawn again only when something on them changes (it was redrawn, with its blurred halo over the whole frame, on every hour step)
 try { document.fonts && document.fonts.ready.then(() => { keySig = ""; try { drawStudioKey(); } catch (e) { /* not ready */ } }); } catch (e) { /* no font api */ }
 function drawStudioKey() {
-  const W = innerWidth, H = innerHeight, dpr = devicePixelRatio || 1;
+  const W = innerWidth, H = innerHeight, dpr = frameDpr();
   { let sig = ""; try { sig = JSON.stringify([CUR.P && CUR.pid, CUR.md && CUR.md.m, W, H, dpr, frame, FRK.k, keyCreditLines()]); } catch (e) { sig = ""; }
     if (sig && sig === keySig && KEYC.width === Math.round(W * dpr)) return; keySig = sig; }
   if (KEYC.width !== Math.round(W * dpr) || KEYC.height !== Math.round(H * dpr)) { KEYC.width = Math.round(W * dpr); KEYC.height = Math.round(H * dpr); }
@@ -1989,6 +2066,7 @@ function drawStudioKey() {
   hc.shadowColor = "rgba(0,0,0,0.55)"; hc.shadowBlur = (k === "v" ? 4 : 3) * dpr * s; hc.shadowOffsetY = (k === "v" ? 0.5 : 0.4) * dpr * s;
   hc.drawImage(KEYOV, 0, 0); hc.shadowColor = "rgba(0,0,0,0)"; hc.shadowBlur = 0; hc.shadowOffsetY = 0;
   kc.drawImage(KEYHALO, 0, 0); kc.drawImage(KEYOV, 0, 0);
+  KEYOV.width = KEYOV.height = 0; KEYHALO.width = KEYHALO.height = 0;
   const tickBot = cbY + barH + cbS * 1.35 + cbS * 0.3, top = cbY - cbS * 0.55 - cbS * 0.8;
   if (k === "v") KEYBOX = [0, top * s, W, H];
   else KEYBOX = [0, Math.min(top, cbY) * s, (f.pad + cbW + 20) * s, H];
@@ -2267,11 +2345,13 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
     const RS = frame === "916" ? 1920 / 1600 : frame === "169" ? 1920 / 1600 : Math.max(0.6, Math.max(innerWidth, innerHeight) / 1600);
     const ZADJ = Math.log2(1920 / Math.max(360, innerWidth)), zv = z => z - ZADJ;   // frame-normalised zoom thresholds
     window.__roadZ = { ZADJ, I: zv(3.6), T: zv(5.0), US: zv(6.0), ST: zv(6.7) };
-    const [over, TI, SI] = await Promise.all([fj("data/us/roads_over.json" + RDV), fj("data/us/index.json" + RDV), fj("shields/shields_index.json" + RDV)]);
+    const rCache = SHR.roads || (SHR.roads = new Map());
+    const fjShared = (u, o) => { if (rCache.has(u)) { const p = rCache.get(u); rCache.delete(u); rCache.set(u, p); return p; } const p = fj(u, o); p.catch(() => { if (rCache.get(u) === p) rCache.delete(u); }); rCache.set(u, p); while (rCache.size > 60) rCache.delete(rCache.keys().next().value); return p; };
+    const [over, TI, SI] = await Promise.all([fjShared("data/us/roads_over.json" + RDV), fjShared("data/us/index.json" + RDV), fjShared("shields/shields_index.json" + RDV)]);
     if (rm) { try { rm.remove(); } catch (e) { /* never created */ } rm = null; rmEl.innerHTML = ""; }
-    rm = new maplibregl.Map({ container: rmEl, style: { version: 8, sources: {}, layers: [] }, interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: true, minZoom: NA_MINZ, maxZoom: 12.5,
+    rm = new maplibregl.Map({ container: rmEl, style: { version: 8, sources: {}, layers: [] }, interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: true, minZoom: NA_MINZ, maxZoom: 12.5, maxTileCacheSize: frame ? 20 : 48,
       center: map.getCenter(), zoom: map.getZoom(), canvasContextAttributes: { preserveDrawingBuffer: true },
-      ...(!frame && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && (devicePixelRatio || 1) > 2 ? { pixelRatio: 2 } : {}) });
+      ...(frame ? { pixelRatio: 1 } : (matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && (devicePixelRatio || 1) > 2 ? { pixelRatio: 2 } : {})) });
     await new Promise(r => rm.loaded() ? r() : rm.once("load", r));
     const syncR = () => rm.jumpTo({ center: map.getCenter(), zoom: map.getZoom() });
     map.on("move", syncR); map.on("resize", () => { rm.resize(); syncR(); if (window.__roadEnsure) window.__roadEnsure(); if (window.__roadEnsureWA) window.__roadEnsureWA(); }); rm.resize(); syncR(); setRoadMask();
@@ -2325,9 +2405,10 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
         const kept = []; for (const c of cand) { if (kept.every(k => Math.hypot(k.p.x - c.p.x, k.p.y - c.p.y) >= sep)) kept.push(c); }
         for (const c of kept) out.push(c.f); }
       try { rm.getSource("shd").setData({ type: "FeatureCollection", features: out }); } catch (e) { /* map gone */ } window.__shieldPlaced = out.length; };
+    let rt = 0; const schedRebuild = () => { dirty = true; clearTimeout(rt); rt = setTimeout(() => { rt = 0; if (dirty) rebuild(); }, busy.size ? 180 : 30); };
     const loadTile = async key => { if (T.has(key) || busy.has(key)) return; busy.add(key);
-      try { const t = await fj(`data/us/t_${key}.json` + RDV, { tries: 8 }); T.set(key, t); t.at = ++seq; dirty = true; setTimeout(() => dirty && rebuild(), 30); }
-      catch (e) { setTimeout(ensure, 4000); } finally { busy.delete(key); } };
+      try { const t = await fjShared(`data/us/t_${key}.json` + RDV, { tries: 8 }); T.set(key, t); t.at = ++seq; }
+      catch (e) { setTimeout(ensure, 4000); } finally { busy.delete(key); if (T.has(key)) schedRebuild(); } };
     const syncMinor = () => { if ((map.getZoom() >= zv(7.8)) !== minorOn) { dirty = true; rebuild(); } };
     map.on("zoom", syncMinor);
     const ensure = () => { const z = map.getZoom(); syncMinor(); if (z < zv(4.8)) return; const b = nwb(map.getBounds()), dx = (b.getEast() - b.getWest()) * 0.25, dy = (b.getNorth() - b.getSouth()) * 0.25;
@@ -2352,8 +2433,8 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
             fs.push({ type: "Feature", properties: { c: t.c }, geometry: { type: "LineString", coordinates: co } }); } }
         try { rm.getSource("rdm").setData({ type: "FeatureCollection", features: fs }); } catch (e) { /* map gone */ } window.__roadInfoWA = { tiles: MT.size, lines: fs.length }; };
       const mload = async (c, k) => { const key = c + "_" + k; if (MT.has(key) || mbusy.has(key)) return; mbusy.add(key);
-        try { const d = await fj(`data/us/wa/${key}.json` + RDV, { tries: 8 }), n = WI[c].n, [ix, iy] = k.split("_").map(Number); MT.set(key, { c, d, o: [ix / n - 180, iy / n], at: ++mseq }); mdirty = true; setTimeout(() => mdirty && mrebuild(), 40); }
-        catch (e) { setTimeout(mensure, 4000); } finally { mbusy.delete(key); } };
+        try { const d = await fjShared(`data/us/wa/${key}.json` + RDV, { tries: 8 }), n = WI[c].n, [ix, iy] = k.split("_").map(Number); MT.set(key, { c, d, o: [ix / n - 180, iy / n], at: ++mseq }); mdirty = true; }
+        catch (e) { setTimeout(mensure, 4000); } finally { mbusy.delete(key); if (mdirty) { clearTimeout(mload._t); mload._t = setTimeout(() => { mload._t = 0; if (mdirty) mrebuild(); }, mbusy.size ? 180 : 40); } } };
       const mensure = () => { const z = map.getZoom(), b = nwb(map.getBounds()), dx = (b.getEast() - b.getWest()) * 0.2, dy = (b.getNorth() - b.getSouth()) * 0.2; mwant.clear();
         for (const [c, zlo] of [["s", zv(7.9)], ["l", zv(11.9)]]) { if (z < zlo) continue; const n = WI[c].n, T_ = WI[c].tiles;
           const x0 = Math.floor((b.getWest() - dx + 180) * n), x1 = Math.floor((b.getEast() + dx + 180) * n), y0 = Math.floor((b.getSouth() - dy) * n), y1 = Math.floor((b.getNorth() + dy) * n);

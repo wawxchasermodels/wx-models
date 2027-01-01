@@ -723,12 +723,56 @@ async function boot() {
     stableSelectHTML($("run"), ord.map(m => `<optgroup label="${S.man.models[m].site}${runNote(m) ? ` \u00b7 ${runNote(m)}` : ""}">` +
     al.filter(r => r.startsWith(m + "/") && !(S._gone && S._gone.has(r)) && !(r !== S.run && ((S._empty && S._empty.has(r)) || manifestRunEmpty(r)))).map(r => `<option value="${r}"${r === S.run ? " selected" : ""}>${runLabel(r)}</option>`).join("") + "</optgroup>").join("")); };
   runMenu(order, all); S.runMenu = () => S._runs && runMenu(...S._runs);
+  // Recover cleanly when an open tab's run has been pruned from R2 / manifest.json (12-31 Studio stale-run fix)
+  S.recoverPrunedRun = async (fromManifest) => {
+    if (S._recoveringRun || !S.run) return false;
+    const curRun = S.run, m = curRun.split("/")[0];
+    if (!fromManifest) {
+      const now = performance.now();
+      if (S._lastPruneChk && now - S._lastPruneChk < 15000) return false;
+      S._lastPruneChk = now;
+      try {
+        const M2 = await readJSON(DATA + "manifest.json", { cache: "no-cache" });
+        mergeRunsX(pvMerge(M2));
+        S.man.runs = M2.runs; S.man.progress = M2.progress; S.man.mgruns = M2.mgruns;
+      } catch (e) { return false; }
+    }
+    const cycs = (S.man && S.man.runs && S.man.runs[m]) || [];
+    const listed = cycs.map(c => `${m}/${c}`);
+    if (listed.includes(curRun)) return false;
+    const o2 = order.filter(mm => (S.man.runs[mm] || []).length), a2 = [];
+    for (const mm of o2) for (const c of [...S.man.runs[mm]].reverse()) a2.push(`${mm}/${c}`);
+    const cands = [...[...cycs].reverse().map(c => `${m}/${c}`), ...a2.filter(r => !r.startsWith(m + "/"))];
+    if (!cands.length) return false;
+    S._recoveringRun = true;
+    try {
+      const R0 = S.runs[curRun], vt = R0 && R0.steps && R0.steps[S.i] ? Date.parse(R0.steps[S.i].valid) : NaN;
+      const got = await loadListed(cands);
+      if (S.run !== curRun || !got || !got.data || !got.data.steps || !got.data.steps.length) return false;
+      if (S.pre) S.pre.cancel = true;
+      clearTimeout(S.zTimer); clearTimeout(wantRates._t); ++drawSeq;
+      S.run = got.run; S.zKey = "";
+      runMenu(o2, a2); setLists();
+      const st = S.runs[S.run].steps; let b = 0;
+      if (isFinite(vt)) st.forEach((x, k) => { if (Math.abs(Date.parse(x.valid) - vt) < Math.abs(Date.parse(st[b].valid) - vt)) b = k; });
+      S.i = b; $("step").value = b; memUI();
+      if (S.zoomable) zoomSync();
+      draw(); loadNote();
+      jumpNote("Older run expired \u2014 switched to latest " + (S.man.models[m] ? S.man.models[m].site : m) + " run.", 3500);
+      return true;
+    } catch (e) { return false; } finally { S._recoveringRun = false; }
+  };
   // 10-31 frame at a time: every 2 min re-read the manifest so a run that just started shows up in the Runs menu without a reload
   setInterval(async () => {
     if (document.hidden) return; let M2; try { M2 = await readJSON(DATA + "manifest.json", { cache: "no-cache" }); } catch (e) { return; }
     mergeRunsX(pvMerge(M2)); if (JSON.stringify([M2.runs, M2.progress]) === JSON.stringify([S.man.runs, S.man.progress])) { if (S._empty && S._empty.size) checkEmptyListed().catch(() => {}); return; }
     S.man.runs = M2.runs; S.man.progress = M2.progress; S.man.mgruns = M2.mgruns;
     const o2 = order.filter(m => (S.man.runs[m] || []).length), a2 = []; for (const m of o2) for (const c of [...S.man.runs[m]].reverse()) a2.push(`${m}/${c}`);
+    const gone = !a2.includes(S.run);
+    if (gone && !S.dragging && !S.playing) {
+      const moved = await S.recoverPrunedRun(true);
+      if (moved) { checkEmptyListed().catch(() => {}); return; }
+    }
     if (!a2.includes(S.run)) a2.push(S.run);
     runMenu(o2, a2); loadNote(); checkEmptyListed().catch(() => {});
   }, 120e3);
@@ -776,7 +820,9 @@ async function boot() {
         got.run = alt; got.data = R_ = S.runs[alt];
       }
       if (!R_ || !R_.steps || !R_.steps.length) throw new Error(next + ": run has no hours");
-      S.run = got.run; S.zKey = ""; setLists();
+      S.run = got.run; S.zKey = "";
+      if (typeof cacheTrim === "function" && got.run.split("/")[0] !== prev.split("/")[0]) { cacheTrim(pixCache, CACHE_CAP.pix * 0.5); cacheTrim(S.fields, CACHE_CAP.fields * 0.5); cacheTrim(S.derived, CACHE_CAP.derived * 0.5); }
+      setLists();
       if (await reconcileRrfsSelectedView()) { if (rseq !== S.runSeq) return; setLists(); }
       const st = S.runs[S.run].steps; let b = 0; if (isFinite(vt)) st.forEach((x, k) => { if (Math.abs(Date.parse(x.valid) - vt) < Math.abs(Date.parse(st[b].valid) - vt)) b = k; });
       S.i = b; $("step").value = b; memUI();
@@ -815,11 +861,12 @@ async function boot() {
     try { if (await ensureRrfsGrid(S.view)) setLists(); } catch (err) { showErr(err); return; }
     draw(); };
   const sl = $("step"), endDrag = () => { if (S.dragging) { S.dragging = false; draw(); } };
-  sl.addEventListener("pointerdown", () => { S.dragging = true; if (S.pre) S.pre.cancel = true; });
-  sl.addEventListener("touchstart", () => { S.dragging = true; if (S.pre) S.pre.cancel = true; }, { passive: true });
+  sl.addEventListener("pointerdown", () => { S.dragging = true; });
+  sl.addEventListener("touchstart", () => { S.dragging = true; }, { passive: true });
   for (const ev of ["pointerup", "pointercancel", "touchend", "touchcancel", "change"]) sl.addEventListener(ev, endDrag);
   sl.oninput = e => { const v = +e.target.value; if (v === S.i) return; S.scrubAt = performance.now(); if (S.pre && Math.abs(v - (S.pre.i || 0)) > 3) S.pre.cancel = true; S.i = v;
-    if (S.dragging && S.busy && zoomLite() && !phoneZoomLite() && !window.__vjNoJump && S.zKey && !S.zFull) {
+    if (window.onStudioScrubSync) try { window.onStudioScrubSync(); } catch (err) {}
+    if (S.dragging && S.busy && S.zoomable && !Q.get("embed") && !phoneZoomLite() && !window.__vjNoJump && S.zKey && !S.zFull) {
       const zk = [S.run, S.prod, S.view, !!S.smooth, !!S.barbs, S.mem].join("|");
       const R = S.runs[S.run], st = R && R.steps && R.steps[v], P = PRODS()[S.prod];
       if (zk === S.zKey && st && P && st.ranges && P.fields.every(n => st.ranges[n])) {
@@ -1566,14 +1613,14 @@ function zoomSettleLater() {
   clearTimeout(S.zTimer);
   S.zTimer = setTimeout(() => {
     const since = performance.now() - (S.scrubAt || 0);
-    if (S.zoomable && !Q.get("studio") && (since < 280 || (S.dragging && zoomLite() && !window.__vjNoJump))) { zoomSettleLater(); return; }
+    if (S.zoomable && (since < 280 || (S.dragging && !window.__vjNoJump))) { zoomSettleLater(); return; }
     S.zTimer = null; S.zFull = true; draw();
   }, 280);
 }
 // Keep at most one held-key repeat for the Zoomable map. Each hour is still rendered in order;
 // releasing the key discards the pending repeat.
 let pendingZoomKey = null;
-function zoomKeyFast() { return S.zoomable && !Q.get("studio") && !window.__vjNoJump && !S.dragging; }
+function zoomKeyFast() { return S.zoomable && !window.__vjNoJump && !S.dragging; }
 function releaseZoomKey(k) { if (!k || (pendingZoomKey && pendingZoomKey.k === k)) pendingZoomKey = null; }
 addEventListener("keyup", e => { if (e.key === "ArrowRight" || e.key === "ArrowLeft") releaseZoomKey(e.key); });
 addEventListener("blur", () => releaseZoomKey());
@@ -1639,7 +1686,8 @@ const pixCache = new Map();
 // anything go, so a Studio tab grew by gigabytes as the run preloaded, the RRFS NA hours came in and products / models changed, until the Mac
 // stalled on memory. Each cache now keeps the most recently used entries within a byte budget (nothing on screen changes; an evicted hour
 // is simply decoded again, from the browser's HTTP cache, if it comes back). The hours near the one on screen in the run / product you are on are never evicted.
-const CACHE_CAP = { pix: 96e6, fields: 256e6, derived: 560e6 }, CVAL = new WeakMap();
+const IS_STUDIO = !!Q.get("studio");
+const CACHE_CAP = IS_STUDIO ? { pix: 64e6, fields: 140e6, derived: 280e6 } : { pix: 64e6, fields: 160e6, derived: 260e6 }, CVAL = new WeakMap();
 function cbytes(o, seen, d) {   // bytes of the typed arrays an entry holds (each buffer once)
   if (!o || d > 4 || typeof o !== "object") return 0;
   if (ArrayBuffer.isView(o)) { if (seen.has(o.buffer)) return 0; seen.add(o.buffer); return o.buffer.byteLength; }
@@ -1651,7 +1699,9 @@ function cbytes(o, seen, d) {   // bytes of the typed arrays an entry holds (eac
 function cacheNear(key) {   // run / product / hour of the map on screen, +-12 hours: kept
   try { const R_ = S.runs[S.run], st = R_ && R_.steps; if (!st) return false; const pre = rk(S.run) + "/"; if (!key.startsWith(pre)) return false;
     const parts = key.slice(pre.length).split("/"), f = +parts[1]; if (parts[0] !== S.prod && !(PRODS()[S.prod] || { fields: [] }).fields.includes(parts[0])) return false;
-    const j = st.findIndex(x => x.f === f); return j >= 0 && Math.abs(j - S.i) <= 12; } catch (e) { return false; }
+    const j = st.findIndex(x => x.f === f); if (j < 0) return false;
+    if (IS_STUDIO && S.zoomable && innerWidth > 700) return j >= S.i - 4 && j <= S.i + 60;   // 12-31: keep the hours a Studio scrub is about to reach, so they are not evicted before the drag
+    return Math.abs(j - S.i) <= 12; } catch (e) { return false; }
 }
 function cachePut(M, key, p, cap) {   // M.set + LRU trim by bytes once it resolves
   M.set(key, p); let V = CVAL.get(M); if (!V) CVAL.set(M, V = new Map());
@@ -1983,6 +2033,7 @@ function getPixels(url, meta = null, spec = null) {   // one fetch + decode per 
       }   // 12-10 + 12-28: retry both fetch and r.blob() with backoff (404 = no such hour, no retry)
       if (!blob) {
         if (!r) { await checkAccessSession(fe, url); throw fe; }
+        if (r.status === 404 && meta && meta.run === S.run && S.recoverPrunedRun) S.recoverPrunedRun(false).catch(() => {});
         throw new Error(`${url}: HTTP ${r.status}`);
       }
       t1 = performance.now();
@@ -2002,7 +2053,7 @@ function getPixels(url, meta = null, spec = null) {   // one fetch + decode per 
       return { px, w, h };
     };
     let decoded;
-    if (WX_WORK.enabled() && typeof OffscreenCanvas !== "undefined" && wxLargePNG(await blob.slice(0, 24).arrayBuffer())) {
+    if (WX_WORK.enabled() && typeof OffscreenCanvas !== "undefined" && (wxLargePNG(await blob.slice(0, 24).arrayBuffer()) || (IS_STUDIO && S.zoomable))) {   // 12-31: decode Studio Zoomable hours in workers so preload reaches the scrub hours before the drag
       wxRegisterViewer();
       const openingDecode = WX_WORK.run("pixels", { blob, spec }, decodeMain, meta, 0);
       if (isActive && !S.earlyNeighborDecode && zoomLite() && !phoneZoomLite() && !window.__vjNoJump && !zFirstPaint && (navigator.hardwareConcurrency || 4) >= 6) {
@@ -2643,7 +2694,7 @@ async function pump() {
     if (S.zoomable && !window.__vjNoJump && !S.zFull && zk === S.zKey && zoomFrames().length) {
       const st_ = (S.runs[S.run] || {}).steps, f_ = st_ && st_[S.i] && st_[S.i].f;
       if (f_ !== undefined) { try { await productFields(S.run, S.prod, f_); fast = true; } catch (e) { fast = false; } }
-      if (fast) { preload(S.run, S.prod, S.i); await zoomSync(); zoomSettleLater(); }
+      if (fast) { if (window.onStudioScrubSync) try { window.onStudioScrubSync(); } catch (e) {} preload(S.run, S.prod, S.i); await zoomSync(); zoomSettleLater(); }
     }
     if (!fast) {
       if (S.zoomable) {
@@ -3033,11 +3084,12 @@ const zoomLite = () => S.zoomable && !Q.get("studio") && !Q.get("embed");
 const phoneZoomLite = () => zoomLite() && matchMedia("(pointer: coarse)").matches && Math.min(innerWidth, innerHeight) < 500;
 let zFirstPaint = false, zHeldPre = null;
 window.__zoomFirstPaint = () => { if (zFirstPaint) return; zFirstPaint = true; const h = zHeldPre; zHeldPre = null; if (h && S.zoomable) preload(h[0], h[1], h[2]); };
+addEventListener("scroll", () => { S.pageScrollAt = performance.now(); }, { passive: true, capture: true });
 function preload(run, pid, i) {   // next 6 steps first, then the rest of the run
   // 12-27 instant-load perf: in Zoomable (desktop + phone) hold whole-run preload until the first Zoomable frame is painted
   if (zoomLite() && !zFirstPaint) { zHeldPre = [run, pid, i]; if (!preload._t) preload._t = setTimeout(() => { preload._t = null; window.__zoomFirstPaint(); }, 4000); return; }
   const steps = S.runs[run].steps, order = [];
-  { const seen = new Set([i]), add = j => { j = (j % steps.length + steps.length) % steps.length; if (!seen.has(j)) { seen.add(j); order.push(j); } };   // 12-10: both directions first (scrubbing back is as quick as forward)
+  { const seen = new Set([i]), add = j => { if (j < 0 || j >= steps.length) return; if (!seen.has(j)) { seen.add(j); order.push(j); } };   // 12-10: both directions first (scrubbing back is as quick as forward). 12-31: do not wrap to the far end of the run; Studio was spending its preload on the last hours instead of the hours ahead.
     const grid_ = S.runs[run] && S.runs[run].grid;
     if (grid_ && grid_.nx * grid_.ny > 400000 && WX_WORK.enabled() && !phoneZoomLite()) {
       // Prepare the hours ahead in the direction of travel first; keep the immediately preceding hours ready too.
@@ -3046,8 +3098,12 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
       add(i - dir); add(i - 2 * dir);
       for (let d = 9; d <= 12; d++) add(i + d * dir);
       for (let d = 3; d <= 12; d++) add(i - d * dir);
-    } else for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); }
-    for (let d = 13; d < steps.length; d++) add(i + d); for (let d = 13; d < steps.length; d++) add(i - d); }
+    } else if (IS_STUDIO && S.zoomable) { for (let d = 1; d <= 12; d++) add(i + d); add(i - 1); add(i - 2); }
+    else for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); }
+    const maxD = (IS_STUDIO && S.zoomable) ? Math.min(steps.length, 62) : steps.length;
+    for (let d = 13; d < maxD; d++) add(i + d);
+    const backD = (IS_STUDIO && S.zoomable) ? Math.min(maxD, 8) : maxD;
+    for (let d = 13; d < backD; d++) add(i - d); }
   if (S.pre) S.pre.cancel = true; const job = S.pre = { cancel: false, i };
   const G_ = S.runs[run] && S.runs[run].grid, huge = !!(G_ && G_.nx * G_.ny > 600000);
   let k = 0;
@@ -3056,13 +3112,14 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
     if ((S.activeFetches || 0) > 0) { setTimeout(next, 50); return; }   // 12-27 perf: never compete with an active frame fetch or timeline jump
     const aheadInWorker = huge && WX_WORK.enabled() && !phoneZoomLite() && k < 6;
     if (S.isoHoldUntil && S.zoomable && !S.dragging && performance.now() < S.isoHoldUntil && S.isoHoldUntil - performance.now() <= 2000 && !pendingZoomKey) { setTimeout(next, 60); return; }   // 12-29: lines of the hour being shown land first
+    if (performance.now() - (S.pageScrollAt || 0) < 450) { setTimeout(next, 120); return; }   // 12-31: page scrolling must not compete with background hour prep
     if (!aheadInWorker && performance.now() - (S.scrubAt || 0) < 220) { setTimeout(next, 90); return; }   // 12-26 perf: yield bandwidth + main thread during active scrubbing
     const f = steps[order[k++]].f;
     productFields(run, pid, f)
       .then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null))
       .then(() => setTimeout(next, 0), () => setTimeout(next, 0));   // yield a macrotask between preloaded hours so rAF stays 60fps
   };
-  const conc = phoneZoomLite() ? 2 : huge ? 3 : 4;
+  const conc = phoneZoomLite() ? 2 : (IS_STUDIO && S.zoomable) ? 8 : huge ? 3 : 4;
   for (let c = 0; c < conc; c++) next();   // 12-27 perf: 2 on huge CONUS grids (2-3.3 MB/hr) so jumps get instant pipe, 3 on standard grids, 2 on phone Zoomable
 }
 
@@ -4820,13 +4877,13 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261229isolines2";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261231studiolag4";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
   if (!document.getElementById("zoomcss")) { const st = document.createElement("style"); st.id = "zoomcss";
     st.textContent = "iframe.zoomfr{position:absolute;border:0;background:#111316;z-index:1}body.zoomable #wrap>canvas#map{visibility:hidden}body.zoomable #zreset{display:none}" +
-      "body.zoomable #jumpnote,body.zoomable #misshour{z-index:6}html body.zoomable #wrap>iframe.zoomfr{left:0;top:0;width:100%;height:100%}iframe.zoomfr.st{position:fixed;transform-origin:0 0;z-index:4}";
+      "body.zoomable #jumpnote,body.zoomable #misshour{z-index:6}html body.zoomable #wrap>iframe.zoomfr{left:0;top:0;width:100%;height:100%}iframe.zoomfr.st{position:fixed;transform-origin:0 0;z-index:4;will-change:transform}";
     document.head.appendChild(st); }
   if (!S.zoomable) { zoomFrames().forEach(f => f.remove()); clearInterval(S.zoomPlace); S.zoomPlace = null; return; }
   if (zoomFrames().length) return;
@@ -4869,6 +4926,17 @@ window.__zoomAPI = {
   field: (run, pid, f) => productFields(run, pid, f),
   fmt: (P, v) => fmtVal(P, v), units: pid => (typeof UNITS !== "undefined" && UNITS[pid]) || "", credit: (pid, P) => creditLines(pid, P, true),
   // North America beyond a 3 km / 2.5 km box: the RRFS NA 13 km run at the same valid time (same cycle first; totals only from the same cycle)
+  mateReady(run, pid, f) {
+    const [m, c] = run.split("/"); if (!/^(rrfs|nbm)$/.test(m) || !S.man.models.rrfsna || !allProds(S.man.models.rrfsna)[pid]) return null;
+    const P = allProds(S.man.models.rrfsna)[pid], accum = gfsAccum(P), st0 = S.runs[run] && S.runs[run].steps && S.runs[run].steps.find(x => x.f === f); if (!st0) return null;
+    const L = [...(S.man.runs.rrfsna || [])].sort().reverse(), cands = L.includes(c) ? [c, ...(accum ? [] : L.filter(x => x !== c && x < c).slice(0, 2))] : (accum ? [] : L.filter(x => x < c).slice(0, 2));
+    const V = CVAL.get(S.derived); if (!V) return null;
+    const smooth = !!(S.smooth && SMOOTH_PIDS.test(pid)), raw = !!(Q.get("ptraw") && P.fill === "prt");
+    for (const x of cands) { const r2 = "rrfsna/" + x, R2 = S.runs[r2]; if (!R2 || !R2.steps) continue;
+      const s2 = R2.steps.find(y => Date.parse(y.valid) === Date.parse(st0.valid)); if (!s2) continue;
+      const dk = `${rk(r2)}/${pid}/${s2.f}` + (smooth ? "/sm" : "") + (raw ? "/raw" : "");
+      if (V.has(dk)) return { run: r2, f: s2.f, D: V.get(dk) }; }
+    return null; },
   async mate(run, pid, f) {
     const [m, c] = run.split("/"); if (!/^(rrfs|nbm)$/.test(m) || !S.man.models.rrfsna || !allProds(S.man.models.rrfsna)[pid]) return null;   // 12-25 (Benjamin): HRRR no longer fills outside its domain with RRFS NA
     const P = allProds(S.man.models.rrfsna)[pid], accum = gfsAccum(P), st0 = S.runs[run].steps.find(x => x.f === f); if (!st0) return null;
