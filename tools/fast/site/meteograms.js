@@ -368,6 +368,45 @@ function axes(F, box, o) {
       c.restore(); }
     c.strokeStyle = tcol; c.fillStyle = tcol; c.font = o.tickFont || FONT(500, tpx); }
   c.textAlign = o.xAlign || "center"; c.textBaseline = "top";
+  if (F.footerAxis && F.pendingCredit) {
+    F.footerAxis = false;
+    const labels = [];
+    if (dayRows) {
+      const y0 = box.b + tl + pad, lh = Math.ceil(tpx * 1.3) + 2 * k;
+      if (hourRow) for (const t of xtHours) labels.push({ s: t.s, y: y0 });
+      for (const d of dayRows) labels.push({ s: d.s, y: y0 + (hourRow ? lh : 0) + d.row * lh });
+    } else for (const t of xt) labels.push({ s: t.s, y: box.b + tl + pad });
+    let bottom = -Infinity;
+    for (const l of labels) bottom = Math.max(bottom, l.y + c.measureText(l.s).actualBoundingBoxDescent);
+    const credit = F.pendingCredit, axisFont = c.font;
+    c.font = FONT(500, 9.5 * F.k); c.textBaseline = "alphabetic";
+    const cm = c.measureText(credit.text);
+    c.font = axisFont; c.textBaseline = "top";
+    // Extend only the bottom of desktop summaries whose date labels reach the source credit.
+    // Do this before drawing the labels so their lower edges are not clipped.
+    if (labels.length && bottom + 2 > credit.y - cm.actualBoundingBoxAscent) {
+      credit.y = Math.ceil(Math.max(labels.reduce((a, l) => Math.max(a, l.y), box.b) + tpx, bottom) + 8 * k + cm.actualBoundingBoxAscent);
+      const newH = Math.max(F.H, Math.ceil(credit.y + Math.max(cm.actualBoundingBoxDescent, 0) + 6 * k));
+      if (newH > F.H) {
+        const old = document.createElement("canvas");
+        old.width = F.cv.width; old.height = F.cv.height;
+        old.getContext("2d").drawImage(F.cv, 0, 0);
+        const keys = ["font", "textAlign", "textBaseline", "fillStyle", "strokeStyle", "lineWidth", "lineCap", "lineJoin", "miterLimit", "lineDashOffset", "globalAlpha", "globalCompositeOperation"];
+        const state = keys.map((key) => [key, c[key]]), dash = c.getLineDash();
+        F.H = newH;
+        F.cv.height = Math.round(F.H * MG_SC);
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.fillStyle = K.BG; c.fillRect(0, 0, F.cv.width, F.cv.height);
+        c.drawImage(old, 0, 0);
+        c.setTransform(MG_SC, 0, 0, MG_SC, 0, 0);
+        for (const [key, value] of state) c[key] = value;
+        c.setLineDash(dash);
+        old.width = old.height = 0;
+        if (F.frz) F.frz.H = F.H;
+        for (const axis of window.__mgDateAxis || []) axis.H = F.H;
+      }
+    }
+  }
   if (dayRows) {
     const y0L = box.b + tl + pad, lineH = Math.ceil(tpx * 1.3) + 2 * k, hourAt = new Set((xtHours || []).map((t) => t.x));
     if (hourRow) for (const t of xtHours) { const xx = px(t.x); if (tl) { c.beginPath(); c.moveTo(xx, box.b); c.lineTo(xx, box.b + tl); c.stroke(); } c.fillText(t.s, xx, y0L); }
@@ -673,7 +712,7 @@ function figPanels(spec) {
   } else {
   ftext(F, spec.title, 0.024 * W, (1 - 0.985) * H, 800, 20, K.INK);
   ftext(F, spec.sub, 0.024 * W, (1 - 0.958) * H, 600, 12, K.ACCENT);
-  ftext(F, spec.credit, 0.015 * W, F.H - 0.006 * H, 500, 9.5, K.MUTED, "alphabetic");
+  F.pendingCredit = { text: spec.credit, x: 0.015 * W, y: F.H - 0.006 * H };
   }
   // 12-05: desktop long-range (non-hourly) summaries get a slightly larger gap and bottom margin for the time + day rows; phone/narrow and HRRR hourly are unchanged.
   const timed = !nr && !spec.hourly, gapFrac = nr ? 0.2 : spec.wide ? (timed ? 0.4 : 0.3) : (timed ? 0.20 : 0.12), botFrac = timed ? 0.055 : 0.04;   // 12-07: the 16:9 pass summary keeps the same pixel gap for the two time rows
@@ -686,10 +725,12 @@ function figPanels(spec) {
   const pans = [];
   spec.panels.forEach((P, i) => {
     const off = legendOffset(lp, i);
+    F.footerAxis = !nr && i === n - 1;
     const g = drawPanelAxes(F, { l: lEdge * W, r: rEdge * W, t: top + i * (ah + gap) + off, b: top + i * (ah + gap) + ah + off }, P, Object.assign({}, sz, { xmode: spec.hourly ? "hours" : "days", xlim, narrow: nr }), i);
     pans.push({ kind: P.kind || "", box: g.box, x0: g.x0, x1: g.x1, y0: g.y0, y1: g.y1, hover: P.hover || null, frz: !!P.frz });
   });
   finishLegends(F);
+  if (F.pendingCredit) ftext(F, F.pendingCredit.text, F.pendingCredit.x, F.pendingCredit.y, 500, 9.5, K.MUTED, "alphabetic");
   F.cv.__frz = F.frz || null;
   if (pans.length) {
     const times = (spec.panels.find((P) => P.hover && P.hover.x) || {}).hover;

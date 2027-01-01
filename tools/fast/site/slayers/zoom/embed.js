@@ -312,9 +312,10 @@ function bBytes(o, seen, d) { if (!o || d > 4 || typeof o !== "object") return 0
   const pr = Object.getPrototypeOf(o); if (pr && Object.getPrototypeOf(pr)) return 0;   // plain objects only (the page's objects come from its own realm)
   let t = 0; for (const k in o) t += bBytes(o[k], seen, d + 1); return t; }
 const BVAL = new Map();   // 12-14: finished bundles, measured again at each trim (a bundle's hour can gain its precip rates later)
+function studioWideBundles() { try { return !!(frame && parent.innerWidth > 700 && CUR.G && CUR.G.w * CUR.G.h <= 400000); } catch (e) { return false; } }
 function bTrim() { let tot = 0; const seen = new Set();
   for (const [k, b] of BVAL) { if (BUN.get(k) === undefined) { BVAL.delete(k); BSZ.delete(k); continue; } const v = bBytes({ t0: b.tex0, t1: b.tex1, D: b.D, D1: b.D1 }, seen, 0) + 2e5; BSZ.set(k, v); tot += v; }
-  while (BUN.size > BUN_MAX || (tot > BUN_BYTES && BUN.size > 12)) { const k0 = BUN.keys().next().value; BUN.delete(k0); tot -= BSZ.get(k0) || 0; BSZ.delete(k0); BVAL.delete(k0); } }
+  const limit = frame && !studioWideBundles() ? 120e6 : BUN_BYTES; while (BUN.size > BUN_MAX || (tot > limit && BUN.size > 12)) { const k0 = BUN.keys().next().value; BUN.delete(k0); tot -= BSZ.get(k0) || 0; BSZ.delete(k0); BVAL.delete(k0); } }
 window.__zoomBundlesReady = () => { try { const z = API.state(); if (!z) return 0; const pre = `${z.rk}/${z.pid}/`; let n = 0; for (const k of BSZ.keys()) if (k.startsWith(pre)) n++; return n; } catch (e) { return 0; } };
 const bkey = z => `${z.rk}/${z.pid}/${z.f}` + (z.smooth ? "/sm" : "") + (z.barbs ? "/b" : "");
 let interactAt = 0;
@@ -591,7 +592,7 @@ function prefetch(z) {
     const order = [], seen = new Set([i0]), add = j => { if (j >= 0 && j < fs.length && !seen.has(j)) { seen.add(j); order.push(j); } };
     const bg = !!(API.work && API.work.enabled() && CUR.G && CUR.G.w * CUR.G.h > 400000);
     for (let d = 1; d <= (bg ? 8 : 4); d++) add(i0 + d * lastDir); for (let d = 1; d <= 3; d++) add(i0 - d * lastDir);
-    let phoneStudio = false; try { phoneStudio = !!(frame && parent && parent.innerWidth <= 700); } catch (e) {}
+    let phoneStudio = false; try { phoneStudio = !!(frame && (parent.innerWidth <= 700 || !CUR.G || CUR.G.w * CUR.G.h > 400000)); } catch (e) {}   // phones and large grids: smaller preload window to limit memory
     const far = frame && !phoneStudio ? 62 : (hasMate(z.run) ? MATE_WIN : (frame ? 18 : fs.length));   // 12-31: desktop Studio frames prepare the hours a scrub reaches; phone Studio keeps the smaller window so page scrolling stays smooth
     if (frame && !phoneStudio) { for (let d = 5; d <= far; d++) add(i0 + d); for (let d = 4; d <= 6; d++) add(i0 - d); }
     else for (let d = 5; d <= far; d++) { add(i0 + d * lastDir); add(i0 - d * lastDir); }

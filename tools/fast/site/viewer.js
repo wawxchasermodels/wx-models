@@ -1700,7 +1700,7 @@ function cacheNear(key) {   // run / product / hour of the map on screen, +-12 h
   try { const R_ = S.runs[S.run], st = R_ && R_.steps; if (!st) return false; const pre = rk(S.run) + "/"; if (!key.startsWith(pre)) return false;
     const parts = key.slice(pre.length).split("/"), f = +parts[1]; if (parts[0] !== S.prod && !(PRODS()[S.prod] || { fields: [] }).fields.includes(parts[0])) return false;
     const j = st.findIndex(x => x.f === f); if (j < 0) return false;
-    if (IS_STUDIO && S.zoomable && innerWidth > 700) return j >= S.i - 4 && j <= S.i + 60;   // 12-31: keep the hours a Studio scrub is about to reach, so they are not evicted before the drag
+    const g_ = R_.grid; if (IS_STUDIO && S.zoomable && innerWidth > 700 && g_ && g_.nx * g_.ny <= 400000) return j >= S.i - 4 && j <= S.i + 60;   // 12-31: keep the hours a Studio scrub is about to reach, so they are not evicted before the drag
     return Math.abs(j - S.i) <= 12; } catch (e) { return false; }
 }
 function cachePut(M, key, p, cap) {   // M.set + LRU trim by bytes once it resolves
@@ -3089,6 +3089,7 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
   // 12-27 instant-load perf: in Zoomable (desktop + phone) hold whole-run preload until the first Zoomable frame is painted
   if (zoomLite() && !zFirstPaint) { zHeldPre = [run, pid, i]; if (!preload._t) preload._t = setTimeout(() => { preload._t = null; window.__zoomFirstPaint(); }, 4000); return; }
   const steps = S.runs[run].steps, order = [];
+  const gs_ = S.runs[run].grid, wideStudio_ = IS_STUDIO && S.zoomable && innerWidth > 700 && gs_ && gs_.nx * gs_.ny <= 400000;
   { const seen = new Set([i]), add = j => { if (j < 0 || j >= steps.length) return; if (!seen.has(j)) { seen.add(j); order.push(j); } };   // 12-10: both directions first (scrubbing back is as quick as forward). 12-31: do not wrap to the far end of the run; Studio was spending its preload on the last hours instead of the hours ahead.
     const grid_ = S.runs[run] && S.runs[run].grid;
     if (grid_ && grid_.nx * grid_.ny > 400000 && WX_WORK.enabled() && !phoneZoomLite()) {
@@ -3100,7 +3101,7 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
       for (let d = 3; d <= 12; d++) add(i - d * dir);
     } else if (IS_STUDIO && S.zoomable) { for (let d = 1; d <= 12; d++) add(i + d); add(i - 1); add(i - 2); }
     else for (let d = 1; d <= 12; d++) { add(i + d); add(i - d); }
-    const maxD = (IS_STUDIO && S.zoomable) ? Math.min(steps.length, 62) : steps.length;
+    const maxD = (IS_STUDIO && S.zoomable) ? Math.min(steps.length, wideStudio_ ? 62 : 19) : steps.length;   // large grids and phones keep the smaller preload window
     for (let d = 13; d < maxD; d++) add(i + d);
     const backD = (IS_STUDIO && S.zoomable) ? Math.min(maxD, 8) : maxD;
     for (let d = 13; d < backD; d++) add(i - d); }
@@ -3119,7 +3120,7 @@ function preload(run, pid, i) {   // next 6 steps first, then the rest of the ru
       .then(() => (S.barbs && gustBarbsOK(run, pid) ? gustWind(run, pid, f) : null))
       .then(() => setTimeout(next, 0), () => setTimeout(next, 0));   // yield a macrotask between preloaded hours so rAF stays 60fps
   };
-  const conc = phoneZoomLite() ? 2 : (IS_STUDIO && S.zoomable) ? 8 : huge ? 3 : 4;
+  const conc = phoneZoomLite() ? 2 : wideStudio_ ? 8 : huge ? 3 : 4;
   for (let c = 0; c < conc; c++) next();   // 12-27 perf: 2 on huge CONUS grids (2-3.3 MB/hr) so jumps get instant pipe, 3 on standard grids, 2 on phone Zoomable
 }
 
@@ -4994,7 +4995,7 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261231studiolag4";
+const ZOOM_SRC = "slayers/zoom/embed?v=20261231studiolag5";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
