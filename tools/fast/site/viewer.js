@@ -1239,7 +1239,7 @@ const allProds = md => md._allP || (md._allP = (() => {
   // 12-29 (Benjamin 7:56 PM PT): ECMWF 9 km Positive Snow Depth + Terrain-Adjusted Positive Snow Depth & Kuchera (Experimental)
   if (A.snow && md && S.man && S.man.models && md === S.man.models.ifs9) {
     A.psnow = Object.assign({}, A.snow, { title: "Positive Snow Depth", fields: ["psnow"], fill: "psnow",
-      extra: "ECMWF snow depth gain since run start (new snow, melt and settling)  \u00b7  max {hi} in" });
+      extra: "ECMWF accumulated positive snow depth increases  \u00b7  max {hi} in" });
     A.tpsnow = Object.assign({}, A.snow, { title: "Terrain-Adjusted Positive Snow Depth (Experimental)", fields: ["tpsnow"], fill: "tpsnow", sub: true,
       extra: "estimate from ECMWF data, adjusted for elevation  \u00b7  snow depth gain  \u00b7  max {hi} in" });
     A.tkuch = Object.assign({}, A.snow, { title: "Terrain-Adjusted Kuchera (Experimental)", fields: ["tkuch"], fill: "tkuch", sub: true,
