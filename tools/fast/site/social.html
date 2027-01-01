@@ -47,6 +47,10 @@ html,body{margin:0;background:#15171c;color:#f4f2ee;font:14px Montserrat,system-
 #scrub button{background:#262931;color:#f4f2ee;border:1px solid #7d828c;border-radius:6px;min-width:36px;height:32px;font:700 18px Montserrat;touch-action:manipulation;cursor:pointer}
 #slbl{white-space:nowrap;font-weight:600;min-width:150px}
 @media (max-width:820px){#scrub{padding:6px 8px 0}#slbl{min-width:0;font-size:12px}}
+/* 01-01-2027 (Benjamin 1:16 PM PT "Zoomable view should be on social tab"): View = Zoomable shows the existing Zoomable map page (index.html?view=zoomable) in this frame; the Social stills, scrubber and strip are hidden only while it is on */
+#szf{display:block;width:100%;height:calc(100vh - 60px);min-height:420px;border:0;background:#111316}
+#szf[hidden]{display:none!important}
+body.szzoom #scrub,body.szzoom #main,body.szzoom #strip{display:none!important}
 </style></head>
 <body>
 <div id="bar">
@@ -85,13 +89,14 @@ html,body{margin:0;background:#15171c;color:#f4f2ee;font:14px Montserrat,system-
   <div id="lpout" hidden><video id="lpv" controls loop muted playsinline></video><div class="mp-row"><a id="lpdl" download>Save MP4</a><button type="button" id="lpshare" hidden>Share / Save to Photos</button></div></div>
 </div>
 <div id="lphint" hidden></div>
+<iframe id="szf" title="Zoomable map" hidden></iframe>
 <div id="main">
   <div class="fr" id="fv"><div class="hd"><b>9:16</b> 2160×3840 <a id="sv" download>Save PNG</a> <a id="sv1" download>Save 1280 JPG</a></div><img id="iv" alt="vertical frame"></div>
   <div class="fr" id="fh"><div class="hd"><b>16:9</b> 3840×2160 <a id="sh" download>Save PNG</a> <a id="sh1" download>Save 1280 JPG</a></div><img id="ih" alt="16:9 frame"></div>
 </div>
 <div id="strip" aria-label="All hours"></div>
 <script src="dropdowns.js?v=20261228framedd1"></script>
-<script src="social.js?v=20261227menu1"></script>
+<script src="social.js?v=20270101socialzoom1"></script>
 <script src="stormfind.js?v=20261109crop"></script>
 <script src="socialloop.js?v=20261227menu1"></script>
 <script src="reqbox.js?v=20261103m"></script>

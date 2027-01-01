@@ -849,6 +849,14 @@ async function boot() {
   setupPointer(); $("share") && ($("share").onclick = share); $("save") && ($("save").onclick = saveImage);
   $("obsbtn") && ($("obsbtn").onclick = obsOpen);
   if ($("smoothtog")) { $("smoothtog").checked = S.smooth; $("smoothtog").onchange = e => { S.smooth = e.target.checked; try { if (!Q.get("clean") && !Q.get("embed")) localStorage.setItem("vw:smooth", S.smooth ? "1" : "0"); } catch (err) { /* private mode */ } S.fillC = null; draw(); }; }
+  // 01-01-2027 (Benjamin 12-31-2026 1:41 PM PT "Yeah just do zoomable"): Counties on/off, shown only on the web / phone Zoomable view (never Studio)
+  if ($("countytog")) { let con = true; try { con = localStorage.getItem("zoom:counties") !== "0"; } catch (e) { /* private mode */ }
+    window.__zoomCounties = con; $("countytog").checked = con;
+    const countyUI = () => { const l = $("countylab"); if (l) l.hidden = !(S.zoomable && !IS_STUDIO && !Q.get("studio")); };
+    window.__countyUI = countyUI;
+    $("countytog").onchange = e => { window.__zoomCounties = e.target.checked; try { localStorage.setItem("zoom:counties", window.__zoomCounties ? "1" : "0"); } catch (err) { /* private mode */ }
+      for (const f of zoomFrames()) { try { f.contentWindow.__zoomCountiesSet && f.contentWindow.__zoomCountiesSet(window.__zoomCounties); } catch (err) { /* frame not ready */ } } };
+    countyUI(); }
   if ($("barbtog")) { $("barbtog").checked = S.barbs; $("barbtog").onchange = e => { S.barbs = e.target.checked; try { if (!Q.get("clean") && !Q.get("embed")) localStorage.setItem("vw:barbs", S.barbs ? "1" : "0"); } catch (err) { /* private mode */ } draw(); }; }
   $("mgbtn") && ($("mgbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("mg") : mgOpen("town"))); $("pfbtn") && ($("pfbtn").onclick = () => (window.studioSetMode ? window.studioSetMode("pass") : mgOpen("pass")));
   $("prod").onchange = e => { if (S.pre) S.pre.cancel = true; clearTimeout(wantRates._t); ++drawSeq; S.prod = e.target.value; S.lastTab[S.tab || tabOf(S.prod)] = S.prod; setLists(); draw(); };
@@ -5001,10 +5009,11 @@ function obsOpen() {
 // from the SAME decoded fields this page uses: productFields), so every model, run, member, product (snow included) and hour works the same
 // way. The canvas map keeps drawing underneath (hidden), so Studio's hour label, address, jump-to-hour and every other hook stay unchanged.
 // Studio: one embed per frame, laid exactly over the 9:16 and 16:9 frame canvases (same size and place as every other Studio map).
-const ZOOM_SRC = "slayers/zoom/embed?v=20261231studiolag5";
+const ZOOM_SRC = "slayers/zoom/embed?v=20270101county1";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
+  try { window.__countyUI && window.__countyUI(); } catch (e) { /* toggle not set up yet */ }
   if (!document.getElementById("zoomcss")) { const st = document.createElement("style"); st.id = "zoomcss";
     st.textContent = "iframe.zoomfr{position:absolute;border:0;background:#111316;z-index:1}body.zoomable #wrap>canvas#map{visibility:hidden}body.zoomable #zreset{display:none}" +
       "body.zoomable #jumpnote,body.zoomable #misshour{z-index:6}html body.zoomable #wrap>iframe.zoomfr{left:0;top:0;width:100%;height:100%}iframe.zoomfr.st{position:fixed;transform-origin:0 0;z-index:4;will-change:transform}";

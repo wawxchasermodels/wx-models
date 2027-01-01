@@ -2795,4 +2795,9 @@ function drawWaveLabels() {
   }
   window.__waveLabels = shown;
 }
-window.__waveReady = true; map.on("render", () => { try { drawWaveLabels(); } catch (e) { window.__waveErr = String(e); } });
+window.__waveReady = true;
+// 01-01-2027 (Benjamin 12-31-2026 1:41 PM PT "Yeah just do zoomable"): county lines + county names on the web / phone Zoomable map only.
+// Loaded lazily after the map is ready so it never delays the first weather paint; Studio frames (frame=169 / 916) are unchanged.
+if (!frame) { const countyStart = () => import("./counties.js?v=20270101county1").catch(e => { window.__countyErr = String(e); });
+  if (window.__zoomReady) setTimeout(countyStart, 300); else { const ct = setInterval(() => { if (window.__zoomReady) { clearInterval(ct); setTimeout(countyStart, 300); } }, 200); } }
+ map.on("render", () => { try { drawWaveLabels(); } catch (e) { window.__waveErr = String(e); } });
