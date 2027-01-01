@@ -150,16 +150,24 @@ class TestKucheraAndPhysicsSanity(unittest.TestCase):
         self.assertLess(tw_dry, tw_wet)
 
     def test_fram_freezing_rain_accretion(self):
-        # Marginal 31.8 F (-0.1 C) heavy freezing rain (0.15 in/hr) -> strong runoff (ILR < 0.35)
+        # Official Sanders & Barjenbruch (2016) Eqs. 2-7 spot checks:
+        # Eq. (5) Tw > -0.35 C: Tw=-0.1 C, P=0.15 in/hr, V=5 kt -> ILR ~ 0.45
         ilr_marg = float(FE.fram_ilr(-0.1, 0.15, 5.0))
-        # Cold 25 F (-4 C) light freezing drizzle (0.01 in/hr, 20 kt) -> high accretion (ILR > 0.80)
+        self.assertAlmostEqual(ilr_marg, 0.452, delta=0.01)
+        # Eq. (7) Tw <= -0.35 C, V <= 12 kt: Tw=-1.0 C, P=0.10 in/hr, V=10 kt -> ILR ~ 0.562
+        ilr_mod = float(FE.fram_ilr(-1.0, 0.10, 10.0))
+        self.assertAlmostEqual(ilr_mod, 0.562, delta=0.01)
+        # Eq. (6) Tw <= -0.35 C, V > 12 kt: Tw=-2.0 C, P=0.10 in/hr, V=20 kt -> ILR ~ 0.720
+        ilr_wind = float(FE.fram_ilr(-2.0, 0.10, 20.0))
+        self.assertAlmostEqual(ilr_wind, 0.720, delta=0.01)
+        # Cold light freezing drizzle (Tw=-4 C, P=0.01 in/hr, V=20 kt) -> capped at 1.09
         ilr_cold = float(FE.fram_ilr(-4.0, 0.01, 20.0))
-        # Above freezing (+1 C) -> 0
-        ilr_warm = float(FE.fram_ilr(1.0, 0.10, 10.0))
-        self.assertGreater(ilr_marg, 0.15)
-        self.assertLess(ilr_marg, 0.40)
-        self.assertGreater(ilr_cold, 0.80)
-        self.assertEqual(ilr_warm, 0.0)
+        self.assertGreater(ilr_cold, 0.95)
+        self.assertLessEqual(ilr_cold, 1.09)
+        # Tw < -7 C clamped to -7 C
+        self.assertAlmostEqual(float(FE.fram_ilr(-12.0, 0.05, 8.0)), float(FE.fram_ilr(-7.0, 0.05, 8.0)), places=6)
+        # Warm (Tw > 1 C) -> 0
+        self.assertEqual(float(FE.fram_ilr(1.2, 0.10, 10.0)), 0.0)
 
     def test_ivt_terrain_boundary_exact_dp(self):
         # sp = 855 hPa -> 925-850 slab has only 5 hPa above ground (not 37.5 hPa!)

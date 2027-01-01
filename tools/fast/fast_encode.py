@@ -705,13 +705,24 @@ def _kinc(R, m):
     return swe * kuchera_ratio(_tmax_col(R, m))
 
 def fram_ilr(tw_c, rate_in_hr, wind_kt):
-    """FRAM (Sanders & Barjenbruch 2016) ice-to-liquid ratio (0..1) from wet-bulb temp (C), precip rate (in/hr), and wind (kt)."""
-    tw = np.asarray(tw_c, float); r = np.asarray(rate_in_hr, float); w = np.maximum(np.asarray(wind_kt, float), 0.0)
-    ilr_p = np.clip(0.058 * np.power(np.maximum(r, 1e-4), -0.58), 0.15, 1.0)
-    ilr_t = np.where(tw <= 0.0, np.clip(0.35 - 0.22 * tw, 0.35, 1.0), np.clip(0.35 * (1.0 - tw / 0.5), 0.0, 0.35))
-    ilr_w = np.clip(0.025 * w + 0.52, 0.30, 1.0)
-    ilr = np.where(tw <= -0.35, 0.70 * ilr_p + 0.29 * ilr_t + 0.01 * ilr_w, 0.50 * ilr_t + 0.49 * ilr_p + 0.01 * ilr_w)
-    return np.where((tw <= 0.5) & (r > 0.0), np.clip(ilr, 0.0, 1.0), 0.0)
+    """Official FRAM (Sanders & Barjenbruch 2016, Wea. Forecasting 31, 1041-1060, Eqs. 2-7) ice-to-liquid ratio
+    from wet-bulb temp (C), precip rate (in/hr), and 10 m wind speed (kt).
+    12-31-26 audit: replaced ad-hoc linear approximations and swapped weights with exact Eqs. (2)-(7)."""
+    tw = np.asarray(tw_c, float); r = np.asarray(rate_in_hr, float); w = np.clip(np.asarray(wind_kt, float), 0.0, 30.0)
+    tw_c7 = np.maximum(tw, -7.0)   # Sanders & Barjenbruch (2016) p. 1055: all Tw < -7 C set to -7 C
+    ilr_p = 0.1395 * np.power(np.maximum(r, 0.02), -0.541)   # Eq. (2); dataset min P = 0.02 in/hr
+    ilr_t = -0.0071 * (tw_c7 ** 3) - 0.1039 * (tw_c7 ** 2) - 0.3904 * tw_c7 + 0.5545   # Eq. (3)
+    ilr_w = 0.0014 * (w ** 2) + 0.0027 * w + 0.7574   # Eq. (4)
+    ilr = np.where(
+        tw > -0.35,
+        0.70 * ilr_p + 0.29 * ilr_t + 0.01 * ilr_w,   # Eq. (5)
+        np.where(
+            w > 12.0,
+            0.73 * ilr_p + 0.01 * ilr_t + 0.26 * ilr_w,   # Eq. (6)
+            0.79 * ilr_p + 0.20 * ilr_t + 0.01 * ilr_w,   # Eq. (7)
+        ),
+    )
+    return np.where((tw <= 1.0) & (r > 0.0), np.clip(ilr, 0.0, 1.09), 0.0)
 
 def _fzinc(R, m):
     """FRAM freezing rain ice accretion (in) in this output interval."""
