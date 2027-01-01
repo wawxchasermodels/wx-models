@@ -20,7 +20,7 @@ const TZ = "America/Los_Angeles";
 // plus the Port Townsend 9444900 residual (observed minus predicted) at the same clock time. No official NWS flood levels.
 const STATIONS = [
   ["9439040", "Astoria, OR"], ["birchbay", "Birch Bay, WA"], ["9440581", "Cape Disappointment, WA"], ["9449424", "Cherry Point, WA"],
-  ["driftwood", "Driftwood Shores (Camano), WA"], ["everett", "Everett, WA"], ["9449880", "Friday Harbor, WA"],
+  ["driftwood", "Driftwood Shores (Camano), WA"], ["ebey", "Ebey Slough (Snohomish River)"], ["everett", "Everett, WA"], ["9449880", "Friday Harbor, WA"],
   ["9442396", "La Push, WA"], ["9443090", "Neah Bay, WA"], ["9444090", "Port Angeles, WA"], ["9444900", "Port Townsend, WA"],
   ["9447130", "Seattle, WA"], ["9446484", "Tacoma, WA"], ["9440910", "Toke Point, WA"], ["westbeach", "West Beach (Whidbey), WA"], ["9441102", "Westport, WA"],
 ];
@@ -36,11 +36,23 @@ const PROXY = {
   // Everett (12-29, Benjamin t4574u): NOAA Everett 9447659 is a harmonic (typ R) prediction station with its own official
   // 6-min predictions but no live gauge (removed 1996). Official curve = Everett's own 6-min predictions (own: true skips
   // the subordinate warp). Observed line = that prediction + Port Townsend 9444900 residual, as for Driftwood / West Beach.
-  everett: { pred: "9447659", predName: "Everett", ref: "9447659", residual: "9444900", own: true,
+  // Everett (01-01-2027, Benjamin t4668u): observed line, Conditional and verification now use the Seattle 9447130 residual
+  // (NOAA's control station for Everett). West Beach and Driftwood Shores keep the Port Townsend residual.
+  everett: { pred: "9447659", predName: "Everett", ref: "9447659", residual: "9447130", own: true,
     off: { typ: "R", htR: 1, ltR: 1, htMin: 0, ltMin: 0 }, lat: 47.98, lon: -122.223 },
 };
 const PROXY_NOTE = "Observed water level comes from the Port Townsend gauge.";
-const stLabel = (k) => ALIAS[k] ? `Cherry Point ${ALIAS[k]}` : (PROXY[k] ? PROXY[k].pred : k);
+// Per-station observed-source note: Everett borrows the Seattle gauge (01-01-2027); West Beach and Driftwood Shores keep Port Townsend.
+const proxyNote = (p) => !p ? null : (p.residual === "9447130" ? "Observed water level comes from the Seattle gauge." : PROXY_NOTE);
+const residualName = (p) => (p && p.residual === "9447130") ? "Seattle (9447130)" : "Port Townsend (9444900)";
+// Ebey Slough (Snohomish River), 01-01-2027 Benjamin t4668u: Snohomish County gauge "Ebey Slough Above HWY 2" (site 16, NWS EBYW1).
+// River gauge in ft NAVD88, no NOAA tide predictions. Chart: observed water level (NWS Northwest River Forecast Center feed of the
+// county gauge, gauge datum + 3.67 ft = NAVD88, checked against the county NAVD88 readings) and, as a reference only, the NOAA
+// Everett 9447659 predicted tide converted to NAVD88 (ft NAVD88 = ft MLLW - 2.03). No Conditional or verification (a tide-residual
+// forecast is not meaningful for a river gauge), and no flood lines (NWS has no flood stages for EBYW1).
+const RIVER = { ebey: { lid: "EBYW1", predSid: "9447659", navd88FromMLLW: -2.03 } };
+const EBEY_NOTE = "Observed: Snohomish County Ebey Slough Above HWY 2 gauge (NWS EBYW1), ft NAVD88. Blue dashed: Everett predicted tide converted to NAVD88, for reference only.";
+const stLabel = (k) => ALIAS[k] ? `Cherry Point ${ALIAS[k]}` : (RIVER[k] ? RIVER[k].lid : (PROXY[k] ? PROXY[k].pred : k));
 // 9440581 is NOAA's official "Cape Disappointment" harmonic / PORTS gauge (CPTW1): live water levels and
 // official predictions. It has no air-pressure sensor; observed pressure is borrowed from Toke Point,
 // then Westport (same fallback as Astoria). SST uses a per-station Coral Reef Watch or MUR pixel (see sst.json). No official
@@ -807,6 +819,38 @@ function startSavedVerification(o, key, proxy, locId, R, now) {
   };
 }
 
+async function loadRiver(key, my, R, now) {
+  const rv = RIVER[key];
+  const name = (STATIONS.find((s) => s[0] === key) || [key, key])[1];
+  const isDefaultView = (T.vl === 24 && T.sd === 7 && T.days === 9 && !T.from);
+  if (!HEADLESS && isDefaultView) {
+    const url = `${TIDE_R2}${encodeURIComponent(key)}.json`;
+    let snap = null;
+    try { const r = await tfetch(url, { cache: "no-cache" }, R2_MS); if (r.ok) snap = await r.json(); } catch (e) { snap = null; }
+    if (my !== seq) return;
+    const d = fromSnapshot(snap, key, R);
+    window.__tideR2 = { url, used: !!d, generated: snap && snap.generated_at, why: d ? null : (snap ? "file is for another view or calculation" : "no file") };
+    if (d && Date.now() - snap.gen_now <= R2_STALE) { D = d; setMsg(""); note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1; window.__tideDrawn++; return; }
+  }
+  let obsAll = [];
+  try {
+    const r = await tfetch(`${TIDE_R2}coops/${key}/water_level.json`, { cache: "no-cache" }, EXTRA_MS);
+    if (r.ok) { const j = await r.json(); obsAll = (j.pts || []).filter((p) => Array.isArray(p) && isFinite(p[1])); }
+  } catch (e) { obsAll = []; }
+  if (my !== seq) return;
+  const ref = await coops("predictions", rv.predSid, R.start - HR, R.end + HR, "&datum=MLLW&interval=6");
+  if (my !== seq) return;
+  if (!obsAll.length) throw new Error("no Ebey Slough readings available");
+  const inR = (a) => a.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR);
+  const obs = inR(obsAll), pred = inR(ref.map(([t, v]) => [t, v + rv.navd88FromMLLW]));
+  D = { st: key, sid: rv.lid, name, R, now, river: true, pred, obs, cond: [], condRaw: [], condOff: [], condOn: [], partsAt: null,
+    ver: [], stats: null, vl: T.vl, sd: T.sd, nIssues: 0, nArchive: 0, rNow: null, rSlow: null, bias: 0, cyc: null, stofsEnd: null,
+    flood: null, floods: [], floodSkip: [], pr: null, tObs: obs.length ? obs[obs.length - 1][0] : null,
+    method: "river-observed", windOn: false, windCycle: null, aifs: null, sst: null, fcP: null, obsP: null, calib: null, calibBg: null,
+    proxy: null, predSid: rv.predSid, residualSid: null, proxyNote: null, datum: "NAVD88", final: true, stage: "river" };
+  setMsg(""); note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1; window.__tideDrawn++;
+}
+
 async function load() {
   zoomReset(); syncZoomChrome();
   // t3131u: hide a leftover hover strip immediately so flood numbers (and every other row)
@@ -815,6 +859,7 @@ async function load() {
   const my = ++seq; const R = range(); const now = R.now;
   setMsg("Loading tides\u2026");
   const key = T.st, proxy = PROXY[key] || null, locId = proxy ? key : sidOf(key);
+  if (RIVER[key]) { try { await loadRiver(key, my, R, now); } catch (e) { if (my === seq) { D = null; window.__tideErr = String(e && e.message || e); setMsg("Could not load tides"); draw(); } } return; }
   const predRef = proxy ? proxy.ref : sidOf(key), resSt = proxy ? proxy.residual : null;
   const st = proxy ? proxy.pred : sidOf(key);
   const b0 = Math.min(R.start, now - SLOW_DAYS * DAY), eP = Math.max(R.end, now) + 3 * HR;
@@ -1024,7 +1069,7 @@ async function load() {
       const prNow = pIB(now) != null ? { t: now, hpa: pIB(now) } : pr;
       return { st: key, sid: st, name, R, now, pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR), obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
         cond, condRaw, condOff, condOn, partsAt, sst, fcP, obsP, calib, calibBg, ver, stats, vl: T.vl, sd: T.sd, nIssues: issues.length, nArchive: issues.filter((i) => i.kind === "archive").length, rNow, rSlow, bias, cyc: sto ? cyc : null, stofsEnd: rsEnd ? rsEnd[0] : null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: prNow, tObs, method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle,
-        aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency }, windTest, proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null };
+        aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency }, windTest, proxy, predSid: st, residualSid: resSt, proxyNote: proxyNote(proxy) };
   };
   const paint = (d) => { D = d; setMsg(""); note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1; };
   // Custom view: precomputed Conditional for the overlap (see overlapFromSnap). Default view and the headless build never get here with a file.
@@ -1086,7 +1131,7 @@ async function load() {
       paintLive({ st: key, sid: st, name, R, now, pred: pred.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR), obs: obs.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
         cond: [], condRaw: [], condOff: null, condOn: null, partsAt: null, sst: null, fcP: null, obsP: null, calib: null, calibBg: null, ver: [], stats: null, vl: T.vl, sd: T.sd, nIssues: 0, nArchive: 0,
         rNow: null, rSlow: null, bias: 0, cyc: null, stofsEnd: null, flood: md.flood, floods: md.floods || [], floodSkip: md.floodSkip || [], pr: sPr.done ? sPr.v : null, tObs,
-        method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle: null, aifs: null, stage: 1, proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null });
+        method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle: null, aifs: null, stage: 1, proxy, predSid: st, residualSid: resSt, proxyNote: proxyNote(proxy) });
     }
     // Fresh custom overlap: official later days from NOAA, Conditional tail continued from the file
     // (same leftover as the precomputed chart). Overlapping values stay the file's.
@@ -1119,7 +1164,7 @@ async function load() {
         tObs: obs.length ? obs[obs.length - 1][0] : (ov.x && ov.x.tObs) || null,
         method: "stofs-free" + (T.wind ? "+wind" : ""), windOn: !!T.wind, windCycle: (ov.x && ov.x.windCycle) || null,
         aifs: fcP && { src: fcP.src, run: fcP.run, note: fcP.note, latency: fcP.latency },
-        proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null,
+        proxy, predSid: st, residualSid: resSt, proxyNote: proxyNote(proxy),
         final: true, stage: 3
       };
       if (savedVerification) {
@@ -1182,11 +1227,11 @@ function drawChart(c, W, H, opt) {
   const { R } = D, pad = 14 * s;
   // header
   c.textBaseline = "alphabetic"; c.textAlign = "left"; c.fillStyle = COL.text;
-  c.font = F(800, 22); const y1 = pad + 22 * s; c.fillText(`${D.name}  \u00b7  ${stLabel(D.st)}`, pad, y1);
+  c.font = F(800, 22); const y1 = pad + 22 * s; c.fillText(D.river ? D.name : `${D.name}  \u00b7  ${stLabel(D.st)}`, pad, y1);
   c.font = F(600, 13.5); c.fillStyle = COL.axis;
-  c.fillText(`Water level, feet above MLLW  \u00b7  ${fMd.format(new Date(R.start))} \u2013 ${fMd.format(new Date(R.end - 1))}, ${new Date(R.end - 1).getUTCFullYear()}  \u00b7  ${zoneName(R.now)}`, pad, y1 + 21 * s);
+  c.fillText(`Water level, feet above ${D.river ? "NAVD88" : "MLLW"}  \u00b7  ${fMd.format(new Date(R.start))} \u2013 ${fMd.format(new Date(R.end - 1))}, ${new Date(R.end - 1).getUTCFullYear()}  \u00b7  ${zoneName(R.now)}`, pad, y1 + 21 * s);
   // legend
-  const items = [["Official prediction", COL.pred, 2.2], ["Observed", COL.obs, 2.2], [D.calib ? "Conditional Prediction (experimental, calibrated)" : "Conditional Prediction (experimental)", COL.cond, 3.2]];
+  const items = D.river ? [["Everett predicted tide (reference, NAVD88)", COL.pred, -1], ["Observed", COL.obs, 2.2]] : [["Official prediction", COL.pred, 2.2], ["Observed", COL.obs, 2.2], [D.calib ? "Conditional Prediction (experimental, calibrated)" : "Conditional Prediction (experimental)", COL.cond, 3.2]];
   if (D.ver.length) items.splice(2, 0, [`Conditional, verified (${D.ver.some((v) => v[4]) ? "calibrated, " : ""}issued ${D.vl}\u2013${D.vl + 6} h before)`, COL.ver, -2]);
   // t3052u: flood stages are labeled on the lines and in the hover readout, not as legend rows
   window.__tideLegend = items.map((it) => it[0]);
@@ -1208,8 +1253,9 @@ function drawChart(c, W, H, opt) {
   // info lines (bottom): one short qualitative line + the credit. Figures go in the Details panel.
   const infoBase = [];
   if (D.proxyNote) infoBase.push(D.proxyNote);
-  infoBase.push(D.sst && D.sst.fc ? "Conditional accounts for air pressure, sea temperature and its forecast, and recent observed water levels." : "Conditional accounts for air pressure, sea temperature, and recent observed water levels.");
-  const info = infoBase.concat([productsLine(T.wind, D.sst, D.aifs, D.obsP, D.sid)]);
+  if (D.river) { infoBase.length = 0; infoBase.push(EBEY_NOTE); }
+  if (!D.river) infoBase.push(D.sst && D.sst.fc ? "Conditional accounts for air pressure, sea temperature and its forecast, and recent observed water levels." : "Conditional accounts for air pressure, sea temperature, and recent observed water levels.");
+  const info = infoBase.concat(D.river ? ["Data: NWS Northwest River Forecast Center (EBYW1, Snohomish County gauge) and NOAA CO-OPS Everett tide predictions."] : [productsLine(T.wind, D.sst, D.aifs, D.obsP, D.sid)]);
   window.__tideCanvasNotes = info.slice();
   const infoFs = portrait ? 12.5 : 12.5, lh = 18 * s;
   // verification stats box (bottom right in landscape, above the info lines in portrait)
@@ -1260,7 +1306,7 @@ function drawChart(c, W, H, opt) {
   c.lineWidth = 1 * s; c.strokeStyle = COL.grid; c.font = F(600, 12.5); c.fillStyle = COL.axis;
   c.textAlign = "right"; c.textBaseline = "middle";
   for (let v = lo; v <= hi + 1e-9; v += ys) { const y = Math.round(Y(v)) + 0.5; c.beginPath(); c.moveTo(X0, y); c.lineTo(X1, y); c.stroke(); c.fillText(`${+v.toFixed(2)}`, X0 - 8 * s, y); }
-  c.save(); c.translate(pad + 8 * s, (Y0 + Y1) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.fillText("ft (MLLW)", 0, 0); c.restore();
+  c.save(); c.translate(pad + 8 * s, (Y0 + Y1) / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.fillText(D.river ? "ft (NAVD88)" : "ft (MLLW)", 0, 0); c.restore();
   // 11-15 (Benjamin): small M/D (11/15) centered under every midnight grid line, replacing the every-Nth "Nov 15" / weekday labels. Font shrinks to fit (phone 390px included).
   const nd = Math.round((t1 - t0) / DAY), dayW = nd > 0 ? (X1 - X0) / nd : (X1 - X0);
   c.textAlign = "center"; c.textBaseline = "top";
@@ -1359,7 +1405,7 @@ function drawChart(c, W, H, opt) {
   }
   const line = (pts, col, w, gapMs) => { if (!pts.length) return; c.strokeStyle = col; c.lineWidth = w * s; c.lineJoin = "round"; c.lineCap = "round"; c.beginPath(); let pen = false, lt = 0;
     for (const [t, v] of pts) { const x = X(t), y = Y(v); if (!pen || (gapMs && t - lt > gapMs)) { c.moveTo(x, y); pen = true; } else c.lineTo(x, y); lt = t; } c.stroke(); };
-  line(D.pred, COL.pred, 2.2);
+  if (D.river) { c.save(); c.setLineDash([7 * s, 5 * s]); line(D.pred, COL.pred, 2.2); c.restore(); } else line(D.pred, COL.pred, 2.2);
   if (D.ver.length) {   // faint dashed: what the Conditional line had said (issued vl..vl+6 h earlier); a new snapshot every 6 h
     c.save(); c.setLineDash([5 * s, 4 * s]); line(D.ver.map((p) => [p[0], p[1]]), COL.ver, 2, 7 * 60000); c.restore();
     // hindcast span (snapshots reconstructed after the fact, before the live archive began)
@@ -1521,7 +1567,7 @@ function readout(t) {
   const p = interp(D.pred, t), o = interp(D.obs, t), cc = interp(D.cond, t);
   const vv = D.ver.length ? interp(D.ver.map((q) => [q[0], q[1]]), t) : null;
   const rows = [];
-  if (p != null) rows.push({ k: "pred", lab: "Official prediction", col: COL.pred, v: p });
+  if (p != null) rows.push({ k: "pred", lab: D.river ? "Everett predicted tide (reference)" : "Official prediction", col: COL.pred, v: p });
   if (o != null) rows.push({ k: "obs", lab: "Observed", col: COL.obs, v: o });
   if (vv != null) rows.push({ k: "ver", lab: "Conditional, verified", col: COL.ver, v: vv });
   if (cc != null) rows.push({ k: "cond", lab: "Conditional Prediction", col: COL.cond, v: cc });
@@ -1628,7 +1674,8 @@ function fillDetails() {
   const pt = D.partsAt ? D.partsAt(tHover != null ? tHover : tRef) : {};
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   const bits = [];
-  if (D.proxy) bits.push(row("Observed source", D.proxy.own ? `No live NOAA gauge at this location. Official prediction is NOAA ${D.proxy.predName} (${D.proxy.pred}) harmonic tide predictions. The observed line is that prediction plus the Port Townsend (9444900) residual (observed minus predicted).` : `No NOAA gauge at this location. Official prediction is the ${D.proxy.predName} (${D.proxy.pred}) subordinate tide (from ${D.proxy.ref}). The observed line is that prediction plus the Port Townsend (9444900) residual (observed minus predicted).`));
+  if (D.river) bits.push(row("Observed source", "Snohomish County gauge Ebey Slough Above HWY 2 (site 16, NWS EBYW1), water level in feet NAVD88, from the NWS Northwest River Forecast Center. The dashed blue line is the NOAA Everett (9447659) predicted tide converted to NAVD88 (ft NAVD88 = ft MLLW - 2.03), shown for reference only. No Conditional Prediction or verification is shown for this river gauge, and NWS has no flood stages for it."));
+  if (D.proxy) bits.push(row("Observed source", D.proxy.own ? `No live NOAA gauge at this location. Official prediction is NOAA ${D.proxy.predName} (${D.proxy.pred}) harmonic tide predictions. The observed line is that prediction plus the ${residualName(D.proxy)} residual (observed minus predicted).` : `No NOAA gauge at this location. Official prediction is the ${D.proxy.predName} (${D.proxy.pred}) subordinate tide (from ${D.proxy.ref}). The observed line is that prediction plus the ${residualName(D.proxy)} residual (observed minus predicted).`));
   if (lastObs) bits.push(row("Latest observed", `${lastObs[1].toFixed(2)} ft at ${fTime.format(new Date(lastObs[0]))} ${zoneName(lastObs[0])}`));
   if (D.rNow != null) bits.push(row("Residual", `${sgn(D.rNow, 2)} ft (observed \u2212 official prediction)`));
   if (pt.p != null) bits.push(row("Air pressure", `${pt.p.toFixed(1)} hPa, about ${sgn(pt.ib, 2)} ft on the water`));
