@@ -1239,9 +1239,10 @@ const allProds = md => md._allP || (md._allP = (() => {
       extra: "estimate from ECMWF data, adjusted for elevation  \u00b7  {lo} to {hi}\u00b0F in view" });
   // 12-29 (Benjamin 7:56 PM PT): ECMWF 9 km Positive Snow Depth + Terrain-Adjusted Positive Snow Depth & Kuchera (Experimental)
   // 01-01-27 (Benjamin 12:10 AM PT): Positive Snow Depth on every model whose data includes snow depth, same name, colors and caption style as ECMWF 9 km.
-  if (A.snow && md && S.man && S.man.models) {
+  const psBase = A.snow || A.esnow;
+  if (psBase && md && S.man && S.man.models) {
     const psSrc = (md === S.man.models.ifs9 || md === S.man.models.ifs || md === S.man.models.eps) ? "ECMWF" : (md.site || "Model");
-    A.psnow = Object.assign({}, A.snow, { title: "Positive Snow Depth", fields: ["psnow"], fill: "psnow",
+    A.psnow = Object.assign({}, psBase, { title: "Positive Snow Depth", fields: ["psnow"], fill: "psnow",
       extra: psSrc + " accumulated positive snow depth increases  \u00b7  max {hi} in" });
   }
   if (A.snow && md && S.man && S.man.models && md === S.man.models.ifs9) {
