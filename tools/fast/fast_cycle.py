@@ -508,6 +508,18 @@ def main():
     if not a.dry_run and not a.steps and "ifs9" not in paused and not ({"psnow", "tpsnow", "tkuch"} <= paused) and ("ifs9" in models or ("hrrr" in models and not a.cycle)):
         try: terrain_kuchera_psd_after(t_end, "ifs9" in models, t_start)
         except Exception as e: print("[tkuch_psd] skipped:", repr(e)[:200], flush=True)
+    # 01-01-27 (Benjamin 12:10 AM PT): Positive Snow Depth on every model whose data includes snow depth.
+    if not a.dry_run and not a.steps and "psnow" not in paused:
+        try:
+            left = t_end - time.time()
+            if left >= 60:
+                subprocess.run([sys.executable, "-u", os.path.join(HERE, "positive_snow_depth.py")], timeout=min(1800, left), check=False)
+            else:
+                print("[psnow] no time left, a later job will add it", flush=True)
+        except subprocess.TimeoutExpired:
+            print("[psnow] time limit reached, a later job will retry", flush=True)
+        except Exception as e:
+            print("[psnow] skipped:", repr(e)[:200], flush=True)
 
 def terrain_kuchera_psd_after(t_end, own, t_start):
     """Run terrain_kuchera_psd.py (psnow, tpsnow, tkuch) with a tight time cap, skipping ECMWF's own windows on HRRR jobs."""
