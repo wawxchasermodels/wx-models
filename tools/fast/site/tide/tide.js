@@ -557,7 +557,8 @@ function sstFcDelta(fc, t0, t) {
 
 async function archive(st, b, e) {   // snapshots issued in [b, e] (ms); missing months are fine (archive not started yet)
   const months = []; for (let d = new Date(b); d.getTime() <= e + 31 * DAY; d.setUTCMonth(d.getUTCMonth() + 1, 1)) { const m = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`; if (!months.includes(m) && Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) <= e) months.push(m); }
-  let have = null, calib = null; try { const r = await tfetch(`${ARCH}index.json`, { cache: "no-cache" }, EXTRA_MS); if (r.ok) { const j = await r.json(); have = (j.months || {})[st] || []; calib = (j.calib || {})[st] || null; ARCH_UPDATED = j.updated || null; } } catch (err) { have = null; }
+  // No-gauge stations share the archived residual forecasts of their residual gauge (2027-01-01).
+  let have = null, calib = null; try { const r = await tfetch(`${ARCH}index.json`, { cache: "no-cache" }, EXTRA_MS); if (r.ok) { const j = await r.json(); if (PROXY[st] && !((j.months || {})[st] || []).length) st = PROXY[st].residual; have = (j.months || {})[st] || []; calib = (j.calib || {})[st] || null; ARCH_UPDATED = j.updated || null; } } catch (err) { have = null; }
   if (!have) return { issues: [], calib: null };
   const got = await Promise.all(months.filter((m) => have.includes(m)).map(async (m) => { try { const r = await tfetch(`${ARCH}${st}/${m}.json`, { cache: "no-cache" }, EXTRA_MS); return r.ok ? (await r.json()).issues || [] : []; } catch (err) { return []; } }));
   return { issues: got.flat().filter((i) => i.t >= b && i.t <= e && Array.isArray(i.r)).sort((x, y) => x.t - y.t), calib };
@@ -752,6 +753,60 @@ function applyPredOffsets(ref, off) {
   return out;
 }
 
+// Saved charts contain the default verification lead only. For another lead or stats window,
+// recalculate verification from the archived forecasts and the saved NOAA history (no extra NOAA calls).
+function startSavedVerification(o, key, proxy, locId, R, now) {
+  const lead = T.vl, days = T.sd;
+  const obsSt = proxy ? proxy.residual : sidOf(key), predRef = proxy ? proxy.ref : sidOf(key);
+  const cache = new Map();
+  const read = (station, product) => {
+    const url = `${TIDE_R2}coops/${encodeURIComponent(station)}/${product}.json`;
+    if (!cache.has(url)) cache.set(url, (async () => {
+      try { const r = await tfetch(url, { cache: "no-cache" }, EXTRA_MS); if (!r.ok) return []; const j = await r.json(); return Array.isArray(j.pts) ? j.pts : []; }
+      catch (e) { return []; }
+    })());
+    return cache.get(url);
+  };
+  const lo = Math.min(R.start, now - (days + 1) * DAY) - 2 * DAY;
+  const hi = Math.max(Math.min(R.end, now), now) + 3 * HR;
+  const clip = (a) => (a || []).filter((p) => p[0] >= lo && p[0] <= hi);
+  const pArch = archive(locId, Math.min(R.start, now - days * DAY) - 61 * HR, Math.min(R.end, now)).catch(() => ({ issues: [], calib: null }));
+  const pHistory = (async () => {
+    try {
+      const [ref0, obs0, res0] = await Promise.all([
+        read(predRef, "predictions"), read(obsSt, "water_level"),
+        proxy && proxy.residual !== predRef ? read(proxy.residual, "predictions") : Promise.resolve(null)
+      ]);
+      const ref = clip(ref0), rawObs = clip(obs0);
+      if (!proxy) return { pred: ref, obs: rawObs };
+      const pred = proxy.own ? ref : applyPredOffsets(ref, proxy.off);
+      const resPred = proxy.residual === predRef ? ref : clip(res0);
+      const pm = new Map(pred), rm = new Map(resPred), obs = [];
+      for (const [t, v] of rawObs) {
+        const pRes = rm.has(t) ? rm.get(t) : interp(resPred, t), pLoc = pm.has(t) ? pm.get(t) : interp(pred, t);
+        if (pRes != null && pLoc != null) obs.push([t, pLoc + (v - pRes)]);
+      }
+      return { pred, obs };
+    } catch (e) { return { pred: [], obs: [] }; }
+  })();
+  return async (predNow, obsNow) => {
+    const [arch, hist] = await Promise.all([pArch, pHistory]);
+    const pred = mergePts(hist.pred, predNow), obs = mergePts(hist.obs, obsNow);
+    const issues = arch.issues || [];
+    const tObs = obs.length ? obs[obs.length - 1][0] : (o.x.tObs != null ? o.x.tObs : null);
+    const tPast = Math.min(R.end, tObs != null ? tObs : now);
+    const verAll = verified(pred, issues, lead, tPast, Math.min(R.start, now - days * DAY) - HR);
+    // When only the stats window changed, keep the saved verification line for the saved days.
+    const result = {
+      ver: o.ver != null ? verAll.filter((p) => p[0] >= R.start - HR && p[0] < o.fileStart).concat(o.ver)
+        : verAll.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR),
+      stats: tObs != null ? verStats(pred, obs, verAll, tObs - days * DAY, tObs) : null,
+      nIssues: issues.length, nArchive: issues.filter((i) => i.kind === "archive").length
+    };
+    return result;
+  };
+}
+
 async function load() {
   zoomReset(); syncZoomChrome();
   // t3131u: hide a leftover hover strip immediately so flood numbers (and every other row)
@@ -792,7 +847,7 @@ async function load() {
   const sameView = !!(D && D.final && D.st === key && D.R.start === R.start && D.R.end === R.end && D.vl === T.vl && D.sd === T.sd);
   const name = (STATIONS.find((s) => s[0] === key) || [key, key])[1];
   let ov = null, tailDead = false, tailTimer = null;
-  let fetchPlan = "live";
+  let fetchPlan = "live", savedVerification = null;
   const isDefaultView = (T.vl === 24 && T.sd === 7 && T.days === 9 && !T.from);
   const paintOv = (o, extra) => {
     const x = o.x, needTail = R.end - o.condEnd > HR;
@@ -821,12 +876,22 @@ async function load() {
       const needTail = R.end - ov.condEnd > HR;
       fetchPlan = needHead && needTail ? "head-tail" : needHead ? "head" : needTail ? "tail" : "r2-full";
       if (needTail) tailTimer = setTimeout(() => { tailDead = true; if (my === seq && D && D.condTail === "loading") { D.condTail = "none"; draw(); } }, 30000);
-      paintOv(ov, fetchPlan === "r2-full" ? { final: true, stage: "r2o", condTail: null, condFrom: null } : { final: false, stage: "r2o" });
+      if (T.vl && (snap.vl !== T.vl || snap.sd !== T.sd)) savedVerification = startSavedVerification(ov, key, proxy, locId, R, now);
+      paintOv(ov, fetchPlan === "r2-full" ? { final: !savedVerification, stage: "r2o", condTail: null, condFrom: null } : { final: false, stage: "r2o" });
       if (fetchPlan === "r2-full") {
         window.__tideFetch = { plan: "r2-full", noaaPred: false, noaaObs: false, predWindows: [], obsWindows: [] };
-        window.__tideDrawn++;
         const age = Date.now() - ov.gen;
         if (age > R2_FRESH) void topUpLatestObs(key, my);
+        if (savedVerification) {
+          let v = null;
+          try { v = await savedVerification(ov.pred, ov.obs); }
+          catch (e) { if (my === seq) window.__tideErr = String(e && e.message || e); }
+          if (my !== seq) return;
+          // Update in place so observations added by the background top-up are kept.
+          D = Object.assign({}, D, v || {}, { final: true });
+          note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1;
+        }
+        window.__tideDrawn++;
         return;
       }
     }
@@ -1057,6 +1122,15 @@ async function load() {
         proxy, predSid: st, residualSid: resSt, proxyNote: proxy ? PROXY_NOTE : null,
         final: true, stage: 3
       };
+      if (savedVerification) {
+        try {
+          const v = await savedVerification(pred, obs);
+          // If only the stats window changed, preserve the existing saved verification line.
+          if (ov.ver != null) v.ver = d.ver;
+          Object.assign(d, v);
+        } catch (e) { if (my === seq) window.__tideErr = String(e && e.message || e); }
+        if (my !== seq) return;
+      }
       if (tailTimer) clearTimeout(tailTimer);
       paintLive(d); window.__tideDrawn++;
       return;
