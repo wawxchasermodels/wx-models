@@ -1,0 +1,416 @@
+{
+  "_doc": "Guard registry (Benjamin 2026-11-21 t3311u 'make sure our checks don't get longer again' + t3312u 'built the most efficient, fastest way'). Every guard step run by guards_scoped.sh (run_step TIMEKEY) and every *_guard.py must have an entry. limit_s = time limit recorded from measured medians (ceil(max(1.5 x median, 1.2 x p90)) over 531 step files, 2026-11-21). Limits may only go DOWN automatically (guard_timing.py recalibrate); raising one needs Benjamin's OK and a note here. See GUARD_RULES.md.",
+  "_fields": "script, limit_s, median_s (measured), trigger (guards_scoped.sh classify flag or 'always'), ship_viewports (sizes on ships; nightly may use more), upstream (outside hosts; must go through upstream_cache), browser ('shared' = one browser, fresh context per case | 'none'), exempt (true = pre-2026-11-21 guard grandfathered for the fixed-wait ratchet only)",
+  "guards": {
+    "pass": {
+      "script": "qa_guards/pass_chart_guard.py",
+      "limit_s": 45,
+      "median_s": 27,
+      "trigger": "NEED_PASS",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [],
+      "browser": "shared"
+    },
+    "pass_smoke": {
+      "script": "qa_guards/pass_chart_guard.py --smoke",
+      "limit_s": 25,
+      "median_s": 15,
+      "trigger": "NEED_PASS_SMOKE",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [],
+      "browser": "shared"
+    },
+    "pass_style": {
+      "script": "qa_guards/pass_style_guard.py",
+      "limit_s": 40,
+      "median_s": 24,
+      "trigger": "NEED_PASS_STYLE",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [],
+      "browser": "shared"
+    },
+    "layout_map": {
+      "script": "studio_refresh_qa/layout_test.py --groups map",
+      "limit_s": 150,
+      "median_s": 99,
+      "trigger": "NEED_LAYOUT",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [],
+      "browser": "shared"
+    },
+    "layout": {
+      "script": "studio_refresh_qa/layout_test.py --groups <rest>",
+      "limit_s": 110,
+      "median_s": 70,
+      "trigger": "NEED_LAYOUT",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [],
+      "browser": "shared"
+    },
+    "studio_drag": {
+      "script": "qa_guards/studio_drag_guard.py",
+      "limit_s": 55,
+      "median_s": 32,
+      "trigger": "NEED_STUDIO_DRAG",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [
+        "cdn.star.nesdis.noaa.gov"
+      ],
+      "browser": "shared"
+    },
+    "satellite_tiling": {
+      "script": "qa_guards/satellite_tiling_guard.py",
+      "limit_s": 85,
+      "median_s": 38,
+      "trigger": "NEED_SAT_TILE",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [
+        "cdn.star.nesdis.noaa.gov"
+      ],
+      "browser": "shared"
+    },
+    "satellite_sync": {
+      "script": "qa_guards/satellite_sync_guard.py",
+      "limit_s": 590,
+      "median_s": 391,
+      "trigger": "NEED_SAT_SYNC",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [
+        "cdn.star.nesdis.noaa.gov"
+      ],
+      "browser": "shared"
+    },
+    "label_sharpness": {
+      "script": "qa_guards/label_sharpness_guard.py",
+      "limit_s": 110,
+      "median_s": 71,
+      "trigger": "NEED_LABEL_SHARP",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [],
+      "browser": "shared"
+    },
+    "tide_viewer": {
+      "script": "qa_guards/tide_viewer_guard.py",
+      "limit_s": 150,
+      "median_s": 98,
+      "trigger": "NEED_TIDE",
+      "ship_viewports": [
+        "1440x900@2",
+        "390x844@3",
+        "1920x1080"
+      ],
+      "upstream": [
+        "api.tidesandcurrents.noaa.gov",
+        "noaa-gestofs-pds.s3.amazonaws.com",
+        "raw.githubusercontent.com",
+        "api.water.noaa.gov",
+        "tidesandcurrents.noaa.gov"
+      ],
+      "browser": "shared",
+      "viewport_reason": "the Tides page is checked on desktop (1440x900 @2x), phone (390x844 @3x) and Studio (1920x1080): phone layout and flood banner are phone-only code paths",
+      "note": " 12-29-26 trim (Benjamin approved 7:39 PM PT 12-29-26): full tides guard only when tide code itself changed (site/tide/*, tide viewer code, or tide code inside viewer.js / index.html / studio.js / studio.html judged from the diff content). Other ships, including ones that change those shared files without touching tide code, run tide_smoke (~20 s). Nightly stays full."
+    },
+    "tide_smoke": {
+      "script": "qa_guards/tide_viewer_guard.py --smoke",
+      "limit_s": 40,
+      "median_s": 20,
+      "trigger": "NEED_TIDE_SMOKE",
+      "ship_viewports": [
+        "1440x900",
+        "1920x1080"
+      ],
+      "upstream": [
+        "api.tidesandcurrents.noaa.gov",
+        "noaa-gestofs-pds.s3.amazonaws.com",
+        "raw.githubusercontent.com"
+      ],
+      "browser": "shared",
+      "viewport_reason": "tide page at desktop size + Studio Tides frame at the Studio size",
+      "note": " 12-29-26 trim (Benjamin approved 7:39 PM PT 12-29-26): now also runs when viewer.js / index.html / studio.js / studio.html change without touching tide code (plan F as written)."
+    },
+    "tide_wind_id": {
+      "script": "qa_guards/test_tide_wind_ib.py",
+      "limit_s": 10,
+      "median_s": 0,
+      "trigger": "NEED_TIDE",
+      "ship_viewports": [],
+      "upstream": [],
+      "browser": "none"
+    },
+    "tide_floodlines": {
+      "script": "qa_guards/qa_floodlines.py",
+      "limit_s": 20,
+      "median_s": 12,
+      "trigger": "NEED_TIDE",
+      "ship_viewports": [
+        "1440x900"
+      ],
+      "upstream": [
+        "api.tidesandcurrents.noaa.gov",
+        "noaa-gestofs-pds.s3.amazonaws.com",
+        "raw.githubusercontent.com"
+      ],
+      "browser": "shared"
+    },
+    "refresh": {
+      "script": "studio_refresh_qa/refresh_test.py",
+      "limit_s": 370,
+      "median_s": 175,
+      "trigger": "NEED_REFRESH",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [],
+      "browser": "shared"
+    },
+    "satellite_freshness": {
+      "script": "qa_guards/satellite_freshness_guard.py",
+      "limit_s": 120,
+      "median_s": null,
+      "trigger": "nightly_only",
+      "ship_viewports": [],
+      "upstream": [
+        "cdn.star.nesdis.noaa.gov"
+      ],
+      "browser": "shared",
+      "exempt": true,
+      "note": "nightly only; it must hit live NOAA (freshness is the point)"
+    },
+    "town_anchor": {
+      "script": "qa_guards/town_anchor_guard.py",
+      "limit_s": 420,
+      "median_s": null,
+      "trigger": "NEED_TOWN_GEO",
+      "ship_viewports": [
+        "1600x1000"
+      ],
+      "upstream": [],
+      "browser": "shared",
+      "exempt": false,
+      "note": "11-28-26 t3439u/t3440u: blocking. Every model's newest run, every labeled view, map page + Studio: anchors (name+number+dot), town slots vs real lat/lon, dots vs the data LUT, coast points vs basemap ink, names-only maps keep names beside their dots, run grid = crop. Scoped on viewer/studio/labels/static/manifest/encoder changes, production re-check on ifs,aifs,gfs,hrrr after ship, nightly full. Measured 175 s all models + 12 Studio cases (11-28); limit 240. 11-28: 363 s on production under load (4 models + Studio) -> limit 420. 12-29-26 trim (Benjamin approved 7:39 PM PT 12-29-26): no longer rerun on production after the ship; the production live smoke (prod_live_smoke) runs instead. Preview runs unchanged."
+    },
+    "satellite_lines": {
+      "script": "qa_guards/satellite_lines_guard.py",
+      "limit_s": 8,
+      "median_s": 3,
+      "trigger": "NEED_SAT_LINES",
+      "ship_viewports": [
+        "800x800"
+      ],
+      "upstream": [],
+      "browser": "shared",
+      "note": "11-23 (t3327u): every obs region view and every Studio Same-as-map view (own camera + zoomed out) must have map lines over the whole visible GOES disk; line pixels drawn over Hawaii/Alaska/eastern US; no fake clip-edge lines at 88W/24N. Measured 2.1-2.3 s x4 on pv-7539fee; limit 8 = browser-start headroom."
+    },
+    "studio_align": {
+      "script": "qa_guards/studio_alignment_guard.py",
+      "limit_s": 110,
+      "median_s": 70,
+      "trigger": "NEED_STUDIO_ALIGN",
+      "ship_viewports": [
+        "1920x1080",
+        "1512x945",
+        "1280x800"
+      ],
+      "viewport_reason": "a tall mode panel can pass at 1920 and still shift frames at 1512 or 1280; the 11-23 alignment fix has to hold at all three nightly sizes",
+      "upstream": [],
+      "browser": "shared",
+      "note": "11-23/11-24 t3350u: every Studio mode's frames stay on Map's spot. Measured 66s and 73s on the 11-24 nightlies; limit 110 = ceil(1.5 x ~70s median)."
+    },
+    "readout_credits": {
+      "script": "qa_guards/readout_credits_guard.py",
+      "limit_s": 60,
+      "median_s": null,
+      "trigger": "NEED_READOUT_CREDIT",
+      "ship_viewports": [
+        "1920x1080"
+      ],
+      "upstream": [],
+      "browser": "shared",
+      "exempt": false,
+      "note": "11-28-26 t3444u: blocking. Studio (16:9, 9:16, 4:5, 1:1, long readout, zoom) and the regular map page: the peak-gust data readout never overlaps license credit lines; credits stay inside the frame and >=11 px. Measured 26 s on production data with the new JS (11-28); limit 60 = ceil(1.5 x ~40 s under load)."
+    },
+    "tide_freshness": {
+      "script": "qa_guards/tide_freshness_guard.py",
+      "limit_s": 15,
+      "median_s": 1,
+      "trigger": "NEED_TIDE_FRESH",
+      "ship_viewports": [],
+      "upstream": [],
+      "browser": "none",
+      "note": "11-23 t3350u: obs < 30 min, predictions < 12 h, updater running. No browser. Site /d/tide/v1 files are not upstream_cache hosts. Measured 0-1s."
+    },
+    "model_freshness": {
+      "script": "qa_guards/model_freshness_guard.py",
+      "limit_s": 15,
+      "median_s": 2,
+      "trigger": "nightly_only",
+      "ship_viewports": [],
+      "upstream": [
+        "wx-forecast-maps.pages.dev"
+      ],
+      "browser": "none",
+      "note": "11-28 t3428u: every model in the live manifest (+ the schedule table): current cycle listed (late = FAIL), every run.json loads, complete runs have all steps, partial runs not stuck > 3 h, first+last frame of the newest run load. No browser, ~2-3 s. Self-test: --selftest (8 known-bad cases)."
+    },
+    "pass_forecaster": {
+      "script": "qa_guards/pass_forecaster_guard.py",
+      "limit_s": 120,
+      "median_s": 60,
+      "trigger": "nightly_only",
+      "ship_viewports": [],
+      "upstream": [
+        "wx-forecast-maps.pages.dev"
+      ],
+      "browser": "playwright",
+      "note": "12-04: loads the live map page per model, clicks Pass Forecaster (#pfbtn) on the newest complete run, requires all 11 expected pass rows (Harts + Mt. Baker Ski Area included), no blank rows, no JS errors / failed /d/ fetches. Warns for an in-progress run with fewer passes. Added after the table showed 9 of 11 passes for 10 days while the pass chart guard stayed green."
+    },
+    "label_pair": {
+      "script": "qa_guards/label_pair_guard.py",
+      "limit_s": 165,
+      "median_s": 110,
+      "trigger": "NEED_TOWN_GEO",
+      "ship_viewports": [
+        "1600x1000"
+      ],
+      "upstream": [],
+      "browser": "shared",
+      "exempt": false,
+      "note": "12-04-26 t3588u: blocking. What Studio frames PAINT (16:9 + 9:16, zoom 1 + loop zoom 1.6): every number on its own name's line right after it, no overlaps, nothing cut by the frame edge or on the key band, no run-time label repair (townFit.bad empty), and on Washington (wide) the same kept set and spots on every product / model family. Measured 101 / 110 / 119 s (11 cases), limit ceil(1.5 x 110). 12-29-26 trim (Benjamin approved 7:39 PM PT 12-29-26): no longer rerun on production after the ship; the production live smoke (prod_live_smoke) runs instead. Preview runs unchanged."
+    },
+    "zoom_town_labels": {
+      "script": "qa_guards/zoom_town_labels_guard.py",
+      "limit_s": 600,
+      "median_s": 400,
+      "trigger": "NEED_ZOOM_TOWNS",
+      "ship_viewports": [
+        "1920x1080",
+        "1600x900",
+        "1283x703",
+        "390x844",
+        "844x390"
+      ],
+      "viewport_reason": "Benjamin 12-18: the crowding showed on Studio, desktop web and both phone orientations, so each screen size is checked",
+      "upstream": [],
+      "browser": "shared",
+      "exempt": false,
+      "note": "12-18-26 t4205u: blocking, every deploy. Zoomable map web + Studio 16:9 at the opening view and zoomed out 0.3 / 0.6, each also after a reload on the saved camera: no two town / pass labels overlap, town count under the per-view cap, big towns shown at the whole-state view, named passes shown at the whole-state view, slider + next-frame scrubbing still changes frames quickly, and embed.js keeps population order with reference-town forcing off. 12-29-26 trim (Benjamin approved 7:39 PM PT 12-29-26): this FULL guard runs on ships that change label / Zoomable code (anything under site/slayers/zoom/, label/town data, or label/Zoomable code inside viewer.js, studio.js, index.html, studio.html, dropdowns.js, judged from the diff by guard_trim_classify.py; full when unsure). Other ships run zoom_town_labels_short. It is no longer rerun on production after the ship (prod_live_smoke replaces the post-live reruns)."
+    },
+    "scrub_smooth": {
+      "script": "qa_guards/scrub_smooth_guard.py",
+      "limit_s": 120,
+      "median_s": 45,
+      "trigger": "NEED_SCRUB_SMOOTH",
+      "ship_viewports": [
+        "1600x900",
+        "390x844"
+      ],
+      "viewport_reason": "Benjamin 12-26: smooth arrow-key and slider-drag scrubbing must be verified on desktop and phone on every deploy",
+      "upstream": [],
+      "browser": "shared"
+    },
+    "dropdowns": {
+      "script": "qa_guards/dropdown_guard.py",
+      "limit_s": 120,
+      "median_s": 15,
+      "trigger": "NEED_DROPDOWNS",
+      "ship_viewports": [
+        "1440x900"
+      ],
+      "upstream": [],
+      "browser": "shared",
+      "note": "12-27-26: Product, Runs and View dropdowns remain stable and opaque and accept mouse and keyboard selections. 12-29-26 trim (Benjamin approved 7:39 PM PT 12-29-26): no longer rerun on production after the ship; the production live smoke (prod_live_smoke) runs instead. Preview runs unchanged."
+    },
+    "zoom_town_labels_short": {
+      "script": "qa_guards/zoom_town_labels_guard.py --short",
+      "limit_s": 300,
+      "median_s": null,
+      "trigger": "NEED_ZOOM_TOWNS",
+      "ship_viewports": [
+        "1920x1080",
+        "1600x900",
+        "390x844",
+        "844x390"
+      ],
+      "viewport_reason": "representative subset of the full guard's sizes: Studio 16:9, desktop web, phone portrait and landscape",
+      "upstream": [],
+      "browser": "shared",
+      "note": "12-29-26 trim (Benjamin approved 7:39 PM PT 12-29-26): short mode for ships that do not touch label / Zoomable code. Same source checks and overlap / crowd / population priority / passes / scrub assertions on 5 representative cases (Studio 1920 opening, web 1600 opening, web 1600 zoomed out 0.3 after reload, phone 390x844 opening, landscape phone 844x390 opening) plus a brief scrub (2 slider moves + 1 next-frame). limit_s 300 is provisional (5 of 25 cases) until measured; it only flags, never blocks."
+    },
+    "prod_live_smoke": {
+      "script": "qa_guards/prod_live_smoke.py",
+      "limit_s": 120,
+      "median_s": 11,
+      "trigger": "NEED_PROD_LIVE_SMOKE",
+      "ship_viewports": [
+        "1600x900",
+        "1920x1080"
+      ],
+      "viewport_reason": "map page at desktop size + Studio at the Studio size",
+      "upstream": [],
+      "browser": "shared",
+      "note": "12-29-26 trim (Benjamin approved 7:39 PM PT 12-29-26): replaces the post-live reruns of dropdowns, town labels vs geography, Studio label units and the Zoomable town / pass labels guard on production (phase prod_smoke). Checks production serves this commit's viewer.js?v= token on / and studio.html, the map page and Studio load and paint a map with data, and no console / page errors or HTTP >= 400. Always blocks; failure rolls back through the same fail_prod path. Measured 11 s on production 12-29."
+    },
+    "zoom_pan_align": {
+      "script": "qa_guards/zoom_pan_align_guard.py",
+      "limit_s": 150,
+      "median_s": 50,
+      "trigger": "NEED_ZOOM_TOWNS",
+      "ship_viewports": [
+        "1440x900",
+        "390x844"
+      ],
+      "viewport_reason": "Benjamin 01-01-2027: pan & pinch overlay desync/flicker must be verified on both desktop (mouse pan + wheel zoom) and phone (touch pan + two-finger pinch)",
+      "upstream": [],
+      "browser": "shared",
+      "exempt": false,
+      "note": "01-01-2027 (Benjamin 3:08 PM PT): blocking on Zoomable deploys. Verifies no separate #rmap road canvas exists, roads/shields/towns/counties stay locked within <=1.0-1.5px of map projection frame-by-frame during simulated pan and pinch-zoom on desktop (1440x900) and phone (390x844), with 0 label flicker events and no blank flashes."
+    },
+    "default_zoomable": {
+      "script": "qa_guards/default_zoomable_guard.py",
+      "limit_s": 30,
+      "median_s": 18,
+      "trigger": "NEED_DEFAULT_ZOOMABLE",
+      "ship_viewports": [
+        "1440x900",
+        "393x852"
+      ],
+      "viewport_reason": "Benjamin 01-02-2027: new tabs must open Zoomable on both Mac and iPhone Chrome on every deploy",
+      "upstream": [],
+      "browser": "shared",
+      "note": "01-02-2027: every ship. New tabs with stale localStorage open Zoomable; explicit views win; reload keeps that tab's view. Always blocks. Measured 16-18 s."
+    },
+    "social_phone": {
+      "script": "qa_guards/social_phone_guard.py",
+      "limit_s": 36,
+      "median_s": 21,
+      "trigger": "NEED_SOCIAL_PHONE",
+      "ship_viewports": [
+        "390x844"
+      ],
+      "upstream": [],
+      "browser": "shared",
+      "note": "01-01-2027 (Benjamin 3:13-3:19 PM PT): Social loop maker phone guard. No horizontal overflow, primary tap targets at least 44 px, Make loop visible, one set of model pickers, default run not stale, Zoomable frames match canvases. Runs when Social or Studio files change."
+    }
+  },
+  "ship_overhead_s": 420,
+  "_ship_overhead_doc": "preview stage + deploy (~15 s), production build + deploy (~60 s), prod smoke = refresh map @1920 (~180 s), live check, slack. Ship over budget = wall time > sum(limit_s of planned guards) + ship_overhead_s.",
+  "slow_flag_pct": 20,
+  "rolling_n": 20
+}

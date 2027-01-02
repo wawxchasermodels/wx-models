@@ -32,7 +32,7 @@ async def main():
         res = {}; nfail = 0
         for m in ms:
             run = await pg.evaluate("(m)=>m+'/'+S.man.runs[m][S.man.runs[m].length-1]", m)
-            await pg.goto(f"{B}/?run={run}", wait_until="load", timeout=90000)
+            await pg.goto(f"{B}/?run={run}&view=wa", wait_until="load", timeout=90000)  # 01-02-2027: keep testing the same fixed Washington map; new tabs without a view now open Zoomable
             try: await pg.wait_for_function("() => window.__drawn", timeout=120000)
             except Exception: res[m] = "nodraw"; nfail += 1; print(m, "NODRAW"); continue
             await pg.evaluate("() => Promise.all(['600','700','800','italic 600'].map(w => document.fonts.load(w + ' 12px Montserrat')))")

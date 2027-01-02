@@ -32,12 +32,41 @@ const $ = id => document.getElementById(id);
   history.replaceState(null, "", "?" + q);
 })();
 // 11-04 (t2283u): index.html opened with no map in the URL (bookmark, home-screen app) came back on the last model / product / view / hour -- replaced 12-16-26 below
-// 12-16-26 (Benjamin t4146u "Make it so when I open the website it opens to zoomable first thing"): a fresh open of index.html with no URL
-// params / hash opens the Zoomable view (default model and product), even when this browser remembers another last view. Links that carry a
-// map in the URL (?view=, ?prod=, ?run=, ?obs=, ?mg=, old-site #hash, embeds, Studio) still open exactly what they name.
-try { const q0 = new URLSearchParams(location.search);
-  if (!/studio\.html$/.test(location.pathname) && !location.hash && !["run", "model", "prod", "view", "f", "valid", "obs", "mg", "embed", "id", "slim", "studio", "clean", "make", "cmpstudio"].some(k => q0.has(k))) history.replaceState(null, "", location.pathname + "?view=zoomable"); } catch (e) { /* private mode */ }
+// 12-16-26 (Benjamin t4146u "Make it so when I open the website it opens to zoomable first thing"): the main page opens on Zoomable.
+// 01-02-2027 (Benjamin): a new tab of the main map with no explicit ?view= always opens Zoomable, also when the link names only a model,
+// product, run or hour, or carries a hash. The other URL parameters are kept. An explicit ?view= wins. Only this tab's own reload can
+// restore its session view; localStorage never chooses the starting view. Studio, Social and embedded maps keep their own defaults.
 const Q = new URLSearchParams(location.search);
+let TOP_LEVEL_VIEW = false;
+try { TOP_LEVEL_VIEW = window.self === window.top; } catch (e) { /* embedded page */ }
+const MAIN_TAB_VIEW = TOP_LEVEL_VIEW && !/(^|\/)studio(\.html)?$/.test(location.pathname)
+  && !["embed", "id", "slim", "studio", "clean", "make", "cmpstudio", "social"].some(k => Q.get(k));
+if (MAIN_TAB_VIEW && !Q.get("view")) {
+  let initialView = "zoomable";
+  try {
+    const nav = performance.getEntriesByType("navigation")[0];
+    const saved = sessionStorage.getItem("vw:tabview");
+    if (nav && nav.type === "reload" && saved) initialView = saved;
+  } catch (e) { /* private mode */ }
+  Q.set("view", initialView);   // still starts correctly if the browser refuses to rewrite the address
+  try { const u = new URL(location); u.searchParams.set("view", initialView); history.replaceState(null, "", u.pathname + u.search + u.hash); } catch (e) { /* private mode */ }
+}
+// Embedded pages keep the previous startup behavior; their parent controls the map.
+if (!TOP_LEVEL_VIEW) {
+  try { const q0 = new URLSearchParams(location.search);
+    if (!/studio\.html$/.test(location.pathname) && !location.hash && !["run", "model", "prod", "view", "f", "valid", "obs", "mg", "embed", "id", "slim", "studio", "clean", "make", "cmpstudio"].some(k => q0.has(k))) {
+      history.replaceState(null, "", location.pathname + "?view=zoomable");
+      Q.delete("view"); Q.set("view", "zoomable");
+    }
+  } catch (e) { /* private mode */ }
+}
+let tabViewSaved = "";
+function saveTabView() {
+  if (!MAIN_TAB_VIEW || !window.__S) return;
+  const v = window.__S.zoomable ? "zoomable" : window.__S.view;
+  if (!v || v === tabViewSaved) return;
+  try { sessionStorage.setItem("vw:tabview", v); tabViewSaved = v; } catch (e) { /* private mode */ }
+}
 const DAILY_M = ["oisst", "sla"];   // one-map-a-day ocean models (a "run" = the newest 14 daily maps)
 // 11-26-26 (Benjamin t3417u): wind barbs on the model gust maps. Toggle is ON by default; ?barbs=0 turns it off for a page, and the
 // choice made with the checkbox is kept in this browser (not in Studio clean / OBS or Compare frames, which always follow the URL).
@@ -932,6 +961,7 @@ async function boot() {
   if (Q.get("obs") || (!Q.get("studio") && !Q.get("embed") && ssw.obs)) obsOpen();
   if (Q.get("mg")) mgOpen(Q.get("mg") === "pass" ? "pass" : "town"); else if (!Q.get("studio") && !Q.get("embed") && ssw.mg) mgOpen(ssw.mg === "pass" ? "pass" : "town");
   if (Q.has("mg") || Q.has("obs")) { const u = new URL(location); u.searchParams.delete("mg"); u.searchParams.delete("obs"); try { history.replaceState(null, "", u); } catch (e) {} }
+  saveTabView();
   window.__ready = true;
   if (Q.get("bench")) bench();
 }
@@ -2665,6 +2695,7 @@ let rafOn = false; S.waiters = [];
 // lifts) and at most once per 120 ms (iOS replaceState limit); the end-of-frame write below skips an address that is already right.
 let urlAt = 0;
 function urlNow() {
+  saveTabView();
   if (Q.get("clean") || !S.run) return; try { const u = new URL(location), q = u.searchParams;
     const st = (S.runs[S.run] || {}).steps, fNow = st && st[S.i] ? String(st[S.i].f) : null;
     const vq = S.zoomable ? "zoomable" : S.view; if (S.zoomable) q.set("zbase", S.view); else q.delete("zbase");
@@ -5013,6 +5044,7 @@ const ZOOM_SRC = "slayers/zoom/embed?v=20270101pan4";
 function zoomFrames() { return [...document.querySelectorAll("iframe.zoomfr")]; }
 function zoomSet(on) {
   S.zoomable = !!on; document.body.classList.toggle("zoomable", S.zoomable);
+  saveTabView();
   try { window.__countyUI && window.__countyUI(); } catch (e) { /* toggle not set up yet */ }
   if (!document.getElementById("zoomcss")) { const st = document.createElement("style"); st.id = "zoomcss";
     st.textContent = "iframe.zoomfr{position:absolute;border:0;background:#111316;z-index:1}body.zoomable #wrap>canvas#map{visibility:hidden}body.zoomable #zreset{display:none}" +

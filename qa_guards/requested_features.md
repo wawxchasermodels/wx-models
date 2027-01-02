@@ -28,3 +28,5 @@ Wind barbs on gust maps and on wind maps that draw standard barbs (HRRR, RRFS, R
 - The peak-gust readout sits under the left end of the color key and is not covered by credits.
 - Meteograms open on the newest EPS run, including 06Z and 18Z when that run is the latest.
 - Observation numbers stay the same on-screen size when you zoom in, on the regular Observations window and in Studio Observations.
+
+- 2027-01-02: A new tab of the main map with no explicit ?view= always opens Zoomable on desktop and phone, including model/product links and hashes. Explicit ?view= wins; reloads keep that tab's session view. Permanent guard: default_zoomable_guard.py, every ship.

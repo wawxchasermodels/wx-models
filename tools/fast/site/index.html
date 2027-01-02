@@ -12,8 +12,29 @@ try {
   const ef = (u, o) => { if (!EF[u]) { EF[u] = fetch(hosted && u.startsWith("d/") ? "/" + u : u, o); EF[u].catch(() => {}); } };
   ef("d/manifest.json", { cache: "no-cache", priority: "high" });
   ef("pdata/manifest_pv.json", { cache: "no-cache", priority: "high" });
-  const q = new URLSearchParams(location.search), keys = ["run", "model", "prod", "view", "f", "valid", "obs", "mg", "embed", "id", "slim", "studio", "clean", "make", "cmpstudio"];
-  const zoom = q.get("view") === "zoomable" || (!location.hash && !keys.some(k => q.has(k)));
+  const q = new URLSearchParams(location.search);
+  const special = ["embed", "id", "slim", "studio", "clean", "make", "cmpstudio", "social"].some(k => q.get(k));
+  let initialView = q.get("view");
+  let topLevel = false;
+  try { topLevel = window.self === window.top; } catch (e) {}
+  if (!topLevel) {
+    const keys = ["run", "model", "prod", "view", "f", "valid", "obs", "mg", "embed", "id", "slim", "studio", "clean", "make", "cmpstudio"];
+    if (q.get("view") !== "zoomable") initialView = (!location.hash && !keys.some(k => q.has(k))) ? "zoomable" : "";
+  } else if (!initialView && !special) {
+    initialView = "zoomable";
+    const legacy = !location.search ? new URLSearchParams(location.hash.slice(1)) : null;
+    if (legacy && legacy.get("t")) {
+      const views = { full: "wa", west: "wwa", east: "ewa", cascades: "passes", northeast: "newa", lowermainland: "lm", vi: "wa" };
+      initialView = legacy.get("v") ? (views[legacy.get("v")] || legacy.get("v")) : "zoomable";
+      if (legacy.get("t") === "meteograms" || legacy.get("t") === "obs") initialView = "";
+    } else {
+      try {
+        const nav = performance.getEntriesByType("navigation")[0], saved = sessionStorage.getItem("vw:tabview");
+        if (nav && nav.type === "reload" && saved) initialView = saved;
+      } catch (e) {}
+    }
+  }
+  const zoom = initialView === "zoomable";
   window.__earlyZoom = !!(zoom && !q.get("studio") && !q.get("embed"));
   window.__zoomLayoutGate = window.__earlyZoom;
   try {
@@ -176,7 +197,7 @@ table.pf td small.el{color:#a7abb3;font-weight:500;font-size:11px}table.pf td.fz
 <div id="dock"></div>
 <script src="meteo_math.js?v=20261225meteo1"></script>
 <script src="dropdowns.js?v=20261228framedd1"></script>
-<script src="viewer.js?v=20270101bugpass1"></script>
+<script src="viewer.js?v=20270102zoomdefault2"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>
