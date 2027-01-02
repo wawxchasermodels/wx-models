@@ -2394,9 +2394,11 @@ def run_crop(m, crop, run, rd):
             parts = [f for f in os.listdir(rd) if f.startswith("part_") and f.endswith(".json")]
         except Exception:
             parts = []
-        if parts and list(crop) != OLD_ECMWF_CROP and OLD_ECMWF_CROP[3] - OLD_ECMWF_CROP[2] == 864:
-            print(m, "split run started before the Asia crop change: keeping old crop", OLD_ECMWF_CROP, flush=True)
-            return list(OLD_ECMWF_CROP)
+        for part in sorted(parts):
+            pg = (json.load(open(os.path.join(rd, part))) or {}).get("grid") or {}
+            if (pg.get("nx"), pg.get("ny")) == (864, 361) and list(crop) != OLD_ECMWF_CROP:
+                print(m, "split run started before the Asia crop change: keeping old crop", OLD_ECMWF_CROP, flush=True)
+                return list(OLD_ECMWF_CROP)
         return list(crop)
     nx, ny = g.get("nx"), g.get("ny")
     if (nx, ny) == (crop[3] - crop[2], crop[1] - crop[0]):

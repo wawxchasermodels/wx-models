@@ -198,6 +198,14 @@ def local_step_files(rd, f):
 def points_for_run(D, m, lp):
     man = json.load(open(f"{D}/manifest.json"))
     P = FE.town_points(man, m)
+    if m in ("ifs", "aifs"):
+        try: saved_run = json.load(open(lp))
+        except Exception: saved_run = None
+        man_crop = list(man["models"][m]["crop"])
+        own = FE.run_crop(m, man_crop, saved_run, os.path.dirname(lp))
+        if own != man_crop:
+            di, dj = man_crop[0] - own[0], man_crop[2] - own[2]
+            P = [dict(p_, fi=p_["fi"] + di, fj=p_["fj"] + dj) for p_ in P]
     try: saved = [x["n"] for x in (json.load(open(lp)).get("points") or [])]
     except Exception: saved = []
     if saved:

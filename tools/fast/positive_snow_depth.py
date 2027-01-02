@@ -271,6 +271,7 @@ def publish_run(s3, bucket, m, cyc, crop, force=False, dry=False, outdir=None):
     if not published:
         print(f"[psnow] {m} {cyc} no steps", flush=True)
         return
+    crop = FE.run_crop(m, crop, run, "") if m in ("ifs", "aifs") else crop
     old = run.get("psnow") or {}
     if not force and old.get("ranges") and set(map(str, published)) <= set(old["ranges"]) and old.get("nsteps") == len(published):
         print(f"[psnow] {m} {cyc} already done", flush=True)
