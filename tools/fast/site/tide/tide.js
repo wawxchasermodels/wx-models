@@ -50,8 +50,10 @@ const residualName = (p) => (p && p.residual === "9447130") ? "Seattle (9447130)
 // county gauge, gauge datum + 3.67 ft = NAVD88, checked against the county NAVD88 readings) and, as a reference only, the NOAA
 // Everett 9447659 predicted tide converted to NAVD88 (ft NAVD88 = ft MLLW - 2.03). No Conditional or verification (a tide-residual
 // forecast is not meaningful for a river gauge), and no flood lines (NWS has no flood stages for EBYW1).
+// 01-01-2027 (Benjamin "Why isn't conditional tide predictor on ebey?"): Ebey now has a Conditional Prediction and verification,
+// built from an Ebey prediction fitted to the county gauge (see EBEY_FIT) plus the Seattle residual Everett uses.
 const RIVER = { ebey: { lid: "EBYW1", predSid: "9447659", navd88FromMLLW: -2.03 } };
-const EBEY_NOTE = "Observed: Snohomish County Ebey Slough Above HWY 2 gauge (NWS EBYW1), ft NAVD88. Blue dashed: Everett predicted tide converted to NAVD88, for reference only.";
+const EBEY_NOTE = "Observed: Snohomish County Ebey Slough Above HWY 2 gauge (NWS EBYW1), ft NAVD88. Blue dashed: Everett predicted tide converted to NAVD88, for reference only. Conditional Prediction: an estimate fitted to the county gauge from the Everett tide, plus the Seattle water level departure used for Everett.";
 const stLabel = (k) => ALIAS[k] ? `Cherry Point ${ALIAS[k]}` : (RIVER[k] ? RIVER[k].lid : (PROXY[k] ? PROXY[k].pred : k));
 // 9440581 is NOAA's official "Cape Disappointment" harmonic / PORTS gauge (CPTW1): live water levels and
 // official predictions. It has no air-pressure sensor; observed pressure is borrowed from Toke Point,
@@ -819,12 +821,66 @@ function startSavedVerification(o, key, proxy, locId, R, now) {
   };
 }
 
+// Ebey Slough Conditional Prediction (01-01-2027, Benjamin "Why isn't conditional tide predictor on ebey?").
+// NOAA publishes no tide prediction for the county river gauge, so the Ebey astronomical prediction is the NOAA Everett
+// 9447659 prediction warped to the gauge: each Everett high/low is moved later (highs 36 min; lows 68 min, more for lower
+// lows) and its height mapped (highs ~1.02 x + 0.48 ft; lows compressed, quadratic), fitted to the gauge readings
+// 12-02 .. 01-01 (NAVD88). The Conditional line adds the same Seattle 9447130 conditional residual Everett's line uses
+// (scale 1: a fitted scale lowered the overall error slightly but made high-tide peaks worse on held-out days).
+// Verification uses the archived Seattle residual forecasts, the same verified() logic as the other stations.
+const EBEY_FIT = { lh: 36, llBase: 68.44327523813081, llSlope: 12.252055447301334, llPivot: 1.25,
+  ah: 1.0225668475585494, bh: 0.484894764782132, al: 0.6175229935303621, bl: 1.1842227746988707, cl: 0.04821215637150933, k: 1 };
+function ebeyPredict(ref) {   // ref: Everett 6-min predictions, ft MLLW -> Ebey astronomical prediction, ft NAVD88
+  if (!ref || ref.length < 10) return [];
+  const nav = ref.map(([t, v]) => [t, v - 2.03]);
+  const ext = extremes(nav, nav[0][0], nav[nav.length - 1][0]);
+  const w = ext.map((e) => { const lag = e.hi ? EBEY_FIT.lh : EBEY_FIT.llBase + EBEY_FIT.llSlope * Math.max(0, EBEY_FIT.llPivot - e.v);
+    const h = e.hi ? EBEY_FIT.ah * e.v + EBEY_FIT.bh : EBEY_FIT.al * e.v + EBEY_FIT.bl + EBEY_FIT.cl * e.v * e.v;
+    return { t: e.t + lag * 60000, h, te: e.t, pe: e.v }; });
+  const step = 6 * 60000, out = [];
+  for (let i = 0; i + 1 < w.length; i++) {
+    const a = w[i], b = w[i + 1]; if (b.t <= a.t) continue;
+    let t = Math.ceil(a.t / step) * step;
+    for (; t < b.t || (i === w.length - 2 && t <= b.t); t += step) {
+      const u = (t - a.t) / (b.t - a.t), vref = interp(nav, a.te + u * (b.te - a.te));
+      if (vref == null) continue;
+      out.push([t, b.pe === a.pe ? a.h : a.h + (vref - a.pe) / (b.pe - a.pe) * (b.h - a.h)]);
+    }
+  }
+  return out;
+}
+function residualOf(pred, cond) {
+  const out = []; if (!pred || !cond) return out;
+  for (const [t, v] of cond) { const p = interp(pred, t); if (p != null) out.push([t, v - p]); }
+  return out;
+}
+// The Seattle conditional residual as Everett's Conditional line uses it: Everett Conditional minus Everett prediction.
+async function everettCondResidual() {
+  if (!HEADLESS) {
+    try {
+      const r = await tfetch(TIDE_R2 + "everett.json", { cache: "no-cache" }, R2_MS);
+      if (r.ok) { const j = await r.json();
+        if (j && j.schema === R2_SCHEMA && j.calc === CALC_VER && j.d && Date.now() - j.gen_now <= R2_STALE) {
+          const res = residualOf(decS(j.d.pred), decS(j.d.condOff)); if (res.length > 10) return res;
+        } }
+    } catch (e) { /* Everett chart file unavailable */ }
+    return [];
+  }
+  // Headless chart builder: compute Everett's default chart with the same code, then restore this load.
+  const saveT = { st: T.st, vl: T.vl, sd: T.sd, days: T.days, from: T.from, wind: T.wind }, saveD = D, saveSeq = seq, saveErr = window.__tideErr;
+  try {
+    T.st = "everett"; T.vl = 24; T.sd = 7; T.days = 9; T.from = ""; T.wind = false; D = null;
+    await load();
+    return D ? residualOf(D.pred, D.condOff || D.cond) : [];
+  } catch (e) { return []; }
+  finally { Object.assign(T, saveT); D = saveD; seq = saveSeq; window.__tideErr = saveErr; }
+}
 async function loadRiver(key, my, R, now) {
   const rv = RIVER[key];
   const name = (STATIONS.find((s) => s[0] === key) || [key, key])[1];
   const isDefaultView = (T.vl === 24 && T.sd === 7 && T.days === 9 && !T.from);
   if (!HEADLESS && isDefaultView) {
-    const url = `${TIDE_R2}${encodeURIComponent(key)}.json`;
+    const url = TIDE_R2 + encodeURIComponent(key) + ".json";
     let snap = null;
     try { const r = await tfetch(url, { cache: "no-cache" }, R2_MS); if (r.ok) snap = await r.json(); } catch (e) { snap = null; }
     if (my !== seq) return;
@@ -834,20 +890,40 @@ async function loadRiver(key, my, R, now) {
   }
   let obsAll = [];
   try {
-    const r = await tfetch(`${TIDE_R2}coops/${key}/water_level.json`, { cache: "no-cache" }, EXTRA_MS);
+    const r = await tfetch(TIDE_R2 + "coops/" + key + "/water_level.json", { cache: "no-cache" }, EXTRA_MS);
     if (r.ok) { const j = await r.json(); obsAll = (j.pts || []).filter((p) => Array.isArray(p) && isFinite(p[1])); }
   } catch (e) { obsAll = []; }
   if (my !== seq) return;
-  const ref = await coops("predictions", rv.predSid, R.start - HR, R.end + HR, "&datum=MLLW&interval=6");
-  if (my !== seq) return;
   if (!obsAll.length) throw new Error("no Ebey Slough readings available");
+  const b0 = Math.min(R.start, now - (T.sd + 1) * DAY) - 2 * DAY, eP = Math.max(R.end, now) + DAY;
+  const ref = await coops("predictions", rv.predSid, b0, eP, "&datum=MLLW&interval=6");
+  if (my !== seq) return;
   const inR = (a) => a.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR);
   const obs = inR(obsAll), pred = inR(ref.map(([t, v]) => [t, v + rv.navd88FromMLLW]));
-  D = { st: key, sid: rv.lid, name, R, now, river: true, pred, obs, cond: [], condRaw: [], condOff: [], condOn: [], partsAt: null,
-    ver: [], stats: null, vl: T.vl, sd: T.sd, nIssues: 0, nArchive: 0, rNow: null, rSlow: null, bias: 0, cyc: null, stofsEnd: null,
-    flood: null, floods: [], floodSkip: [], pr: null, tObs: obs.length ? obs[obs.length - 1][0] : null,
-    method: "river-observed", windOn: false, windCycle: null, aifs: null, sst: null, fcP: null, obsP: null, calib: null, calibBg: null,
-    proxy: null, predSid: rv.predSid, residualSid: null, proxyNote: null, datum: "NAVD88", final: true, stage: "river" };
+  const astroAll = ebeyPredict(ref);
+  const tObs = obs.length ? obs[obs.length - 1][0] : null;
+  const resid = await everettCondResidual();
+  if (my !== seq) return;
+  const t0c = tObs != null ? tObs : now;
+  const cond = [];
+  for (const [t, v] of astroAll) { if (t < t0c || t < R.start - HR || t > R.end + HR) continue; const r = interp(resid, t); if (r != null) cond.push([t, v + EBEY_FIT.k * r]); }
+  // Verification: archived Seattle residual forecasts (the residual gauge Everett uses), same lead logic as other stations.
+  let ver = [], stats = null, nIssues = 0, nArchive = 0;
+  if (T.vl) {
+    const arch = await archive("9447130", Math.min(R.start, now - T.sd * DAY) - 61 * HR, Math.min(R.end, now)).catch(() => ({ issues: [], calib: null }));
+    if (my !== seq) return;
+    const issues = arch.issues || [];
+    nIssues = issues.length; nArchive = issues.filter((i) => i.kind === "archive").length;
+    const tPast = Math.min(R.end, tObs != null ? tObs : now);
+    const verAll = verified(astroAll, issues, T.vl, tPast, Math.min(R.start, now - T.sd * DAY) - HR);
+    ver = verAll.filter((p) => p[0] >= R.start - HR && p[0] <= R.end + HR);
+    stats = tObs != null ? verStats(astroAll, obsAll, verAll, tObs - T.sd * DAY, tObs) : null;
+  }
+  D = { st: key, sid: rv.lid, name, R, now, river: true, pred, obs, astro: inR(astroAll), cond, condRaw: cond, condOff: cond, condOn: cond, partsAt: null,
+    ver, stats, vl: T.vl, sd: T.sd, nIssues, nArchive, rNow: null, rSlow: null, bias: 0, cyc: null, stofsEnd: null,
+    flood: null, floods: [], floodSkip: [], pr: null, tObs,
+    method: "river-ebey-fit", windOn: false, windCycle: null, aifs: null, sst: null, fcP: null, obsP: null, calib: null, calibBg: null,
+    proxy: null, predSid: rv.predSid, residualSid: "9447130", proxyNote: null, datum: "NAVD88", final: true, stage: "river" };
   setMsg(""); note(); draw(); window.__tidePaint = (window.__tidePaint || 0) + 1; window.__tideDrawn++;
 }
 
@@ -1231,8 +1307,8 @@ function drawChart(c, W, H, opt) {
   c.font = F(600, 13.5); c.fillStyle = COL.axis;
   c.fillText(`Water level, feet above ${D.river ? "NAVD88" : "MLLW"}  \u00b7  ${fMd.format(new Date(R.start))} \u2013 ${fMd.format(new Date(R.end - 1))}, ${new Date(R.end - 1).getUTCFullYear()}  \u00b7  ${zoneName(R.now)}`, pad, y1 + 21 * s);
   // legend
-  const items = D.river ? [["Everett predicted tide (reference, NAVD88)", COL.pred, -1], ["Observed", COL.obs, 2.2]] : [["Official prediction", COL.pred, 2.2], ["Observed", COL.obs, 2.2], [D.calib ? "Conditional Prediction (experimental, calibrated)" : "Conditional Prediction (experimental)", COL.cond, 3.2]];
-  if (D.ver.length) items.splice(2, 0, [`Conditional, verified (${D.ver.some((v) => v[4]) ? "calibrated, " : ""}issued ${D.vl}\u2013${D.vl + 6} h before)`, COL.ver, -2]);
+  const items = D.river ? [["Everett predicted tide (reference, NAVD88)", COL.pred, -1], ["Observed", COL.obs, 2.2], ["Conditional Prediction (experimental, fitted estimate)", COL.cond, 3.2]] : [["Official prediction", COL.pred, 2.2], ["Observed", COL.obs, 2.2], [D.calib ? "Conditional Prediction (experimental, calibrated)" : "Conditional Prediction (experimental)", COL.cond, 3.2]];
+  if (D.ver.length) items.splice(D.river ? 3 : 2, 0, [`Conditional, verified (${D.ver.some((v) => v[4]) ? "calibrated, " : ""}issued ${D.vl}\u2013${D.vl + 6} h before)`, COL.ver, -2]);
   // t3052u: flood stages are labeled on the lines and in the hover readout, not as legend rows
   window.__tideLegend = items.map((it) => it[0]);
   c.font = F(700, 13.5); let lx, ly; const sw = 26 * s, gap = 18 * s;
@@ -1674,7 +1750,7 @@ function fillDetails() {
   const pt = D.partsAt ? D.partsAt(tHover != null ? tHover : tRef) : {};
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   const bits = [];
-  if (D.river) bits.push(row("Observed source", "Snohomish County gauge Ebey Slough Above HWY 2 (site 16, NWS EBYW1), water level in feet NAVD88, from the NWS Northwest River Forecast Center. The dashed blue line is the NOAA Everett (9447659) predicted tide converted to NAVD88 (ft NAVD88 = ft MLLW - 2.03), shown for reference only. No Conditional Prediction or verification is shown for this river gauge, and NWS has no flood stages for it."));
+  if (D.river) bits.push(row("Observed source", "Snohomish County gauge Ebey Slough Above HWY 2 (site 16, NWS EBYW1), water level in feet NAVD88, from the NWS Northwest River Forecast Center. The dashed blue line is the NOAA Everett (9447659) predicted tide converted to NAVD88 (ft NAVD88 = ft MLLW - 2.03), shown for reference only. The Conditional Prediction is an estimate fitted to the county gauge: the Everett predicted tide shifted and scaled to match the gauge (highs and lows treated separately), plus the Seattle (9447130) water level departure that the Everett Conditional uses. Verification shows what that Conditional line said 24-30 h earlier (or the chosen Verify lead), from the archived Seattle forecasts. NWS has no flood stages for this gauge, so no flood lines are drawn."));
   if (D.proxy) bits.push(row("Observed source", D.proxy.own ? `No live NOAA gauge at this location. Official prediction is NOAA ${D.proxy.predName} (${D.proxy.pred}) harmonic tide predictions. The observed line is that prediction plus the ${residualName(D.proxy)} residual (observed minus predicted).` : `No NOAA gauge at this location. Official prediction is the ${D.proxy.predName} (${D.proxy.pred}) subordinate tide (from ${D.proxy.ref}). The observed line is that prediction plus the ${residualName(D.proxy)} residual (observed minus predicted).`));
   if (lastObs) bits.push(row("Latest observed", `${lastObs[1].toFixed(2)} ft at ${fTime.format(new Date(lastObs[0]))} ${zoneName(lastObs[0])}`));
   if (D.rNow != null) bits.push(row("Residual", `${sgn(D.rNow, 2)} ft (observed \u2212 official prediction)`));
