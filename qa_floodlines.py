@@ -15,7 +15,7 @@ B = sys.argv[1].rstrip("/")
 EVAL = """() => {
   if (!window.TIDE || typeof TIDE.qa !== "function") return { ready: false };
   const D = TIDE.state && TIDE.state();
-  // Ebey Slough (01-01-2027): river gauge with no Conditional line by design; ready once observed + reference are drawn.
+  // Ebey Slough (01-01-2027): river gauge; Conditional and verification are checked below, once observed + reference are drawn.
   if (D && D.river) { if (!D.obs || D.obs.length < 2 || !D.pred || D.pred.length < 2) return { ready: false }; }
   else if (!D || !D.pred || D.pred.length < 2 || !D.cond || D.cond.length < 2) return { ready: false };
   const q = TIDE.qa();
@@ -56,12 +56,17 @@ async def main():
             print(json.dumps({k: v for k, v in q.items() if k != "ready"}), flush=True)
             if st == "ebey" or q.get("river"):
                 # 01-01-2027 Ebey Slough (Benjamin t4668u): observed river level + Everett predicted tide reference, NAVD88,
-                # no Conditional / verification, no flood lines (NWS has no flood stages for EBYW1).
+                # Conditional and verification now required for Ebey, no flood lines (NWS has no flood stages for EBYW1).
                 if not q.get("river") or q.get("datum") != "NAVD88":
                     fails.append(f"{st}: river gauge not marked NAVD88 (river={q.get('river')}, datum={q.get('datum')})")
                 if q.get("obs", 0) < 2 or not q.get("obs"):
                     fails.append(f"{st}: observed river level not drawn (obs={q.get('obs')})")
-                if q.get("cond", 0) or q.get("ver", 0):
+                if st == "ebey":
+                    if not (q.get("cond") or 0) > 0:
+                        fails.append(f"{st}: Conditional series missing (cond={q.get('cond')}); required for Ebey")
+                    if not (q.get("ver") or 0) > 0:
+                        fails.append(f"{st}: verification series missing (ver={q.get('ver')}); required for Ebey")
+                elif q.get("cond", 0) or q.get("ver", 0):
                     fails.append(f"{st}: Conditional ({q.get('cond')}) or verification ({q.get('ver')}) drawn; none approved for this river gauge")
                 if q.get("floods") or q.get("drawn"):
                     fails.append(f"{st}: flood levels drawn {q.get('floods')} / {q.get('drawn')} but NWS has no flood stages for EBYW1")
