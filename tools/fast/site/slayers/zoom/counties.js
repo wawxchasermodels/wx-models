@@ -76,7 +76,24 @@ function minPx(z) { return z < 5 ? 150 : z < 6 ? 110 : z < 7 ? 80 : z < 8 ? 58 :
 const GAP = PH ? 26 : 40;   // px between county names, so they never crowd
 
 let lastSig = "", pending = 0, lastCam = "", lastScan = -1e9;
-function schedule() { if (pending) return; pending = requestAnimationFrame(() => { pending = 0; place(); }); }
+function schedule() { if (pending) return; pending = requestAnimationFrame(() => { pending = 0; if (!on || !DATA) return; if (window.__zoomMoving) { syncMove(); return; } place(); }); }
+function syncMove() {
+  if (!on || !DATA) return;
+  for (const L of LABS) {
+    if (!L.el || !L.on) continue;
+    const p = map.project([L.lon, L.lat]);
+    const x0 = p.x - L.w / 2, y0 = p.y - L.h / 2;
+    const tr = "translate3d(" + x0.toFixed(1) + "px," + y0.toFixed(1) + "px,0)";
+    if (L.tr !== tr) { L.el.style.transform = tr; L.tr = tr; }
+  }
+}
+function onRender() {
+  if (!on || !DATA) return;
+  if (window.__zoomMoving) { syncMove(); return; }
+  // Hour changes repaint without moving the camera. Do that county check on the next frame,
+  // as before, so it does not sit in front of the weather hour swap. Gestures still sync now.
+  schedule();
+}
 function place() {
   if (!on || !DATA) return;
   const c = map.getCenter(), z = map.getZoom(), W = map.getContainer().clientWidth, H = map.getContainer().clientHeight;
@@ -113,13 +130,14 @@ function place() {
           !kept.some(q => hit(b, q, GAP))) {
         kept.push(b); show = true;
         const tr = "translate3d(" + x0.toFixed(1) + "px," + y0.toFixed(1) + "px,0)";
-        if (L.tr !== tr) { L.el.style.transform = tr; L.tr = tr; }
+        if (L.tr !== tr || !L.on) { L.el.style.transform = tr; L.tr = tr; }
       }
     }
     if (L.el && show !== L.on) { if (!show) L.el.style.transform = "translate3d(-9999px,0,0)"; L.on = show; }
   }
 }
-map.on("render", schedule);
-map.on("moveend", schedule);
+map.on("render", onRender);
+map.on("moveend", () => { if (window.__zoomMoving) return; lastSig = ""; lastCam = ""; lastScan = -1e9; place(); lastCam = ""; });
+window.addEventListener("zoomidle", () => { lastSig = ""; lastCam = ""; lastScan = -1e9; place(); });
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { for (const L of LABS) if (L.el) L.w = widthOf(L.n); lastSig = ""; lastCam = ""; schedule(); });
 apply();

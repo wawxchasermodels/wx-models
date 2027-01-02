@@ -1568,7 +1568,12 @@ if (ZPASS < ZTOWN - 1e-6) {
   // turned into map positions through the CURRENT camera. When the page opened on a saved camera zoomed in past about 5.75 on a phone they
   // landed elsewhere, no placement was free of cost, and the side search below exploded (about a minute of frozen page, menus dead).
   // Plan the passes on the default whole-state opening camera, the view this planning was made for, then put the saved camera back.
-  const camBack = (cam && isFinite(cam.z)) ? { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() } : null;
+  const planningDefault = map.cameraForBounds(FULLB, { padding: 10 });
+  const curCenter = map.getCenter();
+  const movedBeforePlanning = !!planningDefault && (Math.abs(map.getZoom() - planningDefault.zoom) > 0.01 ||
+    Math.abs(curCenter.lng - planningDefault.center.lng) > 0.001 || Math.abs(curCenter.lat - planningDefault.center.lat) > 0.001 ||
+    Math.abs(map.getBearing()) > 0.01 || Math.abs(map.getPitch()) > 0.01);
+  const camBack = ((cam && isFinite(cam.z)) || movedBeforePlanning) ? { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() } : null;
   if (camBack) { CAMHOLD = true; try { map.fitBounds(FULLB, { padding: 10, duration: 0 }); } catch (e) { /* keep current camera */ } }
   try {   // 12-22: the saved camera is put back even if the planning throws
   const OB = [];   // title block, colour key, zoom buttons, low-centre cards (iframe px): a pass label under the title is not drawn, and one under the key is hard to read
@@ -1868,14 +1873,8 @@ const KEYC = document.createElement("canvas"); KEYC.id = "skey"; KEYC.style.cssT
 tOv.after(KEYC);
 const KEYOV = document.createElement("canvas"), KEYHALO = document.createElement("canvas");
 const FRK = frame === "916" ? { k: "v", W: 1080, H: 1920, pad: 64, bot: 330 } : frame === "169" ? { k: "h", W: 1920, H: 1080, pad: 56, bot: 150 } : { k: "h", W: 1920, H: 1080, pad: 56, bot: 150 };
-let rm = null, KEYEXC = [];   // roads / shields map (created at load) and the key's rectangles (iframe px) it is clipped around
-const rmEl = document.createElement("div"); rmEl.id = "rmap"; rmEl.style.cssText = "position:absolute;inset:0;pointer-events:none"; map.getCanvasContainer().appendChild(rmEl);
-function setRoadMask() {
-  KEYEXC = [];   // 12-12 (Benjamin: "Don't hide the roads and towns in the bottom"): roads run under the key all the way to the frame edge, like the other maps
-  const W = innerWidth, H = innerHeight, rs = KEYEXC.filter(r => r && r[2] > r[0] && r[3] > r[1]);
-  if (!rs.length) { rmEl.style.clipPath = ""; return; }
-  rmEl.style.clipPath = "polygon(evenodd, 0 0, " + W + "px 0, " + W + "px " + H + "px, 0 " + H + "px, 0 0" + rs.map(r => `, ${r[0]}px ${r[1]}px, ${r[0]}px ${r[3]}px, ${r[2]}px ${r[3]}px, ${r[2]}px ${r[1]}px, ${r[0]}px ${r[1]}px, 0 0`).join("") + ")";
-}
+let KEYEXC = [];   // 01-01-2027: roads & shields now render natively on the main map (no separate #rmap WebGL canvas) so they stay 0px locked during pan/pinch
+function setRoadMask() { KEYEXC = []; }
 let KEYTOWN = [];   // 12-12: tight boxes round the key's colour bar and text lines only (towns elsewhere in the bottom of the map stay)
 let KEYBOX = null;   // [l, t, r, b] of everything the key draws, iframe px (towns slide clear of it)
 function keyScale() { const W = KEYC.clientWidth || innerWidth, H = KEYC.clientHeight || innerHeight; return frame ? 1 : Math.max(0.5, Math.min(W / 1920, H / 1000) * 1.0); }
@@ -2113,7 +2112,86 @@ let tzW = 0, tzH = 0, UIR = [], HDR = null;   // HDR: the title block (outside S
 function readUI() { const o = map.getContainer().getBoundingClientRect(); { const he = document.querySelector(".hd"); if (!frame && he && he.offsetParent !== null) { const r = he.getBoundingClientRect(); const nh = { l: r.left - o.left - 4, r: r.right - o.left + 4, t: r.top - o.top - 4, b: r.bottom - o.top + 4 }; if (!HDR || Math.abs(HDR.r - nh.r) > 1 || Math.abs(HDR.b - nh.b) > 1) { HDR = nh; try { map.triggerRepaint(); } catch (e) {} } } else HDR = null; } UIR = [".hd", ".maplibregl-ctrl-group"].map(q => document.querySelector(q)).filter(e => e && e.offsetParent !== null).map(e => { const r = e.getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }); }
 setInterval(readUI, 1000); addEventListener("resize", readUI); setTimeout(readUI, 0); addEventListener("resize", () => { try { drawStudioKey(); } catch (e) {} });
 function codeOf(t, z) { const rc = rtCode(t, z); if (rc) return rc; if (t.passFrom != null && z < t.passFrom - 1e-6) { const pc = passLowCode(t, z); if (pc) return pc; } return (t.lowCode && z < 4.6 - 1e-6) ? t.lowCode : t.code; }
+let gestureActive = false, moveEndTimer = 0;
+window.__zoomMoving = false;
+const heldGesturePointers = new Set();
+let wheelGesture = false, lastWheelAt = 0;
+const startGesture = () => {
+  clearTimeout(moveEndTimer); moveEndTimer = 0;
+  gestureActive = true; window.__zoomMoving = true;
+};
+const gestureDelay = () => {
+  if (heldGesturePointers.size || map.isMoving()) return 300;
+  if (wheelGesture) return Math.max(0, 1800 - (performance.now() - lastWheelAt), 0);
+  return 0;
+};
+const finishGesture = () => {
+  moveEndTimer = 0;
+  if (!gestureActive) return;
+  // A held drag/pinch is still one gesture, even when rendering stalls between events.
+  const delay = gestureDelay();
+  if (delay > 0) {
+    moveEndTimer = setTimeout(finishGesture, delay);
+    return;
+  }
+  gestureActive = false; window.__zoomMoving = false;
+  wheelGesture = false;
+  placeTowns();
+  try { phonePassFix(); } catch (e) { RT.done = true; }
+  try { if (typeof drawAirportPts === "function") drawAirportPts(); } catch (e) {}
+  try { if (typeof drawWaveLabels === "function") drawWaveLabels(); } catch (e) {}
+  window.dispatchEvent(new Event("zoomidle"));
+};
+const scheduleGestureEnd = () => {
+  if (!gestureActive) return;
+  clearTimeout(moveEndTimer);
+  moveEndTimer = setTimeout(finishGesture, wheelGesture ? 1800 : 300);
+};
+map.on("movestart", e => { if (e && e.originalEvent) startGesture(); });
+map.on("zoomstart", e => { if (e && e.originalEvent) startGesture(); });
+const gestureContainer = map.getCanvasContainer();
+gestureContainer.addEventListener("wheel", () => {
+  wheelGesture = true; lastWheelAt = performance.now();
+  startGesture();
+  scheduleGestureEnd();
+}, { passive: true, capture: true });
+gestureContainer.addEventListener("touchstart", e => {
+  wheelGesture = false;
+  startGesture();
+}, { passive: true, capture: true });
+gestureContainer.addEventListener("pointerdown", e => {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  heldGesturePointers.add(e.pointerId);
+  wheelGesture = false;
+}, { passive: true, capture: true });
+const releaseGesturePointer = e => {
+  if (!heldGesturePointers.delete(e.pointerId)) return;
+  if (!heldGesturePointers.size && gestureActive) scheduleGestureEnd();
+};
+window.addEventListener("pointerup", releaseGesturePointer, true);
+window.addEventListener("pointercancel", releaseGesturePointer, true);
+const clearGesturePointers = () => {
+  if (!heldGesturePointers.size) return;
+  heldGesturePointers.clear();
+  if (gestureActive) scheduleGestureEnd();
+};
+window.addEventListener("blur", clearGesturePointers);
+window.addEventListener("touchend", e => { if (!e.touches.length) clearGesturePointers(); }, { passive: true, capture: true });
+window.addEventListener("touchcancel", e => { if (!e.touches.length) clearGesturePointers(); }, { passive: true, capture: true });
+map.on("move", () => {
+  if (gestureActive && moveEndTimer) { clearTimeout(moveEndTimer); moveEndTimer = 0; }
+});
+map.on("moveend", scheduleGestureEnd);
 function placeTowns() { if (!townsReady) return;
+  if (gestureActive) {
+    // 01-01-2027: freeze the visible town label set & slide offsets during active pan/pinch so labels stay 0px locked with zero flicker; full declutter runs on moveend
+    for (const t of TLP) {
+      if (!t.el || !t.on) continue;
+      const p = map.project([t.lon, t.lat]);
+      t.el.style.transform = `translate3d(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px,0)`;
+    }
+    return;
+  }
   const c = map.getContainer(); tzW = c.clientWidth; tzH = c.clientHeight; const z = map.getZoom(), PADE = 4, V = [], taken = [];
   const UIR0 = UIR; if (KEYTOWN.length || LOWUI.length) UIR = UIR.concat(KEYTOWN.concat(LOWUI).map(r => ({ l: r[0], t: r[1], r: r[2], b: r[3] })));   // the on-map key: labels slide clear of it
   for (const t of TLP) {
@@ -2328,14 +2406,32 @@ function phonePassFix() { if (!townsReady) return;
   map.triggerRepaint();
 }
 const rtCode = (t, z) => RT.sides && z < ZPASS + 0.3 ? RT.sides.get(t) : null;
-map.on("render", () => { placeTowns(); try { phonePassFix(); } catch (e) { RT.done = true; } });
+map.on("render", () => { placeTowns(); if (!gestureActive) { try { phonePassFix(); } catch (e) { RT.done = true; } } });
 window.__townsMissing = () => TL.filter(t => t.req && !t.on && map.getBounds().contains([t.lon, t.lat])).map(t => t.n + (t.code ? " (minZ " + t.minZ.toFixed(1) + ")" : " (never placed)"));
 window.__townInfo = n => TL.filter(t => t.n === n).map(t => ({ n: t.n, code: t.code, minZ: t.minZ, hide: t.hide, fz: t.fz, el: !!t.el, on: t.on, forced: t.forced }));   // test hook
 window.__moreState = () => TL.filter(t => t.sm).map(t => ({ n: t.n, on: !!t.on, minZ: t.code ? +t.minZ.toFixed(2) : null, fz: t.fz, lat: t.lat, lon: t.lon }));   // test hook
 window.__poiState = () => TL.filter(t => t.poi).map(t => ({ n: t.n, poi: t.poi, on: !!t.on, minZ: t.code ? +t.minZ.toFixed(2) : null, lat: t.lat, lon: t.lon, hide: !!t.hide }));   // test hook
 window.__towns = () => TLP.filter(t => t.on).map(t => ({ n: t.n, text: t.lab.textContent, ap: t.ap, x: t.el.getBoundingClientRect().x, y: t.el.getBoundingClientRect().y }));
 // 12-27 instant-load perf: roads/shields start right after first weather paint (with a 1.5s fallback) so they never delay the first frame
-const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = true;
+const launchRoads = () => {
+  if (launchRoads.done) return;
+  // 01-01-2027: roads and shields now draw on the main map. Starting them during the first seconds
+  // makes early hour swaps wait behind road tile parsing and symbol placement. Hold them until the
+  // first weather frame is at least 5 s old and hour changes have been quiet, but never past 9 s.
+  const firstT = window.__zoomCommit && window.__zoomCommit.t;
+  const now = performance.now();
+  if (firstT) {
+    const sinceFirst = now - firstT;
+    const quiet = now - lastApplyT;
+    if (sinceFirst < 9000 && (sinceFirst < 5000 || quiet < 450)) {
+      if (!launchRoads.timer) launchRoads.timer = setTimeout(() => { launchRoads.timer = 0; launchRoads(); }, 200);
+      return;
+    }
+  } else if (now < 9000) {
+    if (!launchRoads.timer) launchRoads.timer = setTimeout(() => { launchRoads.timer = 0; launchRoads(); }, 200);
+    return;
+  }
+  launchRoads.done = true;
   // ---- 12-10 (Benjamin: roads / city names missing across the country, vertical Studio frame without roads, thinner road lines):
   // roads + shields come from nationwide tiles (data/us/t_<x>_<y>.json, 6 x 4 degrees, Census TIGER 2024 primary roads: Interstates, US routes, state highways + shields placed along
   // them) loaded as the map moves, with retry; Interstates alone from data/us/roads_over.json when zoomed far out. Visibility depends on the ground span per frame width
@@ -2349,15 +2445,10 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
     const rCache = SHR.roads || (SHR.roads = new Map());
     const fjShared = (u, o) => { if (rCache.has(u)) { const p = rCache.get(u); rCache.delete(u); rCache.set(u, p); return p; } const p = fj(u, o); p.catch(() => { if (rCache.get(u) === p) rCache.delete(u); }); rCache.set(u, p); while (rCache.size > 60) rCache.delete(rCache.keys().next().value); return p; };
     const [over, TI, SI] = await Promise.all([fjShared("data/us/roads_over.json" + RDV), fjShared("data/us/index.json" + RDV), fjShared("shields/shields_index.json" + RDV)]);
-    if (rm) { try { rm.remove(); } catch (e) { /* never created */ } rm = null; rmEl.innerHTML = ""; }
-    rm = new maplibregl.Map({ container: rmEl, style: { version: 8, sources: {}, layers: [] }, interactive: false, attributionControl: false, fadeDuration: 0, renderWorldCopies: true, minZoom: NA_MINZ, maxZoom: 12.5, maxTileCacheSize: frame ? 20 : 48,
-      center: map.getCenter(), zoom: map.getZoom(), canvasContextAttributes: { preserveDrawingBuffer: true },
-      ...(frame ? { pixelRatio: 1 } : (matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 500 && (devicePixelRatio || 1) > 2 ? { pixelRatio: 2 } : {})) });
-    await new Promise(r => rm.loaded() ? r() : rm.once("load", r));
-    const syncR = () => rm.jumpTo({ center: map.getCenter(), zoom: map.getZoom() });
-    map.on("move", syncR); map.on("resize", () => { rm.resize(); syncR(); if (window.__roadEnsure) window.__roadEnsure(); if (window.__roadEnsureWA) window.__roadEnsureWA(); }); rm.resize(); syncR(); setRoadMask();
-    rm.addSource("rds-over", { type: "geojson", data: over, tolerance: 0.4 });
-    rm.addSource("rds", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.2 });
+    if (!mapLoaded && !map.isStyleLoaded()) await new Promise(r => map.once("style.load", r));
+    map.on("resize", () => { if (window.__roadEnsure) window.__roadEnsure(); if (window.__roadEnsureWA) window.__roadEnsureWA(); });
+    if (!map.getSource("rds-over")) map.addSource("rds-over", { type: "geojson", data: over, tolerance: 0.4 });
+    if (!map.getSource("rds")) map.addSource("rds", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.2 });
     // thinner lines (12-10): Interstates 2.3, US routes 1.5, state routes 1.15 (core) with a 1.6 casing; a little finer still when zoomed far out
     const W = (w, zlo) => zlo >= zv(7.5) ? w * RS : ["interpolate", ["linear"], ["zoom"], zlo, 0.55 * w * RS, zv(7.5), w * RS];
     const clsF = cls => ["==", ["get", "cls"], cls];
@@ -2365,23 +2456,23 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
     // 12-27: other Census secondary roads (county and named roads) appear from zoom 8, as in Washington; numbered highways keep their existing zooms.
     const spec = [["secondary", 1.15, zv(8.0), ["all", clsF("state"), minorF]], ["state", 1.15, zv(6.7), ["all", clsF("state"), ["!", minorF]]], ["us", 1.5, zv(6.0), ["all", clsF("us"), [">", ["get", "rank"], 1]]], ["usmain", 1.5, zv(5.0), ["all", clsF("us"), ["<=", ["get", "rank"], 1]]], ["interstate", 2.3, zv(5.0), ["all", clsF("interstate")]]];
     for (const [id, w, zlo, flt] of spec) {
-      rm.addLayer({ id: "rds-" + id + "-casing", type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": "rgba(18,20,26,0.92)", "line-width": W(w + 1.6, zlo) } });
-      rm.addLayer({ id: "rds-" + id, type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": id === "interstate" ? "rgb(196,200,210)" : "rgb(168,172,182)", "line-width": W(w, zlo) } });
+      if (!map.getLayer("rds-" + id + "-casing")) map.addLayer({ id: "rds-" + id + "-casing", type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": "rgba(18,20,26,0.92)", "line-width": W(w + 1.6, zlo) } });
+      if (!map.getLayer("rds-" + id)) map.addLayer({ id: "rds-" + id, type: "line", source: "rds", filter: flt, layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": id === "interstate" ? "rgb(196,200,210)" : "rgb(168,172,182)", "line-width": W(w, zlo) } });
     }
-    rm.addLayer({ id: "rds-ov-casing", type: "line", source: "rds-over", layout: { "line-join": "round", "line-cap": "round" }, minzoom: zv(3.6), maxzoom: zv(5.0), paint: { "line-color": "rgba(18,20,26,0.92)", "line-width": W(3.9, zv(3.6)) } });
-    rm.addLayer({ id: "rds-ov", type: "line", source: "rds-over", layout: { "line-join": "round", "line-cap": "round" }, minzoom: zv(3.6), maxzoom: zv(5.0), paint: { "line-color": "rgb(196,200,210)", "line-width": W(2.3, zv(3.6)) } });
+    if (!map.getLayer("rds-ov-casing")) map.addLayer({ id: "rds-ov-casing", type: "line", source: "rds-over", layout: { "line-join": "round", "line-cap": "round" }, minzoom: zv(3.6), maxzoom: zv(5.0), paint: { "line-color": "rgba(18,20,26,0.92)", "line-width": W(3.9, zv(3.6)) } });
+    if (!map.getLayer("rds-ov")) map.addLayer({ id: "rds-ov", type: "line", source: "rds-over", layout: { "line-join": "round", "line-cap": "round" }, minzoom: zv(3.6), maxzoom: zv(5.0), paint: { "line-color": "rgb(196,200,210)", "line-width": W(2.3, zv(3.6)) } });
     // shields: fixed points along each route; MapLibre's own collision keeps them from piling up (fewer when zoomed out, more as you zoom in), images load on demand
     const SHK = 0.7;
-    rm.addSource("shd", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-    rm.addLayer({ id: "shd", type: "symbol", source: "shd", minzoom: zv(5.4), layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": false, "icon-ignore-placement": false, "icon-padding": 14, "icon-optional": true,
+    if (!map.getSource("shd")) map.addSource("shd", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    if (!map.getLayer("shd")) map.addLayer({ id: "shd", type: "symbol", source: "shd", minzoom: zv(5.4), layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": false, "icon-ignore-placement": false, "icon-padding": 14, "icon-optional": true,
       "symbol-sort-key": ["get", "o"] },
       paint: { "icon-opacity": 0.5 },   // 12-11 AM (Benjamin: road signs "make it 50% transparent")
       filter: ["any", ["==", ["get", "cls"], "interstate"], ["all", ["==", ["get", "cls"], "us"], [">=", ["zoom"], zv(6.2)]], ["all", ["==", ["get", "cls"], "state"], [">=", ["zoom"], zv(7.4)]]] });
     const imgBusy = new Set();
-    rm.on("styleimagemissing", e => { const id = e.id; if (!id.startsWith("sh-") || imgBusy.has(id)) return; imgBusy.add(id); const k = id.slice(3), meta = (SI.files || {})[k]; if (!meta) return;
+    map.on("styleimagemissing", e => { const id = e.id; if (!id.startsWith("sh-") || imgBusy.has(id)) return; imgBusy.add(id); const k = id.slice(3), meta = (SI.files || {})[k]; if (!meta) return;
       const img = new Image(); let n = 0;
       const tryLoad = () => { img.onload = () => { const inner = (meta.cls === "state" ? 22 : 26) * RS * SHK, sc = inner / ((SI.inner || {})[meta.cls] || 96);
-          try { if (!rm.hasImage(id)) rm.addImage(id, img, { pixelRatio: 1 / sc }); } catch (err) { /* map gone */ } };
+          try { if (!map.hasImage(id)) map.addImage(id, img, { pixelRatio: 1 / sc }); } catch (err) { /* map gone */ } };
         img.onerror = () => { if (++n < 5) setTimeout(tryLoad, 400 * 2 ** n); };
         img.src = "shields/" + k + ".png?v=20261210sh2"; };
       tryLoad(); });
@@ -2394,24 +2485,24 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
       for (const [, t] of T) { for (const r of t.r) { if (r.c === "s" && r.k >= 9 && !minorOn) continue; rf.push({ type: "Feature", properties: { cls: CLS[r.c], ref: r.f, rank: r.k }, geometry: { type: "LineString", coordinates: r.p } }); }
         for (const q of t.s) { const k = q[1], m = (SI.files || {})[k]; if (m) sf.push({ type: "Feature", properties: { icon: "sh-" + k, cls: CLS[q[0]], o: ORD[CLS[q[0]]], rt: q[0] + ":" + k }, geometry: { type: "Point", coordinates: [q[2], q[3]] } }); } }
       SHALL = sf; placeShields();
-      try { rm.getSource("rds").setData({ type: "FeatureCollection", features: rf }); } catch (e) { /* map gone */ }
+      try { map.getSource("rds").setData({ type: "FeatureCollection", features: rf }); } catch (e) { /* map gone */ }
       window.__roadInfo = { tiles: T.size, lines: rf.length, shields: sf.length, placed: window.__shieldPlaced }; };
     // 12-11 AM (Benjamin: "the road signs don't need to be repeated so often, just one highway label within a view is fine"): per route, keep the shield points at least
     // SHSEP screen px apart (about 1.3 frame widths, so a route shows about once per view), preferring points inside the view and nearest its centre; recomputed when the map settles.
-    const placeShields = () => { if (!rm || !rm.getSource("shd")) return; const W = rmEl.clientWidth || innerWidth, H = rmEl.clientHeight || innerHeight, sep = SHSEP * Math.hypot(W, H);
+    const placeShields = () => { if (!map.getSource("shd")) return; const W = map.getContainer().clientWidth || innerWidth, H = map.getContainer().clientHeight || innerHeight, sep = SHSEP * Math.hypot(W, H);
       const by = new Map(); for (const f of SHALL) { const a = by.get(f.properties.rt) || []; a.push(f); by.set(f.properties.rt, a); }
       const out = [];
-      for (const [, arr] of by) { const cand = arr.map(f => { const p = rm.project(f.geometry.coordinates), inb = p.x >= -20 && p.x <= W + 20 && p.y >= -20 && p.y <= H + 20;
+      for (const [, arr] of by) { const cand = arr.map(f => { const p = map.project(f.geometry.coordinates), inb = p.x >= -20 && p.x <= W + 20 && p.y >= -20 && p.y <= H + 20;
           return { f, p, inb, d: Math.hypot(p.x - W / 2, p.y - H / 2) }; }).sort((a, b) => (b.inb - a.inb) || (a.d - b.d));
         const kept = []; for (const c of cand) { if (kept.every(k => Math.hypot(k.p.x - c.p.x, k.p.y - c.p.y) >= sep)) kept.push(c); }
         for (const c of kept) out.push(c.f); }
-      try { rm.getSource("shd").setData({ type: "FeatureCollection", features: out }); } catch (e) { /* map gone */ } window.__shieldPlaced = out.length; };
+      try { map.getSource("shd").setData({ type: "FeatureCollection", features: out }); } catch (e) { /* map gone */ } window.__shieldPlaced = out.length; };
     let rt = 0; const schedRebuild = () => { dirty = true; clearTimeout(rt); rt = setTimeout(() => { rt = 0; if (dirty) rebuild(); }, busy.size ? 180 : 30); };
     const loadTile = async key => { if (T.has(key) || busy.has(key)) return; busy.add(key);
       try { const t = await fjShared(`data/us/t_${key}.json` + RDV, { tries: 8 }); T.set(key, t); t.at = ++seq; }
       catch (e) { setTimeout(ensure, 4000); } finally { busy.delete(key); if (T.has(key)) schedRebuild(); } };
     const syncMinor = () => { if ((map.getZoom() >= zv(7.8)) !== minorOn) { dirty = true; rebuild(); } };
-    map.on("zoom", syncMinor);
+    map.on("zoomend", syncMinor);
     const ensure = () => { const z = map.getZoom(); syncMinor(); if (z < zv(4.8)) return; const b = nwb(map.getBounds()), dx = (b.getEast() - b.getWest()) * 0.25, dy = (b.getNorth() - b.getSouth()) * 0.25;
       const x0 = Math.floor((b.getWest() - dx - TI.lon0) / TI.tw), x1 = Math.floor((b.getEast() + dx - TI.lon0) / TI.tw), y0 = Math.floor((b.getSouth() - dy - TI.lat0) / TI.th), y1 = Math.floor((b.getNorth() + dy - TI.lat0) / TI.th);
       want.clear(); for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + "_" + y; if (TI.tiles[k]) want.add(k); }
@@ -2423,16 +2514,16 @@ const launchRoads = () => { if (launchRoads.done) return; launchRoads.done = tru
     // forest roads and streets had nothing to draw at any zoom. Washington now also has secondary roads (S1200, 1 degree tiles, from zoom 8) and local / rural roads + 4WD trails (S1400 / S1500,
     // 0.125 degree tiles, from zoom 10.5): data/us/wa (tools/fast/zoom_us_build/wa_roads_build.py, Census TIGER 2024). Same frame-normalised zoom thresholds as the numbered roads.
     (async () => { try { const WI = await fj("data/us/wa/index.json" + RDV, { tries: 6 }), Q = WI.q || 1e5, MT = new Map(), mwant = new Set(), mbusy = new Set(); let mseq = 0, mdirty = false;
-      rm.addSource("rdm", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });
+      if (!map.getSource("rdm")) map.addSource("rdm", { type: "geojson", data: { type: "FeatureCollection", features: [] }, tolerance: 0.3 });
       const MW = (w, z0, z1, w1) => ["interpolate", ["linear"], ["zoom"], z0, w * RS, z1, w1 * RS], first = "rds-state-casing";
       const L2 = [["loc", "l", zv(12.0), 0.5, 1.15, 138, 0.5], ["sec", "s", zv(8.0), 0.8, 1.5, 152, 1.0]];   // 12-11 AM (Benjamin: smallest roads "don't all appear unless I am super zoomed in"): local / residential from 12.0 (map max zoom 12.5), was 10.4
       for (const [id, c, zlo, w0, w1, g, cw] of L2) {
-        rm.addLayer({ id: "rdm-" + id + "-casing", type: "line", source: "rdm", filter: ["==", ["get", "c"], c], layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": "rgba(18,20,26,0.6)", "line-width": MW(w0 + cw, zlo, zv(12.5), w1 + cw) } }, first);
-        rm.addLayer({ id: "rdm-" + id, type: "line", source: "rdm", filter: ["==", ["get", "c"], c], layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": `rgb(${g},${g + 4},${g + 14})`, "line-width": MW(w0, zlo, zv(12.5), w1) } }, first); }
+        if (!map.getLayer("rdm-" + id + "-casing")) map.addLayer({ id: "rdm-" + id + "-casing", type: "line", source: "rdm", filter: ["==", ["get", "c"], c], layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": "rgba(18,20,26,0.6)", "line-width": MW(w0 + cw, zlo, zv(12.5), w1 + cw) } }, first);
+        if (!map.getLayer("rdm-" + id)) map.addLayer({ id: "rdm-" + id, type: "line", source: "rdm", filter: ["==", ["get", "c"], c], layout: { "line-join": "round", "line-cap": "round" }, minzoom: zlo, paint: { "line-color": `rgb(${g},${g + 4},${g + 14})`, "line-width": MW(w0, zlo, zv(12.5), w1) } }, first); }
       const mrebuild = () => { mdirty = false; const fs = [];
         for (const [, t] of MT) { const [ox, oy] = t.o; for (const d of t.d) { const co = []; let x = d[0], y = d[1]; co.push([ox + x / Q, oy + y / Q]); for (let i = 2; i < d.length; i += 2) { x += d[i]; y += d[i + 1]; co.push([ox + x / Q, oy + y / Q]); }
             fs.push({ type: "Feature", properties: { c: t.c }, geometry: { type: "LineString", coordinates: co } }); } }
-        try { rm.getSource("rdm").setData({ type: "FeatureCollection", features: fs }); } catch (e) { /* map gone */ } window.__roadInfoWA = { tiles: MT.size, lines: fs.length }; };
+        try { map.getSource("rdm").setData({ type: "FeatureCollection", features: fs }); } catch (e) { /* map gone */ } window.__roadInfoWA = { tiles: MT.size, lines: fs.length }; };
       const mload = async (c, k) => { const key = c + "_" + k; if (MT.has(key) || mbusy.has(key)) return; mbusy.add(key);
         try { const d = await fjShared(`data/us/wa/${key}.json` + RDV, { tries: 8 }), n = WI[c].n, [ix, iy] = k.split("_").map(Number); MT.set(key, { c, d, o: [ix / n - 180, iy / n], at: ++mseq }); mdirty = true; }
         catch (e) { setTimeout(mensure, 4000); } finally { mbusy.delete(key); if (mdirty) { clearTimeout(mload._t); mload._t = setTimeout(() => { mload._t = 0; if (mdirty) mrebuild(); }, mbusy.size ? 180 : 40); } } };
@@ -2459,8 +2550,7 @@ window.__zoomSnapshot = async () => {
   await new Promise(r => { map.once("render", r); map.triggerRepaint(); });
   const mc_ = map.getCanvas(), dpr = mc_.width / mc_.clientWidth, W = mc_.width, H = mc_.height, out = document.createElement("canvas"); out.width = W; out.height = H;
   const g = out.getContext("2d"); g.drawImage(mc_, 0, 0);
-  if (rm) { await new Promise(r => { rm.once("render", r); rm.triggerRepaint(); });   // highways / shields: clipped around the key like on screen
-    g.save(); g.beginPath(); g.rect(0, 0, W, H); for (const r of KEYEXC) if (r && r[2] > r[0] && r[3] > r[1]) g.rect(r[0] * dpr, r[1] * dpr, (r[2] - r[0]) * dpr, (r[3] - r[1]) * dpr); g.clip("evenodd"); g.drawImage(rm.getCanvas(), 0, 0, W, H); g.restore(); }
+  // roads & shields are rendered natively on map.getCanvas() above
   drawOverlays(); g.drawImage(ov, 0, 0, W, H); g.scale(dpr, dpr);
   const o = $("stage").getBoundingClientRect(), cs = e => getComputedStyle(e).font;
   for (const t of TLP) { if (!t.on || !t.el) continue; const d = t.el.querySelector(".dot, .mk").getBoundingClientRect(), l = t.lab.getBoundingClientRect(), cf = getComputedStyle(t.lab), fpx = parseFloat(cf.fontSize), cx = d.left - o.left + d.width / 2, cy = d.top - o.top + d.height / 2;
@@ -2513,6 +2603,14 @@ if (TWN.length) APTS = buildAPTS();
 const apOv = document.createElement("div"); apOv.id = "airpts"; document.getElementById("towns").after(apOv);
 const apMeas = document.createElement("canvas").getContext("2d");
 function drawAirportPts() {
+  if (gestureActive) {
+    for (const a of APTS) {
+      if (!a.el || a.el.style.display === "none") continue;
+      const p = map.project([a.lon, a.lat]);
+      a.el.style.transform = `translate3d(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px,0)`;
+    }
+    return;
+  }
   const P = CUR.P, mode = (P && P.towns) || "numbers";
   // 12-19 10:15 AM PT (Benjamin, looking at the z8 Puget Sound view): airport data points only "when I'm zoomed in a little further than that".
   // Hidden below zoom 8.7 (statewide default ~6.7 and z8 views); downtown town numbers show at every zoom.
@@ -2692,6 +2790,14 @@ function setWaveNumbers() {
 }
 const WAVE_SIDES = ["r", "l", "a", "b", "ar", "al", "br", "bl"];
 function drawWaveLabels() {
+  if (gestureActive) {
+    for (const it of WAVE_ITEMS) {
+      if (!it.el || !it.on) continue;
+      const p = map.project([it.lon, it.lat]);
+      it.el.style.transform = `translate3d(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px,0)`;
+    }
+    return;
+  }
   const isWave = WAVE.test(CUR.pid || ""), P = CUR.P, mode = (P && P.towns) || "numbers";
   if (!isWave || !CUR.G || mode === "none") {
     if (waveOv.style.display !== "none") {
@@ -2798,6 +2904,17 @@ function drawWaveLabels() {
 window.__waveReady = true;
 // 01-01-2027 (Benjamin 12-31-2026 1:41 PM PT "Yeah just do zoomable"): county lines + county names on the web / phone Zoomable map only.
 // Loaded lazily after the map is ready so it never delays the first weather paint; Studio frames (frame=169 / 916) are unchanged.
-if (!frame) { const countyStart = () => import("./counties.js?v=20270101county1").catch(e => { window.__countyErr = String(e); });
-  if (window.__zoomReady) setTimeout(countyStart, 300); else { const ct = setInterval(() => { if (window.__zoomReady) { clearInterval(ct); setTimeout(countyStart, 300); } }, 200); } }
+if (!frame) { const countyStart = () => import("./counties.js?v=20270101pan4").catch(e => { window.__countyErr = String(e); });
+  // 01-01-2027: county setup during the first seconds competes with early hour changes. Load it after the early scrub window, same as roads.
+  const countyWhenIdle = () => {
+    const firstT = window.__zoomCommit && window.__zoomCommit.t;
+    const now = performance.now();
+    if (firstT) {
+      const sinceFirst = now - firstT;
+      const quiet = now - lastApplyT;
+      if (sinceFirst < 9000 && (sinceFirst < 5000 || quiet < 450)) { setTimeout(countyWhenIdle, 200); return; }
+    } else if (now < 9000) { setTimeout(countyWhenIdle, 200); return; }
+    countyStart();
+  };
+  if (window.__zoomReady) setTimeout(countyWhenIdle, 300); else { const ct = setInterval(() => { if (window.__zoomReady) { clearInterval(ct); setTimeout(countyWhenIdle, 300); } }, 200); } }
  map.on("render", () => { try { drawWaveLabels(); } catch (e) { window.__waveErr = String(e); } });

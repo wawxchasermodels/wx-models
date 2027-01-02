@@ -247,10 +247,10 @@ assert.strictEqual(overlap.status, 0, (overlap.stdout || "") + (overlap.stderr |
 // kuchera, and snod. 12 h / 24 h products and lows/highs keep their wording.
 assert.ok(wamaps.includes("function attachPeriod"));
 assert.ok(wamaps.includes("${w.period} Possible Wind Gusts"));
-assert.ok(wamaps.includes("${w.period} Total Precipitation"));
-assert.ok(wamaps.includes("${w.period} Total Snowfall"));
-assert.ok(wamaps.includes("${w.period} Kuchera Snowfall"));
-assert.ok(wamaps.includes("${w.period} Snow Depth from 0\\\""));
+assert.ok(wamaps.includes("${datePeriod(w)} Total Precipitation"));
+assert.ok(wamaps.includes("${datePeriod(w)} Total Snowfall"));
+assert.ok(wamaps.includes("${datePeriod(w)} Kuchera Snowfall"));
+assert.ok(wamaps.includes("${datePeriod(w)} Snow Depth from 0\\\""));
 assert.ok(wamaps.includes("timg: w => `gust_${w.period}`"));
 assert.ok(!wamaps.includes("Predicted Max Wind Gusts"));
 assert.ok(wamaps.includes('title: () => "12-Hour Max Wind"'));
@@ -271,6 +271,27 @@ for (const view of ["full", "west", "east", "passes"]) {
   assert.ok(fs.existsSync(path.join(kit, view, "titles", "gust_Saturday-Tuesday.png")));
   for (const day of periodDays) assert.ok(fs.existsSync(path.join(kit, view, "titles", "gust_" + day + ".png")));
 }
+
+// 01-01-27: total titles show Pacific start-end dates, including ranges seven days apart and across New Year.
+const dateTitleTests = vm.runInNewContext(
+  'const PT = "America/Los_Angeles"; const TITLE_MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];' +
+  wamaps.slice(wamaps.indexOf("const ptParts ="), wamaps.indexOf("// days each product")) +
+  extractFn(wamaps, "datePeriod") + "; datePeriod", { Intl, Date });
+for (const [start, end, expected] of [
+  ["2027-01-02T00:00:00Z", "2027-01-08T18:00:00Z", "Jan 1 - Jan 8"],
+  ["2027-01-01T18:00:00Z", "2027-01-02T00:00:00Z", "Friday"],
+  ["2027-01-02T07:00:00Z", "2027-01-02T08:00:00Z", "Friday - Saturday"],
+  ["2026-12-31T00:00:00Z", "2027-01-02T18:00:00Z", "Wednesday - Saturday"],
+  ["2026-01-01T18:00:00Z", "2027-01-01T18:00:00Z", "Jan 1 - Jan 1"],
+  ["2027-07-02T00:00:00Z", "2027-07-02T06:00:00Z", "Thursday"],
+  ["2027-11-07T07:00:00Z", "2027-11-08T07:00:00Z", "Sunday"],
+  ["2026-12-27T00:00:00Z", "2027-01-02T18:00:00Z", "Dec 26 - Jan 2"],
+  ["2026-12-27T18:00:00Z", "2027-01-03T18:00:00Z", "Dec 27 - Jan 3"],
+  ["2027-01-02T00:00:00Z", "2027-01-08T06:00:00Z", "Friday - Thursday"],
+  ["2027-03-14T07:30:00Z", "2027-03-21T07:30:00Z", "Mar 13 - Mar 21"],
+]) assert.strictEqual(dateTitleTests({ ms0: Date.parse(start), ms1: Date.parse(end) }), expected);
+for (const size of [112, 80]) assert.ok(fs.existsSync(path.join(kit, "date_titles_" + size + "_20270101.png")));
+assert.ok(fs.existsSync(path.join(kit, "date_titles_20270101.json")));
 
 console.log("wafc gusts + framing: ok");
 

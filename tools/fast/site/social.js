@@ -17,7 +17,7 @@ if (!INFRAME) {
       try { const d = w.document;
         if (d.getElementById("smode") && d.getElementById("mp4p") && d.querySelector("#run option") && w.__slStudio) {
           clearInterval(t);
-          if (!d.getElementById("slui")) { const s = d.createElement("script"); s.id = "slui"; s.src = "social.js?v=20270101socialloop3"; d.body.appendChild(s); }
+          if (!d.getElementById("slui")) { const s = d.createElement("script"); s.id = "slui"; s.src = "social.js?v=20270101socialloop4"; d.body.appendChild(s); }
           const ld = document.getElementById("slload"); if (ld) ld.hidden = true;
         }
       } catch (e) { /* not ready */ }
@@ -126,6 +126,11 @@ body.socialloop.sinline #mgp{padding-left:12px!important}
  body.socialloop #mp4p label:has(> input[type=checkbox]), body.socialloop #mgp label:has(> input[type=checkbox]){min-height:44px;display:inline-flex;align-items:center;gap:6px}
 }
 body.socialloop.satmode #mgp{display:block!important}
+/* Social scrolls as a page: show every Satellite control instead of clipping the panel to Studio's fixed band. */
+@media (min-width:821px) and (min-height:501px){
+ body.socialloop.satmode #mgp{height:auto!important;max-height:none!important;overflow:visible!important}
+ body.socialloop.satmode #studio{margin-top:0!important}
+}
 /* Takeover 01-01-2027 phone fixes */
 body.socialloop .tide-tip[hidden], body.socialloop .mg-tip[hidden], body.socialloop #bar label[hidden], body.socialloop #bar [hidden]:not(option){display:none!important}
 @media (max-width:820px),(pointer:coarse){

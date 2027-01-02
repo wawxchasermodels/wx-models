@@ -109,15 +109,15 @@ const GUST = (() => {
 const PRODUCTS = {
   low: { title: d => `${d.day} Predicted Low Temps`, sub: d => `Coldest Temps Midnight to 9 AM ${d.day} ${d.md}`, pal: TEMP, extreme: ["Coldest", true] },
   high: { title: d => `${d.day} Predicted High Temps`, sub: d => `Afternoon highs ${d.day} ${d.md}`, pal: TEMP, extreme: ["Warmest", false] },
-  precip: { title: w => `${w.period} Total Precipitation`, timg: w => `precip_${w.period}`, pal: RAIN, key: "Precip (in)", field: { nbm: "nq6", def: "apcp" }, word: "Wettest", none: "Little or no precipitation at labeled towns" },
+  precip: { title: w => `${datePeriod(w)} Total Precipitation`, timg: w => `precip_${w.period}`, pal: RAIN, key: "Precip (in)", field: { nbm: "nq6", def: "apcp" }, word: "Wettest", none: "Little or no precipitation at labeled towns" },
   gust: { title: w => `${w.period} Possible Wind Gusts`, timg: w => `gust_${w.period}`, pal: GUST, key: "Gust (mph)", field: { def: "gust" }, word: "Windiest", none: "Calm at labeled towns", max: 1 },
-  snow: { title: w => `${w.period} Total Snowfall`, timg: w => `snow_${w.period}`, pal: SNOW, key: "Snow (in)", field: { nbm: "ns6", def: "asnow" }, word: "Snowiest", none: "Little or no snow at labeled spots" },
+  snow: { title: w => `${datePeriod(w)} Total Snowfall`, timg: w => `snow_${w.period}`, pal: SNOW, key: "Snow (in)", field: { nbm: "ns6", def: "asnow" }, word: "Snowiest", none: "Little or no snow at labeled spots" },
   // 11-09 HRRR extras on WA forecast maps (t2810u queue A): 12 h max 10 m wind, 24 h min/max t2m, snow depth change from 0", Kuchera.
   wind: { title: () => "12-Hour Max Wind", pal: GUST, key: "Wind (mph)", field: { def: "u10" }, word: "Windiest", none: "Calm at labeled towns", wind: 1, hours: 12, winPt: 1 },
   tmin24: { title: () => "24-Hour Low Temps", pal: TEMP, key: "Temp (°F)", field: { def: "t2m", eps: "mint" }, word: "Coldest", cold: 1, tminmax: "min", hours: 24, winPt: 1, clip0: 0 },
   tmax24: { title: () => "24-Hour High Temps", pal: TEMP, key: "Temp (°F)", field: { def: "t2m", eps: "maxt" }, word: "Warmest", tminmax: "max", hours: 24, winPt: 1, clip0: 0 },
-  snod: { title: w => `${w.period} Snow Depth from 0\"`, timg: w => `snod_${w.period}`, pal: SNOD, key: "Depth (in)", field: { def: "dsnod" }, word: "Snowiest", none: "Little or no snow-depth gain at labeled spots", dsnod: 1 },
-  kuchera: { title: w => `${w.period} Kuchera Snowfall`, timg: w => `kuchera_${w.period}`, pal: SNOW, key: "Snow (in)", field: { def: "kinc" }, word: "Snowiest", none: "Little or no snow at labeled spots", suminc: 1 },
+  snod: { title: w => `${datePeriod(w)} Snow Depth from 0\"`, timg: w => `snod_${w.period}`, pal: SNOD, key: "Depth (in)", field: { def: "dsnod" }, word: "Snowiest", none: "Little or no snow-depth gain at labeled spots", dsnod: 1 },
+  kuchera: { title: w => `${datePeriod(w)} Kuchera Snowfall`, timg: w => `kuchera_${w.period}`, pal: SNOW, key: "Snow (in)", field: { def: "kinc" }, word: "Snowiest", none: "Little or no snow at labeled spots", suminc: 1 },
 };
 // ---------------------------------------------------------------- data (same R2 layout / decoding as viewer.js)
 async function readJSON(url) { const r = await fetch(url, { cache: "no-cache" }); const text = await r.text(); if (!r.ok) throw new Error(url + ": HTTP " + r.status); try { return JSON.parse(text); } catch (e) { throw new Error(url + ": response is not JSON"); } }
@@ -190,6 +190,49 @@ function attachPeriod(w) {
   if (!w.day) w.day = w.day0; if (!w.md) w.md = w.md0;
   return w;
 }
+// 01-01-27 (Benjamin): Pacific weekdays; dates when the weekday repeats or the span reaches seven days.
+const TITLE_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function datePeriod(w) {
+  const a = ptParts(w.ms0), b = ptParts(w.ms1);
+  const dayIndex = p => Date.UTC(+p.year, +p.month - 1, +p.day) / 86400000;
+  const days = dayIndex(b) - dayIndex(a);
+  if (days === 0) return a.weekday;
+  if (a.weekday === b.weekday || days >= 7 || w.ms1 - w.ms0 >= 168 * 3600000) {
+    return TITLE_MONTHS[+a.month - 1] + " " + (+a.day) + " - " + TITLE_MONTHS[+b.month - 1] + " " + (+b.day);
+  }
+  return a.weekday + " - " + b.weekday;
+}
+// Impact remains rasterized; the font itself is not served. Preserve its white fill and 8 px black shadow.
+let dateTitleMeta = null;
+async function dateTitle(view, kind, w) {
+  if (!dateTitleMeta) dateTitleMeta = readJSON(KIT + "date_titles_20270101.json").catch(e => { dateTitleMeta = null; throw e; });
+  const M = await dateTitleMeta, V = M.views[view], A = M.sizes[String(V.size)];
+  const atlas = await loadImg(KIT + "date_titles_" + V.size + "_20270101.png");
+  const suffixes = { precip: "Total Precipitation", snow: "Total Snowfall", kuchera: "Kuchera Snowfall", snod: 'Snow Depth from 0"' };
+  const tokens = datePeriod(w).split(" ").concat([suffixes[kind]]);
+  let pen = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity;
+  const parts = tokens.map(t => {
+    const g = A.pieces[t], x = pen + g[4], y = g[5], tight = g[7];
+    x0 = Math.min(x0, x + tight[0]); x1 = Math.max(x1, x + tight[2]); y0 = Math.min(y0, y + tight[1]);
+    pen += g[6] + A.space;
+    return { g, x, y };
+  });
+  const width = x1 - x0, k = width > V.maxw ? V.maxw / width : 1;
+  const white = document.createElement("canvas"); white.width = V.W; white.height = V.H;
+  const c = white.getContext("2d");
+  const left = (V.W - width * k) / 2;
+  for (const { g, x, y } of parts) {
+    const dx = left + (x - x0) * k, dy = V.top + (y - y0) * k;
+    c.drawImage(atlas, g[0], g[1], g[2], g[3], k === 1 ? Math.round(dx) : dx, k === 1 ? Math.round(dy) : dy, g[2] * k, g[3] * k);
+  }
+  const shadow = document.createElement("canvas"); shadow.width = V.W; shadow.height = V.H;
+  const sc = shadow.getContext("2d");
+  sc.drawImage(white, 0, 0); sc.globalCompositeOperation = "source-in"; sc.fillStyle = "#000"; sc.fillRect(0, 0, V.W, V.H);
+  const out = document.createElement("canvas"); out.width = V.W; out.height = V.H;
+  const o = out.getContext("2d"); o.drawImage(shadow, 8, 8); o.drawImage(white, 0, 0);
+  return out;
+}
+
 function gustWindowLabel(w) {
   if (w.day0 && w.day1 && w.day0 !== w.day1) return `Max gust over ${ptHr(w.ms0)} ${w.day0} ${w.md0} to ${ptHr(w.ms1)} ${w.day1} ${w.md1}`;
   return `Max gust over ${ptHr(w.ms0)} to ${ptHr(w.ms1)} ${w.day0 || w.day} ${w.md0 || w.md}`;
@@ -424,9 +467,9 @@ function pilText(ctx, txt, x, y, anchor, font, sw, fill) {   // PIL anchors: l/m
 function extremeLine(tv, pops, word, cold, fits) {   // region_maps.extreme_line (ties: biggest towns first, max 3 + "+N more")
   const vs = Object.values(tv), v = cold ? Math.min(...vs) : Math.max(...vs);
   const t = Object.keys(tv).filter(k => tv[k] === v).sort((a, b) => (pops[b] || 0) - (pops[a] || 0)), num = String(v);
-  if (t.length === 1) return `${word} town: ${t[0]} ${num}`;
-  const opts = []; if (t.length <= 3) opts.push(`${word} towns: ${t.join(", ")} ${num}`);
-  for (let k = Math.min(3, t.length - 1); k > 0; k--) opts.push(`${word} towns: ${t.slice(0, k).join(", ")} +${t.length - k} more ${num}`);
+  if (t.length === 1) return `${word} community: ${t[0]} ${num}`;
+  const opts = []; if (t.length <= 3) opts.push(`${word} communities: ${t.join(", ")} ${num}`);
+  for (let k = Math.min(3, t.length - 1); k > 0; k--) opts.push(`${word} communities: ${t.slice(0, k).join(", ")} +${t.length - k} more ${num}`);
   return opts.find(fits) || opts[opts.length - 1];
 }
 function summaryLine1(K, vals, fmt = String, unit = "") {
@@ -523,7 +566,7 @@ async function renderTotals(cv, m, c, kind, view, w) {
     VK = VK0.fullConus;
     LB = LB0 ? LB0.map(([fi, fj]) => [fi + 584, fj]) : null;
   }
-  const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), loadImg(KIT + view + `/titles/${P.timg ? P.timg(w) : kind}.png?v=${TITLE_V}`)]);
+  const [base, over, title] = await Promise.all([loadImg(KIT + view + "/base.png"), loadImg(KIT + view + "/plain_overlay.png"), (["precip", "snow", "kuchera", "snod"].includes(kind) ? dateTitle(view, kind, w) : loadImg(KIT + view + `/titles/${P.timg ? P.timg(w) : kind}.png?v=${TITLE_V}`))]);
   const SC = 2;   // same 2x backing as the daily maps
   cv.width = K.W * SC; cv.height = K.H * SC; const ctx = cv.getContext("2d"); ctx.setTransform(SC, 0, 0, SC, 0, 0);
   ctx.drawImage(base, 0, 0); fillData(ctx, K, VK, F, pal); ctx.drawImage(over, 0, 0); ctx.drawImage(title, 0, 0);
