@@ -64,6 +64,8 @@ _http403 = 0
 _http429 = 0
 _other_errors = 0
 _gave_up = False
+_transient_fail_stations = 0
+_ingest_t0 = time.time()
 STATIONS = list(STATIONS_FALLBACK)
 ALIAS = {}
 P_NEIGHBORS = dict(P_NEIGHBORS_FALLBACK)
@@ -260,7 +262,7 @@ def http_get(url: str, tries: int = 5) -> bytes:
         _sleep_pace()
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=90) as r:
+            with urllib.request.urlopen(req, timeout=25) as r:
                 _calls += 1
                 return r.read()
         except Exception as e:  # noqa: BLE001
@@ -283,7 +285,14 @@ def http_get(url: str, tries: int = 5) -> bytes:
                 _throttle_wait += delay
                 time.sleep(delay)
             else:
-                time.sleep(2 + 3 * i)
+                # 5xx / timeout: one retry after a short back-off, then keep this station's cached series.
+                # After two stations have already failed, or once this ingest has used 140 s, do not retry,
+                # so the cycle still finishes and publishes the stations that did update.
+                global _transient_fail_stations
+                if i >= 1 or _transient_fail_stations >= 2 or (time.time() - _ingest_t0) > 140:
+                    _transient_fail_stations += 1
+                    break
+                time.sleep(2)
     raise err
 
 

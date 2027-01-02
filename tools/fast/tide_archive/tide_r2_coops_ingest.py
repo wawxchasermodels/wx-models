@@ -31,11 +31,30 @@ import tide_r2_coops as C
 PRODUCTS = ("predictions", "water_level", "air_pressure")
 
 
+R2_ATTEMPTS = 3
+R2_BACKOFF_S = 1.5
+
+
 def r2_client():
     if os.environ.get("WX_R2_PREFIX"):
         raise SystemExit("WX_R2_PREFIX is set; unset it so tide keys are not rewritten")
     from upload_r2 import client
     return client()
+
+
+def r2_retry(fn, *args, **kwargs):
+    """Retry a single R2 call a few times. Timeouts come from upload_r2.client()."""
+    last = None
+    name = getattr(fn, "__name__", "r2")
+    for attempt in range(1, R2_ATTEMPTS + 1):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as e:
+            last = e
+            print(f"r2 {name} attempt {attempt}/{R2_ATTEMPTS} failed: {type(e).__name__}: {str(e)[:200]}", flush=True)
+            if attempt < R2_ATTEMPTS:
+                time.sleep(R2_BACKOFF_S * attempt)
+    raise last
 
 
 def download_store(s3, prefix, out):
@@ -45,7 +64,7 @@ def download_store(s3, prefix, out):
         kw = dict(Bucket=C.BUCKET, Prefix=prefix)
         if token:
             kw["ContinuationToken"] = token
-        resp = s3.list_objects_v2(**kw)
+        resp = r2_retry(s3.list_objects_v2, **kw)
         for obj in resp.get("Contents") or []:
             key = obj["Key"]
             if not key.startswith(prefix):
@@ -55,7 +74,7 @@ def download_store(s3, prefix, out):
                 continue
             dest = os.path.join(out, rel)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            s3.download_file(C.BUCKET, key, dest)
+            r2_retry(s3.download_file, C.BUCKET, key, dest)
             n += 1
         if not resp.get("IsTruncated"):
             break
@@ -75,7 +94,7 @@ def upload_store(s3, prefix, out):
             key = prefix + rel.replace("\\", "/")
             if not key.startswith(prefix) or not key.startswith("tide/") or ".." in key:
                 raise SystemExit(f"refuse key {key}")
-            s3.upload_file(path, C.BUCKET, key, ExtraArgs={"ContentType": "application/json"})
+            r2_retry(s3.upload_file, path, C.BUCKET, key, ExtraArgs={"ContentType": "application/json"})
             n += 1
     print(f"uploaded {n} objects to {prefix}", flush=True)
     return n
@@ -134,10 +153,17 @@ def main():
         for st in sts:
             recs = {}
             for product in products:
-                rec = C.update_product(
-                    a.out, st, product, now,
-                    force_full=a.full, obs_only=a.obs_only, scheduled_preds=a.preds,
-                )
+                try:
+                    rec = C.update_product(
+                        a.out, st, product, now,
+                        force_full=a.full, obs_only=a.obs_only, scheduled_preds=a.preds,
+                    )
+                except C.CoopsGiveUp:
+                    raise
+                except Exception as e:
+                    print(f"WARN {st} {product} transient fetch error (keeping cached store): {e}", flush=True)
+                    rec = C.load_series(a.out, st, product)
+                    rec["calls"] = 0
                 recs[product] = rec
             meta_calls = 0
             if a.preds or a.full:

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>WX Models: Studio</title>
-<script>/* 11-04 (t2269u/t2283u): Studio opened with no map in the URL (bookmark, home-screen app, typed address) comes back on the last model / product / view / hour */try{var q0=new URLSearchParams(location.search),sv0=localStorage.getItem("studio:last");if(sv0&&!["run","model","prod","view","f","valid","make","clean","product"].some(function(k){return q0.has(k)})){var sm=q0.get("smode"),nq=new URLSearchParams(sv0);if(sm)nq.set("smode",sm);else nq.delete("smode");history.replaceState(null,"",location.pathname+"?"+nq.toString()+location.hash)}}catch(e){}</script>
+<script>/* 11-04 (t2269u/t2283u): Studio opened with no map in the URL (bookmark, home-screen app, typed address) comes back on the last model / product / view / hour */try{var q0=new URLSearchParams(location.search),sv0=localStorage.getItem("studio:last");if(sv0&&!["run","model","prod","view","f","valid","make","clean","product"].some(function(k){return q0.has(k)})){var sm=q0.get("smode"),sc=q0.get("social"),nq=new URLSearchParams(sv0);if(sm)nq.set("smode",sm);else nq.delete("smode");if(sc)nq.set("social",sc);else nq.delete("social");history.replaceState(null,"",location.pathname+"?"+nq.toString()+location.hash)}}catch(e){}</script>
 <script>if(!new URLSearchParams(location.search).has("studio"))history.replaceState(null,"",location.pathname+(location.search?location.search+"&":"?")+"studio=1"+location.hash)</script>
 <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="preload" href="fonts/Montserrat-sub.woff2" as="font" type="font/woff2" crossorigin>
@@ -281,6 +281,8 @@ body.sinline.obsunder #obsp #oi-t{position:fixed;left:auto;right:var(--our,0);to
 body.sinline.obsunder.obsunder1 #obsp #oi-t{top:calc(var(--ouy,0px) + 7px)}
 body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}body.sinline.obsunder.obsunder1 #obsp .obs-foot{top:var(--ouy,0);left:var(--oux2,0)}
 }
+/* 01-01-2027 bug pass: hidden tide hover tips use inline display:flex, which beats the hidden attribute and left empty pills above the 9:16 and 16:9 labels. */
+.tide-tip[hidden]{display:none!important}
 </style></head>
 <body>
 <div id="bar">
@@ -348,9 +350,9 @@ body.sinline.obsunder.obsunder1 #obsp .obs-cap{top:calc(var(--ouy,0px) + 7px)}bo
 </script>
 <script src="meteo_math.js?v=20261225meteo1"></script>
 <script src="dropdowns.js?v=20261228framedd1"></script>
-<script src="viewer.js?v=20270101pan4"></script>
+<script src="viewer.js?v=20270101bugpass1"></script>
 <script src="stormfind.js?v=20261109crop"></script>
-<script src="studio.js?v=20261231studiolag5"></script>
+<script src="studio.js?v=20270101bugpass1"></script>
 <script src="reqbox.js?v=20261103m"></script>
 <footer class="lic"><details><summary>Data: &copy; <span class="yr">2026</span> ECMWF (www.ecmwf.int), CC BY 4.0 &middot; Places: GeoNames, CC BY 4.0 &middot; NOAA (public domain) &middot; Natural Earth &middot; <u>Credits</u></summary>
 <p>Based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Copyright &copy; <span class="yr">2026</span> ECMWF, <a href="https://www.ecmwf.int">www.ecmwf.int</a>. Licensed under CC BY 4.0 (<a href="https://creativecommons.org/licenses/by/4.0/">https://creativecommons.org/licenses/by/4.0/</a>). Maps are modified from the original data. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.</p>

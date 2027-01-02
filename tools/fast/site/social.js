@@ -3,7 +3,7 @@
 // optional start / end points with a guided flow), one Make loop and one Save. Satellite Loops is a separate mode. Nothing here changes Studio itself.
 "use strict";
 (() => {
-const INFRAME = window !== top && new URLSearchParams(location.search).get("social") === "1";
+const INFRAME = window !== top && (new URLSearchParams(location.search).get("social") === "1" || !document.getElementById("slframe"));
 if (!INFRAME) {
   const fr = document.getElementById("slframe"), Q = new URLSearchParams(location.search);
   const q = new URLSearchParams();
@@ -17,7 +17,7 @@ if (!INFRAME) {
       try { const d = w.document;
         if (d.getElementById("smode") && d.getElementById("mp4p") && d.querySelector("#run option") && w.__slStudio) {
           clearInterval(t);
-          if (!d.getElementById("slui")) { const s = d.createElement("script"); s.id = "slui"; s.src = "social.js?v=20270101socialloop4"; d.body.appendChild(s); }
+          if (!d.getElementById("slui")) { const s = d.createElement("script"); s.id = "slui"; s.src = "social.js?v=20270101bugpass1"; d.body.appendChild(s); }
           const ld = document.getElementById("slload"); if (ld) ld.hidden = true;
         }
       } catch (e) { /* not ready */ }

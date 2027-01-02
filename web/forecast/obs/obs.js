@@ -21,7 +21,7 @@
 const Obs = (() => {
   const HERE = new URL(".", (document.currentScript && document.currentScript.src) || location.href).href;   // basemap.json sits next to this file
   const ECCC = "https://api.weather.gc.ca/collections/swob-realtime/items";
-  const IEM = "https://mesonet.agron.iastate.edu/api/1/currents.json";
+  const IEM = "https://iem.weather.im/api/1/currents.json";
   const US_NETS = ["WA", "OR", "ID", "MT", "CA", "NV", "UT", "WY", "AZ", "CO", "NM", "AK"].map((s) => s + "_ASOS");
   const CA_BBOX = "-141,41,-100,70";        // BC, Alberta, Yukon, NWT west, Saskatchewan west
   const ECCC_PROPS = ["stn_nam-value", "msc_id-value", "icao_stn_id-value", "date_tm-value", "data_pvdr-value",

@@ -2673,7 +2673,7 @@ function urlNow() {
     if (same && !hourDue) return;
     q.set("prod", S.prod); q.set("view", vq); q.set("run", S.run); q.delete("model"); if (fNow !== null) q.set("f", fNow);
     urlAt = Date.now(); history.replaceState(null, "", u);
-    if (!Q.get("embed") && !Q.get("id") && !Q.get("slim") && !Q.get("make")) localStorage.setItem(Q.get("studio") ? "studio:last" : "viewer:last", u.search); } catch (e) { /* replaceState limit / private mode */ } }
+    if (!Q.get("embed") && !Q.get("id") && !Q.get("slim") && !Q.get("make") && !Q.get("social")) localStorage.setItem(Q.get("studio") ? "studio:last" : "viewer:last", u.search); } catch (e) { /* replaceState limit / private mode */ } }
 function scheduleDraw() {
   rafOn = true;
   // Zoomable hour changes upload to WebGL and request their own repaint; start loading the hour without waiting for another animation frame.
@@ -4996,7 +4996,7 @@ function obsOpen() {
   $("obsov").hidden = false; try { if (!Q.get("studio") && !Q.get("embed")) sessionStorage.setItem("vw:obs", "1"); } catch (e) { /* private mode */ }
   obsLoad = obsLoad || new Promise((ok, bad) => {
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "obs/obs.css"; document.head.appendChild(l);
-    const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20261225meteo1"; sc.onerror = bad; document.body.appendChild(sc);
+    const sc = document.createElement("script"); sc.src = "obs/obs.js?v=20270101bugpass1"; sc.onerror = bad; document.body.appendChild(sc);
     // 11-03: radar + GOES-West layers (obs/obsimg.js, off by default); the obs map still opens if it fails to load
     sc.onload = () => { const s2 = document.createElement("script"); s2.src = "obs/obsimg.js?v=20261219obspt2"; s2.onload = ok; s2.onerror = ok; document.body.appendChild(s2); };
   });
