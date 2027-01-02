@@ -2856,6 +2856,9 @@ function drawPins(k, c, r) {
     c.fillStyle = "rgba(17,19,22,0.82)"; c.beginPath(); c.roundRect ? c.roundRect(bx, by, w, h, h / 2) : c.rect(bx, by, w, h); c.fill();
     c.fillStyle = "#fff"; c.textBaseline = "middle"; c.fillText(t, bx + 12, by + h / 2 + 1); c.textBaseline = "alphabetic"; }
 }
+// 01-01-2027 Social loop maker: lets social.js (only on social.html) read pin positions and state; no change to Studio behaviour.
+window.__slStudio = { pinXY: (k, q) => { const f = F[k], r = crop(k, getFr(k)); return [f.W / 2 + (q.x - r.cx) * r.kk, f.H / 2 + (q.y - r.cy) * r.kk]; },
+  pins: () => getPins(), pinKey: () => pinKey(), mode: () => PIN.mode, show: () => PIN.show, place: (k, x, y) => { const cv = F[k].cv; if (!PIN.mode) return false; placePin(k, cv, { clientX: x, clientY: y, preventDefault() {} }); return true; } };
 function placePin(k, cv, e) {
   const f = F[k], b = cv.getBoundingClientRect(), ox = (e.clientX - b.left) * f.W / b.width, oy = (e.clientY - b.top) * f.H / b.height, r = crop(k, getFr(k));
   const p = getPins(); p[PIN.mode] = { x: r.cx + (ox - f.W / 2) / r.kk, y: r.cy + (oy - f.H / 2) / r.kk }; setPins(p);
